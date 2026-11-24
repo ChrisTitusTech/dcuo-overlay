@@ -11,12 +11,13 @@ use std::{
     time::Instant,
 };
 
-// October 20 observed client: reflected player/area schemas and native Broker
-// binding revalidated against this exact executable; unknown builds stay closed.
-pub const PROFILE_ID: &str = "89a9001e5e3ed8cf80e383af2d9671df02132fe0c9e9d021eb13f2fd35e115bb";
-const NAMES_RVA: usize = 0x2146c40;
-const OBJECTS_RVA: usize = 0x2146cc8;
-const ENGINE_RVA: usize = 0x2130f00;
+// November 24 client observed through Steam. Unknown executable builds stay closed.
+pub const PROFILE_ID: &str = "7551aac347d5863e3006bcbec8594f0c4d71da22be9b9348daae29f0f7056537";
+const NAMES_RVA: usize = 0x2168c80;
+const OBJECTS_RVA: usize = 0x2168d08;
+const ENGINE_RVA: usize = 0x2152f40;
+pub(crate) const MANAGER_RVA: usize = 0x21561c0;
+pub(crate) const DEFINITION_CACHE_OFFSET: usize = 0x21f0;
 
 fn object_table_bounds(count: usize, capacity: usize) -> Result<(), String> {
     // Reserve capacity is not a populated/readable entry count. The updated
@@ -605,8 +606,8 @@ impl Reader {
         // Fingerprint before interpreting any build-specific pointers.
         let metadata = process::executable_metadata(&candidate).map_err(|e| e.to_string())?;
         if metadata.sha256 != PROFILE_ID
-            || metadata.size != 35_066_880
-            || metadata.timestamp != 1_792_175_634
+            || metadata.size != 35_215_360
+            || metadata.timestamp != 1_794_339_578
             || metadata.machine != 0x8664
             || metadata.optional_magic != 0x20b
         {
@@ -2971,7 +2972,7 @@ mod tests {
             }
         };
         for (a, v) in [
-            (base + 0x2134130, manager),
+            (base + MANAGER_RVA, manager),
             (manager + 0x94, entity),
             (entity + 8, data),
             (data + 0x90, nodes),

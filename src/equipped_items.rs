@@ -1,6 +1,9 @@
 //! Bounded observations of the current entity's equipped native item instances.
+use crate::native::MANAGER_RVA;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
+
+const STAT_LABEL_TREE_OFFSET: usize = 0x6ea0;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -38,7 +41,7 @@ pub fn capture(
         calls: 0,
         bytes: 0,
     };
-    let manager = r.ptr(at(base, 0x2134130)?)?;
+    let manager = r.ptr(at(base, MANAGER_RVA)?)?;
     let entity = r.ptr(at(manager, 0x94)?)?;
     let data = r.ptr(at(entity, 8)?)?;
     let component_data = r.ptr(at(data, 0x90)?)?;
@@ -242,13 +245,13 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Reader<F> {
             return Ok(Vec::new());
         }
         let data = self.ptr(at(instance, 0x160)?)?;
-        let label_root = self.u32(at(manager, 0x6e38)?)?;
+        let label_root = self.u32(at(manager, STAT_LABEL_TREE_OFFSET + 8)?)?;
         if label_root == 0 {
             return Ok(Vec::new());
         }
-        let labels = self.ptr(at(manager, 0x6e30)?)?;
+        let labels = self.ptr(at(manager, STAT_LABEL_TREE_OFFSET)?)?;
         let mut stats = Vec::new();
-        // Exact native tooltip stat order, image RVA1b9cec0 (formatter efb860).
+        // Native tooltip stat order.
         // Keep base values distinct from separately displayed effect bonuses.
         for id in [59, 3, 48, 0, 1, 44, 4, 51, 9, 10, 52, 2, 5] {
             let Some(node) = self.node(data, root, 0x1c, id, false)? else {
@@ -341,7 +344,7 @@ mod tests {
     fn fixture() -> Memory {
         let mut m = Memory::default();
         for (a, v) in [
-            (BASE + 0x2134130, MANAGER),
+            (BASE + MANAGER_RVA, MANAGER),
             (MANAGER + 0x94, ENTITY),
             (ENTITY + 8, DATA),
             (DATA + 0x90, NODES),
@@ -447,16 +450,16 @@ mod tests {
         let mut m = fixture();
         let labels = TEXT + 0x10000;
         let label_text = TEXT + 0x20000;
-        m.u64(MANAGER + 0x6e30, labels as u64);
-        m.u32(MANAGER + 0x6e38, 1);
+        m.u64(MANAGER + STAT_LABEL_TREE_OFFSET, labels as u64);
+        m.u32(MANAGER + STAT_LABEL_TREE_OFFSET + 8, 1);
         m.u32(labels + 0x68 + 0x10, 0);
         m.u64(labels + 0x68 + 0x24, label_text as u64);
         m.u32(labels + 0x68 + 0x2c, 6);
         m.u32(labels + 0x68 + 0x30, 64);
         m.put(label_text, b"Health");
         let mut sources = vec![
-            MANAGER + 0x6e30,
-            MANAGER + 0x6e38,
+            MANAGER + STAT_LABEL_TREE_OFFSET,
+            MANAGER + STAT_LABEL_TREE_OFFSET + 8,
             labels + 0x68,
             label_text,
         ];

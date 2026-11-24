@@ -307,3 +307,26 @@ After installation, an ordinary auto-connected launch shows Local area MMET110,
 Live location, the yellow player marker and a ground-spawn marker. Private
 screenshots remain ignored. This confirms area selection/rendering, not new
 quantitative calibration, floor handling or all-world fallback coverage.
+
+## November 24 client update
+
+The running Steam client matched SHA-256
+`7551aac347d5863e3006bcbec8594f0c4d71da22be9b9348daae29f0f7056537`,
+size 35,215,360 bytes, and PE timestamp 1,794,339,578. The Linux reader
+verified the mapped DOS header against that file. This fingerprint replaces the
+October 20 profile. Static references and read-only observations identified the
+relocated name and object tables, engine, client manager, definition cache,
+feat archive, and equipped-item stat label tree. The exact-build gate and read
+bounds still apply.
+
+Twelve samples from the optimized Linux reader resolved MHDT0107, finite
+positions, and positive resource maxima. The matching map artwork imported
+with the new profile. The reader decoded 4,792 feat definitions and advanced
+the bounded ground-spawn scan. A local equipment capture returned 19 equipped
+items, including 14 with stat labels. The character remained stationary during
+the samples.
+
+Static analysis identified the relocated Broker response cache and corroborated
+the existing token and list layout. Live reads reached the response-token
+check, but no matching response was available. Live listings, movement tracking,
+and Windows live attachment remain unverified for this build.

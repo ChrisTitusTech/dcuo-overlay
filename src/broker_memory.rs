@@ -1,8 +1,11 @@
 //! Bounded read-only Broker response observations, without ownership or stack claims.
+use crate::native::{DEFINITION_CACHE_OFFSET, MANAGER_RVA};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     time::Instant,
 };
+const ITEM_TYPE_RVA: usize = 0x2175450;
+const BROKER_OFFSET: usize = 0x1e74;
 const MAX_ROWS: usize = 100;
 const MAX_SELLER: usize = 128;
 const MAX_READS: usize = 16_384;
@@ -60,7 +63,7 @@ pub fn item_names(
         name_nodes: BTreeMap::new(),
         named_wrappers: HashSet::new(),
     };
-    let manager = pointer(address_at(&reader.watched(add(base, 0x2134130)?, 8)?, 0)?)?;
+    let manager = pointer(address_at(&reader.watched(add(base, MANAGER_RVA)?, 8)?, 0)?)?;
     let entity = pointer(address_at(&reader.watched(add(manager, 0x94)?, 8)?, 0)?)?;
     let data = pointer(address_at(&reader.watched(add(entity, 8)?, 8)?, 0)?)?;
     if u32_at(&reader.watched(add(data, 0x50)?, 4)?, 0) != 0 {
@@ -116,8 +119,11 @@ pub fn cached_item_ids(
         name_nodes: BTreeMap::new(),
         named_wrappers: HashSet::new(),
     };
-    let manager = pointer(address_at(&reader.watched(add(base, 0x2134130)?, 8)?, 0)?)?;
-    let root = address_at(&reader.watched(add(manager, 0x21cc)?, 8)?, 0)?;
+    let manager = pointer(address_at(&reader.watched(add(base, MANAGER_RVA)?, 8)?, 0)?)?;
+    let root = address_at(
+        &reader.watched(add(manager, DEFINITION_CACHE_OFFSET + 0x50)?, 8)?,
+        0,
+    )?;
     // Explicit bounds validate the binary-search ordering and reject aliases/cycles.
     let mut stack = vec![(root, -1i64, u32::MAX as i64 + 1, false)];
     let mut seen = HashSet::new();
@@ -131,7 +137,7 @@ pub fn cached_item_ids(
                 .name_nodes
                 .get(&address)
                 .ok_or("Missing item cache proof")?;
-            if address_at(node, 8)? == add(base, 0x2153402)? {
+            if address_at(node, 8)? == add(base, ITEM_TYPE_RVA)? {
                 ids.push(u32_at(node, 0x50));
                 if ids.len() == 50 {
                     break;
@@ -238,7 +244,7 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Reader<F> {
         if item_id == 0 {
             return Ok(None);
         }
-        let root = self.watched(add(manager, 0x217c + 0x50)?, 8)?;
+        let root = self.watched(add(manager, DEFINITION_CACHE_OFFSET + 0x50)?, 8)?;
         let mut address = address_at(&root, 0)?;
         let mut seen = HashSet::new();
         for _ in 0..64 {
@@ -261,7 +267,7 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Reader<F> {
             };
             let key = u32_at(&node, 0x50);
             if key == item_id {
-                if address_at(&node, 8)? != add(base, 0x2153402)? {
+                if address_at(&node, 8)? != add(base, ITEM_TYPE_RVA)? {
                     return Ok(None);
                 }
                 let wrapper = address_at(&node, 0)?;
@@ -419,7 +425,7 @@ pub fn snapshot(
         name_nodes: BTreeMap::new(),
         named_wrappers: HashSet::new(),
     };
-    let manager_address = add(base, 0x2134130)?;
+    let manager_address = add(base, MANAGER_RVA)?;
     let manager_bytes = reader.bytes(manager_address, 8)?;
     let manager = pointer(address_at(&manager_bytes, 0)?)?;
     let entity_address = add(manager, 0x94)?;
@@ -442,7 +448,7 @@ pub fn snapshot(
         (gate_address, gate),
         (name_holder_address, name_holder),
     ];
-    let broker = add(manager, 0x1e00)?;
+    let broker = add(manager, BROKER_OFFSET)?;
     let header = reader.bytes(broker, HEADER_BYTES)?;
     let request_token = u64_at(&header, 8);
     if request_token == 0 || request_token != u64_at(&header, 0xcc) {
@@ -571,7 +577,7 @@ mod tests {
     use std::collections::HashMap;
     const BASE: usize = 0x1000_0000;
     const MANAGER: usize = 0x2000_0000;
-    const BROKER: usize = MANAGER + 0x1e00;
+    const BROKER: usize = MANAGER + BROKER_OFFSET;
     const FIRST: usize = 0x3000_0000;
     const SECOND: usize = 0x3000_1000;
     const SELLER: usize = 0x4000_0000;
@@ -605,7 +611,7 @@ mod tests {
     }
     fn fixture() -> Memory {
         let mut m = Memory::default();
-        m.u64(BASE + 0x2134130, MANAGER as u64);
+        m.u64(BASE + MANAGER_RVA, MANAGER as u64);
         m.u64(MANAGER + 0x94, ENTITY as u64);
         m.u64(ENTITY + 8, DATA as u64);
         m.u64(ENTITY + 0x264, PLAYER_NAME as u64);
@@ -636,9 +642,9 @@ mod tests {
     }
     fn named_fixture() -> Memory {
         let mut m = fixture();
-        m.u64(MANAGER + 0x217c + 0x50, NODE as u64);
+        m.u64(MANAGER + DEFINITION_CACHE_OFFSET + 0x50, NODE as u64);
         m.u32(NODE + 0x50, 123);
-        m.u64(NODE + 8, (BASE + 0x2153402) as u64);
+        m.u64(NODE + 8, (BASE + ITEM_TYPE_RVA) as u64);
         m.u64(NODE, WRAPPER as u64);
         m.u64(WRAPPER + 8, DEFINITION as u64);
         m.u64(DEFINITION + 0x250, ITEM_NAME as u64);
@@ -744,13 +750,13 @@ mod tests {
     #[test]
     fn item_capture_rechecks_all_context_tree_and_string_bytes() {
         for (changed, offset) in [
-            (BASE + 0x2134130, 0),
+            (BASE + MANAGER_RVA, 0),
             (MANAGER + 0x94, 0),
             (ENTITY + 8, 0),
             (DATA + 0x50, 0),
             (ENTITY + 0x264, 0),
             (PLAYER_NAME, 0),
-            (MANAGER + 0x217c + 0x50, 0),
+            (MANAGER + DEFINITION_CACHE_OFFSET + 0x50, 0),
             (NODE, 0x18),
             (WRAPPER + 8, 0),
             (DEFINITION + 0x250, 0),
@@ -846,7 +852,7 @@ mod tests {
             let mut m = named_fixture();
             match case {
                 0 => m.u64(NODE, 0),
-                1 => m.u64(NODE + 8, (BASE + 0x2153403) as u64),
+                1 => m.u64(NODE + 8, (BASE + (ITEM_TYPE_RVA + 1)) as u64),
                 _ => m.u32(DEFINITION + 0x258, 0),
             }
             assert!(
@@ -1024,7 +1030,7 @@ mod tests {
     }
     #[test]
     fn mutations_in_rows_strings_manager_and_response_fields_discard_snapshot() {
-        for changed in [FIRST, SELLER, BROKER, BASE + 0x2134130] {
+        for changed in [FIRST, SELLER, BROKER, BASE + MANAGER_RVA] {
             let m = fixture();
             let mut seen = 0;
             assert!(
@@ -1103,7 +1109,7 @@ mod tests {
         for index in 0..55 {
             let address = NODE + index * 0x100;
             m.u32(address + 0x50, index as u32 + 1);
-            m.u64(address + 8, (BASE + 0x2153402) as u64);
+            m.u64(address + 8, (BASE + ITEM_TYPE_RVA) as u64);
             m.u64(address + 0x60, 0);
             m.u64(
                 address + 0x68,
@@ -1127,7 +1133,12 @@ mod tests {
                 .unwrap()
                 .is_empty()
         );
-        for changed in [BASE + 0x2134130, MANAGER + 0x21cc, NODE, NODE + 20 * 0x100] {
+        for changed in [
+            BASE + MANAGER_RVA,
+            MANAGER + DEFINITION_CACHE_OFFSET + 0x50,
+            NODE,
+            NODE + 20 * 0x100,
+        ] {
             let mut calls = 0;
             assert!(
                 cached_item_ids(BASE, 0, |a, n| {

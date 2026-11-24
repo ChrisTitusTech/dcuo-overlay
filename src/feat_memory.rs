@@ -1,12 +1,17 @@
 //! Pure read-only snapshot of experimentally proven native feat structures.
 //! Callers establish build/process identity and impose their own read/time budget.
-use crate::feat_memory_codec;
+use crate::{
+    feat_memory_codec,
+    native::{DEFINITION_CACHE_OFFSET, MANAGER_RVA},
+};
 use std::{
     collections::{BTreeMap, HashSet},
     sync::Arc,
     time::Instant,
 };
 
+const FEAT_TYPE_RVA: usize = 0x2175480;
+const ARCHIVE_VTABLE_RVA: usize = 0x1db5908;
 const MAX_NODES: usize = 20_000;
 const MAX_ROWS: usize = 8192;
 const MAX_ARCHIVE: usize = 2 * 1024 * 1024;
@@ -391,7 +396,7 @@ pub fn read_cached(
         definition_proofs: Vec::new(),
         nodes: 0,
     };
-    let manager = reader.ptr(add(base, 0x2134130)?)?;
+    let manager = reader.ptr(add(base, MANAGER_RVA)?)?;
     let entity = reader.ptr(add(manager, 0x94)?)?;
     if reader.ptr(add(pawn, 0x5c)?)? != entity {
         return Err("Feat owner does not match controlled pawn".into());
@@ -453,12 +458,11 @@ pub fn read_cached(
         return Err("Cached feat row bound exceeded".into());
     }
     if !rows.is_empty() {
-        let source = add(manager, 0x217c)?;
-        let token = add(base, 0x2153450)?;
+        let source = add(manager, DEFINITION_CACHE_OFFSET)?;
+        let token = add(base, FEAT_TYPE_RVA)?;
         let signature = DefinitionSignature {
             root: q(&reader.bytes(add(source, 0x50)?, 8)?, 0)?,
-            // Exact October 20 build: archive vtable revalidated on October 22.
-            archive: reader.archive_signature(source, token, add(base, 0x1d94a78)?)?,
+            archive: reader.archive_signature(source, token, add(base, ARCHIVE_VTABLE_RVA)?)?,
         };
         if staged.signature.as_ref() != Some(&signature)
             || rows.keys().any(|id| !staged.covered.contains(id))
@@ -568,7 +572,7 @@ mod tests {
     }
     fn fixture() -> Memory {
         let mut memory = Memory::default();
-        memory.q(BASE + 0x2134130, MANAGER);
+        memory.q(BASE + MANAGER_RVA, MANAGER);
         memory.q(MANAGER + 0x94, ENTITY);
         memory.q(PAWN + 0x5c, ENTITY);
         memory.q(PAWN + 0x68, 77);
@@ -587,15 +591,15 @@ mod tests {
         memory.d(ROW + 0x10, 123);
         memory.d(ROW + 0x18, 1);
         memory.put(ROW + 0x1d, &[1]);
-        memory.q(MANAGER + 0x217c + 0x50, DEFINITION);
-        memory.q(DEFINITION + 8, BASE + 0x2153450);
+        memory.q(MANAGER + DEFINITION_CACHE_OFFSET + 0x50, DEFINITION);
+        memory.q(DEFINITION + 8, BASE + FEAT_TYPE_RVA);
         memory.d(DEFINITION + 0x50, 123);
         memory.d(DEFINITION + 0x78, 0);
-        memory.q(MANAGER + 0x217c + 0x70, TYPE);
-        memory.q(TYPE + 0x114, BASE + 0x2153450);
+        memory.q(MANAGER + DEFINITION_CACHE_OFFSET + 0x70, TYPE);
+        memory.q(TYPE + 0x114, BASE + FEAT_TYPE_RVA);
         let archive = TYPE + 8;
         let block = archive + 8;
-        memory.q(archive, BASE + 0x1d94a78);
+        memory.q(archive, BASE + ARCHIVE_VTABLE_RVA);
         let mut prefix = Vec::new();
         for value in [123u32, 12, u32::MAX, 0] {
             prefix.extend(value.to_le_bytes());
@@ -631,7 +635,7 @@ mod tests {
         prefix[..4].copy_from_slice(&124u32.to_le_bytes());
         memory.put(ARCHIVE_DATA + len, &prefix);
         memory.q(DEFINITION + 0x68, DEFINITION + 0x100);
-        memory.q(DEFINITION + 0x100 + 8, BASE + 0x2153450);
+        memory.q(DEFINITION + 0x100 + 8, BASE + FEAT_TYPE_RVA);
         memory.d(DEFINITION + 0x100 + 0x50, 124);
         memory.d(DEFINITION + 0x100 + 0x78, len as u32);
         memory.d(TYPE + 8 + 0xd0, (len * 2) as u32);

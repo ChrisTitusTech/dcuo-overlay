@@ -1867,3 +1867,23 @@ EXE, AppImage, RPM and SHA256SUMS; all four remote asset digests and sizes match
 local CI artifacts. Earlier releases remain available. No wiki deployment or
 user credentials were needed. Windows live-game acceptance remains pending with
 the user. This final status update changes documentation only.
+
+## November 24 client executable update
+
+Steam replaced DCGAME.EXE with build `7551aac3` while the launcher was active.
+Updated the exact-build fingerprint and read-only offsets for the core reader,
+feat archive, Broker response, and item catalog and equipment reads.
+Independent review found no missed production offsets or changes to the
+reader's ownership and consistency checks.
+
+Live Linux validation covered attachment, current-area map import, valid
+position and resources, 4,792 feat definitions, bounded ground-spawn progress,
+and local item and equipment capture. Movement and a matching Broker response
+were unavailable during sampling. Windows live attachment is pending.
+
+Linux workspace tests passed (323 passed, 6 opt-in ignored), along with 206
+headless tests, strict Clippy on Rust 1.95.0, workspace and release builds,
+12 installer tests, and the isolated X11 startup and relaunch checks. Windows
+GNU all-target compilation passed. Upgraded the owned Linux installation and
+verified it byte-for-byte against the release build. The installed binary also
+passed an isolated X11 smoke launch with the live game PID.
