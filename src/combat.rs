@@ -638,10 +638,8 @@ fn dependencies(
         Predicate::TargetHostile if target.is_none() => {
             return Err("target predicate requires current target".into());
         }
-        Predicate::Cue => {
-            if !*field(c, s, &proof.cue, now)? {
-                return Err("predicate false".into());
-            }
+        Predicate::Cue if !*field(c, s, &proof.cue, now)? => {
+            return Err("predicate false".into());
         }
         Predicate::HealthBelow(threshold) => {
             let health = *field(c, s, &s.player.health, now)?;
