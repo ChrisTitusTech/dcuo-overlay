@@ -229,6 +229,55 @@ not established by the earlier eight-cast test. Windows on a physical Windows
 desktop also remains untested. This is experimental slot 2/3 automation,
 with ordinary production activation still disabled.
 
+## Native activity maintenance
+
+The enabled experimental combat session also sends one original MouseX axis
+event every 30 seconds, including when no hostile target is available. This is
+real camera activity and can slightly adjust the view. The binding does not move
+the character's position, type text or issue an ability. It requires no held key
+or paired release. Stop and Off disable activity with combat, and startup never
+restores permission. Recoverable interruptions preserve the next scheduled time
+so rearming does not introduce extra impulses.
+
+Read-only exact-build analysis separated the client's AFK elapsed counter,
+threshold and transition latch from PlayerController.LastActiveTime, which belongs
+to another engine idle path. The supported client's current AFK threshold is
+300 seconds. The ordinary native input-axis handler resets its elapsed counter
+for a positive delta greater than 0.2; normal ticks handle the server-facing AFK
+transition. The bridge calls that original handler with delta 0.25, delta time
+1/60, the real local controller ID and gamepad false. It never writes the counter
+or latch directly, calls a rejected-device branch, or constructs a network command.
+
+The read-only plan requires the current viewport's PlayerManagerInteraction,
+single local player/input interaction, exact native axis dispatch chain and the
+unique MouseX command `Count bXAxis | Axis aMouseX` without modifiers. Input-axis
+delegates must be absent, keyboard/mouse source must already be active, and fresh
+owner/world, health, chat/menu and gameplay checks must pass. Changed bindings or
+routes reject the operation. Loaded executable code, callback thread/boundary,
+process/window identity and cancellation use the existing bridge guards.
+
+ABI5 carries separate activity permission and targetless Activity/CheckActivity
+requests. CheckActivity never calls the original handler. Runtime shares the
+single executor, waits for pending cast/target confirmations and caps activity's
+deadline at the source capture's expiry and freshness limit. Background permission
+is inherited only from the explicit experimental native session. A successful
+call requires return 1 plus an immediate observed idle counter at most 0.001
+seconds. Partial/unknown outcomes revoke native permission and latch a hold;
+known preflight guards cool down and revalidate. These observations establish
+activity delivery; ordinary-tick Away state and sustained behavior are separately
+checked live. Physical Windows and general combat lifetime acceptance remain open.
+
+Local validation on December 11 installed the matching optimized ABI5 helpers
+and companion. A read-only CheckActivity passed before live execution. The
+350.07-second watch collected 176 samples with no Away flag and a maximum idle
+counter of 31.46 seconds against the current 300-second threshold. The last 322
+seconds of foreground samples belonged only to other applications. The watch
+spanned the small cadence-preservation app upgrade; the final run recorded eight
+confirmed activity events, 54 release/cooldown-confirmed ability pairs and 37
+confirmed target selections without a hard hold at evidence capture. Known
+preflight interruptions recovered. The restarted game session began with Away
+clear, so an already-Away recovery transition was not separately induced.
+
 ## Reproduction
 
 Build and run the owned fixture only on a private desktop:
@@ -239,22 +288,25 @@ DCUO_NATIVE_ISOLATED=1 xvfb-run -a python3 scripts/check_native_bridge.py
 cargo build --release -p dcuo-native-bridge --target x86_64-pc-windows-gnu
 ```
 
-Sixteen fixture cases passed, including target-only permission and selection,
+Twenty-four fixture cases passed, including target-only permission and selection,
 selection cancellation/expiry, paired slot 2/3 events, nested-boundary cancellation,
 deferred absolute-deadline expiry, and disabled casting. Replay and expired
 requests reject; fresh casts after Stop reject for both slots without changing
 event counts. Guarded cast and selection cases prove zero events; partial Down cases for both
 slots prove one mandatory cleanup Up and no retry. Fixture and host exit cleanly.
+Eight activity cases additionally cover the exact six-argument Windows axis ABI,
+separate permission, check-only/no-event behavior, background permission, replay,
+preflight guards, cancellation/expiry, Stop and uncertain postconditions.
 The script creates and removes a
 private Wine prefix and never selects a game process.
 
 For a local development installation, copy only `dcuo-native-host.exe` and the
-optimized Windows DLL (renamed `dcuo_native_bridge_v4.dll`) into a new immutable
+optimized Windows DLL (renamed `dcuo_native_bridge_v5.dll`) into a new immutable
 subdirectory of `~/.local/libexec/dcuo-companion/native/`. Point `current` there
 using a symlink. Do not overwrite a DLL already loaded by Wine. The client
 resolves the directory once so the host and DLL come from the same installation.
 The fixture is not installed. An explicit `DCUO_NATIVE_BRIDGE_DIR` overrides the
-base directory for development. ABI4 helpers reject mismatched protocol versions.
+base directory for development. ABI5 helpers reject mismatched protocol versions.
 
 The installed companion uses the tested helper pair through `current`. Normal
 launcher startup stays disarmed. Open Combat, choose abilities and auto-targeting,

@@ -306,7 +306,7 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
-### Native activity maintenance (2026-12-11, in progress)
+### Native activity maintenance (2026-12-11, implemented and locally validated)
 
 User requests continuing until AFK prevention is implemented. Lead owns shared
 contracts, implementation/integration, isolated and live validation, local
@@ -380,6 +380,26 @@ pause/configuration recovery; preserve the next scheduled activity across those
 interruptions so automatic recovery does not produce extra camera impulses.
 Explicit Stop still resets the schedule. Workspace tests, Linux/Windows lint and
 the optimized companion rebuild pass for this small correction.
+
+Local code commits: d1e61e5 (guarded activity) and 2bba345 (cadence through
+recoverable guards). Installed the optimized companion byte-for-byte and one
+immutable ABI5 host/DLL pair, retaining ABI4 for rollback. Read-only live
+CheckActivity passed before the first original event. A 350.07-second bounded
+watch collected 176 samples, zero Away samples and maximum idle 31.46 seconds
+against the actual 300-second threshold. Seven early focus samples belonged to
+the game; the last 322 seconds of focus samples belonged only to other apps.
+The watch spans the cadence-only app upgrade. The final installed run separately
+recorded eight consumed/reset-confirmed native activity events, 54 confirmed
+ability cooldowns (42 slot 2, 12 slot 3), 37 target confirmations and zero hard
+holds at evidence capture. Known preflight guards recovered without extra
+activity impulses. The final companion and helper bytes match the tested builds;
+one companion remains enabled. All 12 local-installer tests also pass.
+
+The new game session began with Away clear, so recovery of an already-Away
+character was not separately forced; the measured result establishes prevention
+in this session. Physical Windows, long-session and general ability-pair lifetime
+acceptance remain open. No desktop combat keys, game-memory patches, personal
+snapshots or proprietary game files were committed; published packages are unchanged.
 
 ### Background native combat (2026-12-11)
 

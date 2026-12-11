@@ -62,6 +62,15 @@ checks still gate every native action. Changing settings invalidates execution
 before recovery;
 resetting preferences turns combat off.
 
+The same enabled session keeps the character active with a small original
+MouseX camera-axis event every 30 seconds, even while waiting for targets. It
+works without game focus and requires no desktop key broadcasts. The view may
+shift slightly; character movement is not part of this activity event. Off/Stop
+disable it, and gameplay guards such as chat, menus or death also pause it.
+The native activity result must confirm both consumption and an idle-counter
+reset. Unsupported bindings/routes inhibit the event; unknown delivery remains
+held for an explicit reset. This permission is never saved across app starts.
+
 A native preflight rejection that explicitly confirms no original event was
 invoked enters the normal cooldown and re-plans from fresh state (ABI3).
 An unconfirmed native invocation, release or interrupted/expired confirmation is

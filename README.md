@@ -25,6 +25,11 @@ toggle on, then resume after a cooldown and fresh checks. Unconfirmed native
 results remain held for an explicit reset; Off and Stop cancel recovery. See
 [combat test controls, evidence and limits](docs/combat.md).
 
+While this session combat is enabled, the companion also records native activity
+every 30 seconds to prevent automatic Away status. This uses a small in-game
+camera-axis event; it works in the background and stops with combat. Gameplay
+guards still pause activity, and the feature does not persist across app starts.
+
 The Broker tab compares your observed listings with other sellers' asking prices.
 Keep the companion's Broker tab selected, open My Wares in game, then browse or
 search for competing items. Observations remain visible for 15 minutes, with ages
