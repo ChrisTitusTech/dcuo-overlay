@@ -373,6 +373,14 @@ Independent native_activity_review identified missing downstream vtable checks
 and a source-capture expiry gap; both are fixed. Installation and live idle/Away
 acceptance remain in progress; no live activity has been invoked yet.
 
+The first installed live run validates the read-only native plan and records
+successful original axis events with immediate idle=0 and consumed returns while
+ability pairs continue. Recoverable guards exposed an activity cadence reset on
+pause/configuration recovery; preserve the next scheduled activity across those
+interruptions so automatic recovery does not produce extra camera impulses.
+Explicit Stop still resets the schedule. Workspace tests, Linux/Windows lint and
+the optimized companion rebuild pass for this small correction.
+
 ### Background native combat (2026-12-11)
 
 User explicitly requests continuing combat while the game lacks focus. Lead owns

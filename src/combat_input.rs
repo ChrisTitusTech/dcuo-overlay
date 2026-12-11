@@ -802,7 +802,9 @@ fn run(shared: Arc<Shared>) {
             native = None;
             pending_arm = None;
             pending = None;
-            next_activity = None;
+            if stop {
+                next_activity = None;
+            }
             deliberate_request = false;
             armed = false;
             lease = None;
@@ -851,7 +853,6 @@ fn run(shared: Arc<Shared>) {
                     deliberate_request = false;
                 }
                 pending = None;
-                next_activity = None;
                 armed = false;
                 lease = None;
                 consumed.clear();
