@@ -105,6 +105,11 @@ Ctrl+Shift+F9 and
 Stop game inputs turn combat off and cancel queued recovery. Requested-on intent
 and permission are never saved; restarting the ordinary launcher stays off.
 
+The installed recovery build passed a six-minute watch with two owned-executor
+interruptions. Both recovered automatically; the watch added 109 confirmed casts
+across both slots, with no hard hold. One recovery waited for cooldown readiness
+before resuming. This is bounded local validation, not indefinite acceptance.
+
 The existing command remains an optional shortcut to open Combat with observations
 and the preset prepared, while staying disarmed:
 

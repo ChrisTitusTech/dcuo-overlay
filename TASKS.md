@@ -1,6 +1,6 @@
 # Tasks
 
-## Automatic executor reconciliation (2026-12-11, in progress)
+## Automatic executor reconciliation (2026-12-11, locally validated)
 
 - Fix activity deadline/acknowledgement races and safely reconcile uncertain
   execution without replaying old intents. ABI 6 exposes native host identity;
@@ -31,7 +31,18 @@
 - First live helper interruption preserved the recovery ticket and caught an
   aggregate read-budget issue. Removing duplicate event-plan traversal preserved
   all guards/budgets; automatic reconciliation then resumed confirmed slot 2/3
-  casts. Final installed-build sustained/interruption verification is in progress.
+  casts. Final optimized app and ABI6 helpers are installed locally and running.
+- Final installed-build watch passed for 360.17 seconds: 109 additional confirmed
+  casts (84 slot 2, 25 slot 3), 30 target confirmations and 12 activity events.
+  The complete installed run ended that watch at 123 casts (95/28), 35 target
+  confirmations and 14 activity events. No hard holds occurred.
+- Terminating only the owned native helper twice triggered automatic executor
+  retirement/reconciliation and resumed both abilities, without app/game restart
+  or toggling combat. The second recovery waited through nine not-ready proofs
+  before cooldowns cleared. Known target/pointer preflight guards also recovered.
+- The installed app matches the validated release binary. The companion remains
+  running with session combat on; startup permission is still never persisted.
+  Production event lifetime and physical Windows acceptance remain open.
 
 ## Current status
 

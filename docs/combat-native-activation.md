@@ -41,6 +41,17 @@ transport fixture also verifies Stop acknowledgement preceding the late original
 result without replay. This remains an experimental exact-build session, with
 production event lifetime and physical Windows acceptance still open.
 
+Final local deployment validation watched the installed build for 360.17
+seconds. Two deliberate interruptions terminated only the companion-owned native
+host; each recovered automatically and resumed both slots without toggling combat
+or restarting either application. The second recovery waited through nine
+not-ready checks. The watch added 109 confirmed casts (84 slot 2, 25 slot 3),
+30 target confirmations and 12 activity events, with zero hard holds. Including
+startup before that watch, the installed run reached 123 casts (95/28), 35 target
+confirmations and 14 activity events. All relevant run errors were the two
+deliberate transport interruptions or typed preflight guards that recovered.
+The installed binary matches the validated release build; the app remains on.
+
 Exact client SHA-256:
 `5138121473841e2edd43e68e71030e9e04044e814499a0c374b7a7480810642d`.
 These observations do not apply to another build.
