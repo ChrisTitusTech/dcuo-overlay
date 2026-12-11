@@ -23,6 +23,8 @@
   game binaries. Prefer synthetic fixtures or minimal sanitized observations.
 - Keep documentation and task status aligned with demonstrated capabilities.
 - Use simple ASCII punctuation and small, coherent commits after relevant checks.
+- Never use Ctrl+Alt combinations for application hotkeys. Ctrl+Shift is allowed.
+  Ctrl+Alt function-key shortcuts conflict with Linux virtual-console switching.
 - Respect plan-only milestones and explicit user stop points. Publication and
   release actions require explicit authorization.
 

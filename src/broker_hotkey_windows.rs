@@ -103,6 +103,9 @@ pub fn listen(pid: i32) -> Result<Hotkey, String> {
 fn down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(key as i32) < 0 }
 }
+fn shortcut_chord(ctrl: bool, shift: bool, alt: bool, p: bool) -> bool {
+    ctrl && shift && !alt && p
+}
 fn released() -> bool {
     !(1..=254).any(down)
 }
@@ -246,7 +249,12 @@ fn start(
                         || {
                             (
                                 released(),
-                                down(VK_CONTROL) && down(VK_MENU) && down(b'P' as u16),
+                                shortcut_chord(
+                                    down(VK_CONTROL),
+                                    down(VK_SHIFT),
+                                    down(VK_MENU),
+                                    down(b'P' as u16),
+                                ),
                             )
                         },
                         || session_focused(pid),
@@ -315,6 +323,16 @@ fn start(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shortcut_requires_control_shift_p_without_alt() {
+        for mask in 0..16 {
+            assert_eq!(
+                shortcut_chord(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0),
+                mask == 11,
+                "modifier/key state {mask}"
+            );
+        }
+    }
     #[test]
     fn idle_focus_loss_does_not_terminate_listener() {
         use std::cell::Cell;

@@ -760,12 +760,12 @@ selection; this is screen evidence, not a proven native UI pointer. Changes clea
 the previous item price. A bounded background monitor captures only small regions
 and does not persist pixels. Missing/ambiguous layout or stale screen disables input.
 
-Ctrl+Alt+P replaces the manually focused search field with the selected name, with
+Ctrl+Shift+P replaces the manually focused search field with the selected name, with
 no Return. After a settled memory baseline and confirmed Usable by me OFF baseline,
 the user runs the search normally. Require a newer response token, exact name,
 unique item/quantity, quantity candidate one, resolved names and fresh memory. Copy
 lowest observed total minus $1 once (including own offers). Only on returning to
-the same selected item in Tradable Inventory does Ctrl+Alt+P replace Sell Price
+the same selected item in Tradable Inventory does Ctrl+Shift+P replace Sell Price
 with that stored amount, without Return. Never submit a listing or move focus.
 
 Selected inventory quantity is not read: this supports single-item pricing only,

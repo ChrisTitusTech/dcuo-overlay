@@ -255,11 +255,11 @@ impl PriceEntry {
             match event {
                 Event::Listening => {
                     self.status =
-                        "Hotkey listening: focus the intended game field, then press Ctrl+Alt+P"
+                        "Hotkey listening: focus the intended game field, then press Ctrl+Shift+P"
                             .into()
                 }
                 Event::Detected => {
-                    self.status = "Ctrl+Alt+P detected; release the keys to paste".into()
+                    self.status = "Ctrl+Shift+P detected; release the keys to paste".into()
                 }
                 Event::Pressed(_) => {}
                 Event::Started(at) => {
@@ -371,7 +371,7 @@ impl PriceEntry {
                                 self.copied = Some((name.clone(), value, Instant::now()));
                                 self.pending = None;
                                 self.status = format!(
-                                    "Ready: {value} for {name}. Return to Tradable Inventory and focus Sell Price; Ctrl+Alt+P fills it."
+                                    "Ready: {value} for {name}. Return to Tradable Inventory and focus Sell Price; Ctrl+Shift+P fills it."
                                 );
                             }
                             Ok(None) => {}
@@ -486,7 +486,7 @@ impl PriceEntry {
         }
         while let Some(event) = self.wake.as_mut().and_then(Hotkey::poll) {
             match event {
-                Event::Detected => self.status = "Ctrl+Alt+P detected; release keys".into(),
+                Event::Detected => self.status = "Ctrl+Shift+P detected; release keys".into(),
                 Event::Pressed(at) => self.accept_press(at, Instant::now()),
                 Event::Finished(result) => {
                     self.wake = None;
@@ -521,7 +521,7 @@ impl PriceEntry {
         }
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, _items: &[ItemKey]) {
-        ui.strong("Broker hotkey: Ctrl+Alt+P");
+        ui.strong("Broker hotkey: Ctrl+Shift+P");
         ui.small("Works from every companion tab. Outside this tab, Broker screen and memory reads run only after a hotkey press or while waiting for your search result.");
         ui.label(
             self.selected

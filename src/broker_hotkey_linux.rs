@@ -279,7 +279,7 @@ fn focused(c: &RustConnection, w: u32, root: u32) -> Result<(), String> {
 }
 // Num Lock is harmless for the main-keyboard ASCII strokes used here only when
 // its modifier slot has no other meaning. Unknown or shared mappings fail closed.
-fn num_lock_mask(min: u8, width: usize, keysyms: &[u32], modifiers: &[u8]) -> u16 {
+pub(crate) fn num_lock_mask(min: u8, width: usize, keysyms: &[u32], modifiers: &[u8]) -> u16 {
     if width == 0
         || !keysyms.len().is_multiple_of(width)
         || modifiers.is_empty()
@@ -348,6 +348,9 @@ fn no_modifiers(c: &RustConnection, root: u32) -> Result<(), String> {
 }
 fn down(keys: &[u8; 32], code: u8) -> bool {
     keys[usize::from(code) / 8] & (1 << (code % 8)) != 0
+}
+fn shortcut_chord(ctrl: bool, shift: bool, alt: bool, p: bool) -> bool {
+    ctrl && shift && !alt && p
 }
 #[derive(Default)]
 struct Edge {
@@ -602,10 +605,11 @@ fn run(
             .collect()
     };
     let ctrl = symbol_codes(&[0xffe3, 0xffe4]);
+    let shifts = symbol_codes(&[0xffe1, 0xffe2]);
     let alt = symbol_codes(&[0xffe9, 0xffea]);
     let p = symbol_codes(&[u32::from(b'p')]);
-    if ctrl.is_empty() || alt.is_empty() || p.len() != 1 {
-        return Err("Unsupported Ctrl+Alt+P keyboard mapping".into());
+    if ctrl.is_empty() || shifts.is_empty() || alt.is_empty() || p.len() != 1 {
+        return Err("Unsupported Ctrl+Shift+P keyboard mapping".into());
     }
     let validate = || -> Result<(), String> {
         if input_lease.as_ref().is_some_and(|lease| lease.cancelled()) {
@@ -642,8 +646,8 @@ fn run(
             let keys = c.query_keymap().map_err(err)?.reply().map_err(err)?.keys;
             let any = |codes: &[u8]| codes.iter().any(|code| down(&keys, *code));
             if edge.update(
-                any(&ctrl) && any(&alt) && any(&p),
-                !any(&ctrl) && !any(&alt) && !any(&p),
+                shortcut_chord(any(&ctrl), any(&shifts), any(&alt), any(&p)),
+                !any(&ctrl) && !any(&shifts) && !any(&alt) && !any(&p),
             ) {
                 break;
             }
@@ -656,6 +660,7 @@ fn run(
             let keys = c.query_keymap().map_err(err)?.reply().map_err(err)?.keys;
             if ctrl
                 .iter()
+                .chain(&shifts)
                 .chain(&alt)
                 .chain(&p)
                 .all(|code| !down(&keys, *code))
@@ -737,6 +742,74 @@ fn run(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn shortcut_requires_control_shift_p_without_alt() {
+        for mask in 0..16 {
+            assert_eq!(
+                shortcut_chord(mask & 1 != 0, mask & 2 != 0, mask & 4 != 0, mask & 8 != 0),
+                mask == 11,
+                "modifier/key state {mask}"
+            );
+        }
+    }
+    #[test]
+    #[ignore = "requires explicitly opted-in private Xvfb display"]
+    fn xvfb_shortcut_rejects_alt_and_accepts_control_shift_p() {
+        assert_eq!(std::env::var("DCUO_HOTKEY_XVFB").as_deref(), Ok("1"));
+        let (c, screen) = x11rb::connect(None).unwrap();
+        let root = c.setup().roots[screen].root;
+        let min = c.setup().min_keycode;
+        let map = c
+            .get_keyboard_mapping(min, c.setup().max_keycode - min + 1)
+            .unwrap()
+            .reply()
+            .unwrap();
+        let keys = [0xffe3, 0xffe1, 0xffe9, u32::from(b'p')].map(|symbol| {
+            let index = map
+                .keysyms
+                .chunks_exact(usize::from(map.keysyms_per_keycode))
+                .position(|row| row[0] == symbol)
+                .unwrap();
+            min + u8::try_from(index).unwrap()
+        });
+        let mut edge = Edge::default();
+        for (held, expected) in [
+            ([true, false, true, true], false),
+            ([true, true, true, true], false),
+            ([true, true, false, true], true),
+        ] {
+            let idle = c.query_keymap().unwrap().reply().unwrap().keys;
+            assert!(keys.iter().all(|code| !down(&idle, *code)));
+            assert!(!edge.update(false, true));
+            for (code, pressed) in keys.into_iter().zip(held) {
+                if pressed {
+                    c.xtest_fake_input(KEY_PRESS_EVENT, code, 0, root, 0, 0, 0)
+                        .unwrap()
+                        .check()
+                        .unwrap();
+                }
+            }
+            let state = c.query_keymap().unwrap().reply().unwrap().keys;
+            let chord = shortcut_chord(
+                down(&state, keys[0]),
+                down(&state, keys[1]),
+                down(&state, keys[2]),
+                down(&state, keys[3]),
+            );
+            let detected = edge.update(chord, false);
+            let repeated = edge.update(chord, false);
+            for (code, pressed) in keys.into_iter().zip(held).rev() {
+                if pressed {
+                    c.xtest_fake_input(KEY_RELEASE_EVENT, code, 0, root, 0, 0, 0)
+                        .unwrap()
+                        .check()
+                        .unwrap();
+                }
+            }
+            assert_eq!(detected, expected);
+            assert!(!repeated);
+        }
+    }
     #[test]
     #[ignore = "requires explicitly opted-in private Xvfb display"]
     fn xvfb_search_events() {

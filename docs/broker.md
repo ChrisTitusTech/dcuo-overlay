@@ -44,7 +44,7 @@ Private screenshots and probe output remain ignored, outside committed fixtures.
 Synthetic tests cover malformed/mutating data, bounds, ownership exclusion,
 response-token age retention, owner changes, partial pages and cache eviction.
 
-## Automatic selection and Ctrl+Alt+P
+## Automatic selection and Ctrl+Shift+P
 
 The shortcut works from any companion tab. Outside Broker, only the shortcut
 listener runs until you press it. OCR and listing reads stop again when the action
@@ -55,12 +55,12 @@ or pending search finishes or expires. There is no arm button or item dropdown.
    companion tab, these reads start when you press the shortcut, so keep Tradable
    Inventory visible for the first press.
 2. Turn **Usable by me off**; use **All** and **Price Ascending**. Focus the game's
-   search item field, then press/release **Ctrl+Alt+P** to replace its text with
+   search item field, then press/release **Ctrl+Shift+P** to replace its text with
    the selected name. This does not press Enter.
 3. Wait for the companion to confirm the unfiltered baseline, then run the search
    normally. A fresh matching response supplies the lowest observed total minus $1.
 4. Return to **Tradable Inventory**, selecting the same item. Focus **Sell Price**
-   and press/release **Ctrl+Alt+P**. It fills the prepared amount, without another
+   and press/release **Ctrl+Shift+P**. It fills the prepared amount, without another
    subtraction or submission. Review and submit yourself.
 
 Selection changes discard the previous prepared amount. Market price preparation
