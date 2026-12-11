@@ -24,7 +24,11 @@ pub struct CombatView {
     last_processed: Option<(Binding, u64)>,
     experimental: bool,
     experimental_start: Option<Instant>,
-    wait_initial_connection: bool,
+    requested_on: bool,
+    request_generation: u64,
+    resume_at: Option<Instant>,
+    recovery_capture_after: Option<Instant>,
+    recovery_sequence: Option<(Binding, u64)>,
 }
 impl CombatView {
     pub fn new(mut config: Config, runtime_enabled: bool) -> Self {
@@ -49,7 +53,11 @@ impl CombatView {
             last_processed: None,
             experimental: false,
             experimental_start: None,
-            wait_initial_connection: false,
+            requested_on: false,
+            request_generation: crate::combat_input::cancellation_generation(),
+            resume_at: None,
+            recovery_capture_after: None,
+            recovery_sequence: None,
         }
     }
     pub fn new_experimental(config: Config, runtime_enabled: bool) -> Self {
@@ -62,7 +70,7 @@ impl CombatView {
     pub fn enable_experimental_session(&mut self) {
         self.prepare_experimental_configuration();
         match self.begin_experimental_session() {
-            Ok(()) => self.wait_initial_connection = true,
+            Ok(()) => {}
             Err(reason) => {
                 self.status = Status {
                     state: State::Blocked,
@@ -82,27 +90,39 @@ impl CombatView {
         self.config.intent_ttl_ms = 450.min(self.config.freshness_ms);
     }
     fn begin_experimental_session(&mut self) -> Result<(), String> {
-        if self.inhibited || !self.runtime_enabled {
+        if !self.runtime_enabled {
             return Err("Connect to the game before starting combat".into());
         }
         experimental_rules_ready(&self.config)?;
-        self.stop();
+        let previous = self.last_processed.clone();
+        if self.requested_on || self.allow_inputs {
+            self.stop();
+        }
         if !self.experimental {
             // Retain one executor for the application's experimental session;
-            // Stop and configuration edits revoke permission, never auto-rearm.
+            // Explicit Stop revokes intent; temporary guards use this same executor.
             self.runtime = None;
             self.runtime = Some(Runtime::new_experimental());
             self.experimental = true;
         }
+        if let Some(runtime) = &self.runtime {
+            runtime.reset_fault();
+        }
+        self.requested_on = true;
+        self.request_generation = crate::combat_input::cancellation_generation();
+        self.allow_inputs = false;
+        self.resume_at = None;
+        self.recovery_capture_after = Some(Instant::now());
+        self.recovery_sequence = previous;
         self.experimental_start = Some(Instant::now() + Duration::from_secs(30));
         self.status = Status {
             state: State::Disarmed,
-            reason: "Return to the game within 30 seconds to start".into(),
+            reason: "Waiting for fresh gameplay; temporary guards keep the toggle on".into(),
         };
         Ok(())
     }
     fn automatic_combat_on(&self) -> bool {
-        self.allow_inputs || self.experimental_start.is_some()
+        self.requested_on
     }
     pub fn replace_config(&mut self, config: Config) {
         self.stop();
@@ -115,7 +135,11 @@ impl CombatView {
         }
         if before != self.config {
             self.config.version = self.config.version.saturating_add(1);
-            self.stop();
+            if self.requested_on {
+                self.suspend_execution();
+            } else {
+                self.stop();
+            }
             if self.config.validate().is_ok() {
                 self.save = Some(self.config.clone());
             }
@@ -146,8 +170,11 @@ impl CombatView {
         self.save.take()
     }
     pub fn stop(&mut self) {
+        self.requested_on = false;
         self.experimental_start = None;
-        self.wait_initial_connection = false;
+        self.resume_at = None;
+        self.recovery_capture_after = None;
+        self.recovery_sequence = None;
         self.allow_inputs = false;
         self.evaluator.reset();
         self.execution_evaluator.reset();
@@ -163,6 +190,39 @@ impl CombatView {
             state: State::Stopped,
             reason: "Stopped; automatic inputs disabled".into(),
         };
+    }
+    fn suspend_execution(&mut self) {
+        if self.allow_inputs || self.experimental_start.is_some() || self.resume_at.is_none() {
+            let now = Instant::now();
+            self.recovery_capture_after = Some(now);
+            self.recovery_sequence = self.last_processed.clone();
+            self.resume_at = Some(now + Duration::from_secs(1));
+            self.experimental_start = None;
+            self.allow_inputs = false;
+            self.execution_evaluator.reset();
+            self.execution_evaluation = Evaluation::default();
+            self.execution_processed = None;
+            self.was_armed = false;
+            if let Some(runtime) = &self.runtime {
+                runtime.pause();
+            }
+        }
+    }
+    fn fresh_for_resume(&self, snapshot: &Snapshot, now: Instant) -> bool {
+        snapshot.capture_start <= snapshot.capture_end
+            && snapshot.capture_end <= now
+            && now < snapshot.expires_at
+            && now.duration_since(snapshot.capture_start)
+                <= Duration::from_millis(self.config.freshness_ms)
+            && self
+                .recovery_capture_after
+                .is_none_or(|after| snapshot.capture_start > after)
+            && self
+                .recovery_sequence
+                .as_ref()
+                .is_none_or(|(binding, sequence)| {
+                    binding != &snapshot.binding || snapshot.sequence > *sequence
+                })
     }
     fn evaluate_execution(&mut self, snapshot: Option<&Snapshot>, now: Instant, armed: bool) {
         if armed && !self.was_armed {
@@ -202,29 +262,44 @@ impl CombatView {
     }
     pub fn poll(&mut self, ctx: &egui::Context, snapshot: Option<&Snapshot>, inhibited: bool) {
         self.inhibited = inhibited;
-        if !inhibited {
-            self.wait_initial_connection = false;
+        if self.requested_on
+            && self.request_generation != crate::combat_input::cancellation_generation()
+        {
+            self.stop();
         }
-        let mut arm_deadline = None;
-        if let Some(deadline) = self.experimental_start {
-            if Instant::now() >= deadline {
-                self.experimental_start = None;
-                self.wait_initial_connection = false;
-            } else if !inhibited
-                && self.config.enabled
-                && snapshot.is_some()
-                && self.runtime.is_some()
-            {
-                self.experimental_start = None;
-                self.allow_inputs = true;
-                arm_deadline = Some(deadline);
+        if self.requested_on
+            && let Some(fault) = self.runtime.as_ref().and_then(Runtime::fault)
+        {
+            self.suspend_execution();
+            if let Some(runtime) = &self.runtime {
+                let mut disabled = self.config.clone();
+                disabled.enabled = false;
+                runtime.update(disabled, None, None);
             }
+            self.status = fault;
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        }
+        let now = Instant::now();
+        if self.requested_on
+            && self.allow_inputs
+            && self
+                .runtime
+                .as_ref()
+                .is_some_and(|r| r.status().state == State::CoolingDown)
+        {
+            self.suspend_execution();
+        }
+        if self
+            .experimental_start
+            .is_some_and(|deadline| now >= deadline)
+        {
+            self.suspend_execution();
         }
         if inhibited || !self.config.enabled {
-            if self.allow_inputs
-                || self.evaluation.intent.is_some()
-                || (self.experimental_start.is_some() && !self.wait_initial_connection)
-            {
+            if self.requested_on {
+                self.suspend_execution();
+            } else if self.allow_inputs || self.experimental_start.is_some() {
                 self.stop();
             }
             self.evaluator.reset();
@@ -235,16 +310,37 @@ impl CombatView {
                 disabled.enabled = false;
                 runtime.update(disabled, None, None);
             }
-            self.status = Status {
-                state: State::Disarmed,
-                reason: if inhibited {
-                    "Combat requires a connected, unpaused game"
-                } else {
-                    "Combat observation is off"
-                }
-                .into(),
-            };
+            self.status = self
+                .runtime
+                .as_ref()
+                .and_then(Runtime::fault)
+                .filter(|_| self.requested_on)
+                .unwrap_or(Status {
+                    state: if self.requested_on {
+                        State::CoolingDown
+                    } else {
+                        State::Disarmed
+                    },
+                    reason: if inhibited {
+                        "Waiting for a connected, unpaused game"
+                    } else {
+                        "Combat observation is off"
+                    }
+                    .into(),
+                });
+            ctx.request_repaint_after(Duration::from_millis(50));
             return;
+        }
+        let mut arm_deadline = None;
+        if self.requested_on
+            && !self.allow_inputs
+            && snapshot.is_some_and(|s| self.fresh_for_resume(s, now))
+        {
+            if self.experimental_start.is_none() && self.resume_at.is_some_and(|at| now >= at) {
+                self.experimental_start = Some(now + Duration::from_secs(30));
+                self.resume_at = None;
+            }
+            arm_deadline = self.experimental_start;
         }
         let now = Instant::now();
         if let Some(snapshot) = snapshot {
@@ -291,11 +387,20 @@ impl CombatView {
         self.evaluate_execution(snapshot, now, armed);
         if let Some(runtime) = &self.runtime {
             let mut config = self.config.clone();
-            if !self.allow_inputs {
+            if !self.allow_inputs && arm_deadline.is_none() {
                 config.enabled = false;
             }
             if let Some(deadline) = arm_deadline {
-                runtime.arm_with_update(config, snapshot.cloned(), deadline);
+                if runtime.arm_at_generation(
+                    config,
+                    snapshot.cloned(),
+                    deadline,
+                    self.request_generation,
+                ) {
+                    self.allow_inputs = true;
+                    self.experimental_start = None;
+                    self.resume_at = None;
+                }
             } else {
                 runtime.update(
                     config,
@@ -307,7 +412,16 @@ impl CombatView {
                     },
                 );
             }
-            self.status = runtime.status();
+            self.status = runtime
+                .fault()
+                .filter(|_| self.requested_on)
+                .unwrap_or_else(|| runtime.status());
+            if self.requested_on
+                && (self.status.state == State::Disarmed
+                    || (!self.allow_inputs && self.status.state != State::Blocked))
+            {
+                self.status.state = State::CoolingDown;
+            }
         } else {
             self.status = Status {
                 state: State::Disarmed,
@@ -321,13 +435,13 @@ impl CombatView {
         ui.heading("Combat");
         ui.label(format!("{:?}: {}", self.status.state, self.status.reason));
         ui.colored_label(egui::Color32::GOLD,
-            "Experimental combat runs until turned off or a safety guard stops it. Release lifetime is not fully proven; every cast must confirm release and cooldown.");
+            "Experimental combat stays on through temporary guard cooldowns and resumes when fresh gameplay is valid. Uncertain native results remain held for an explicit reset; release lifetime is not fully proven.");
         let ready = self.config.rules.is_empty() || experimental_rules_ready(&self.config).is_ok();
         let mut enabled = self.automatic_combat_on();
         let mut start_requested = false;
         ui.horizontal_wrapped(|ui| {
             let response = ui.add_enabled(
-                enabled || (self.runtime_enabled && !self.inhibited && ready),
+                enabled || (self.runtime_enabled && ready),
                 egui::Checkbox::new(&mut enabled, "Automatic combat (this session)"),
             );
             if response.changed() {
@@ -342,12 +456,12 @@ impl CombatView {
                 start_requested = false;
             }
         });
-        ui.small("Turn on, then return to normal gameplay within 30 seconds. Runs without a cast-count or duration limit. Ctrl+Shift+F9 stops immediately.");
-        if self.allow_inputs && matches!(self.status.state, State::Blocked | State::Stopped) {
-            ui.label("Combat is stopped. Turn the toggle off and on to request a fresh start.");
+        ui.small("Runs without a cast-count or duration limit. Temporary interruptions pause inputs and retry after a cooldown. Ctrl+Shift+F9 turns combat off immediately.");
+        if self.requested_on && self.status.state == State::Blocked {
+            ui.label("Combat is held. Resolve the reported issue, then toggle off and on to explicitly reset it.");
         }
         if self.inhibited {
-            ui.label("Connect to the game and resume observations to enable combat.");
+            ui.label("Waiting for a connected, unpaused game; the enabled toggle is retained.");
         }
         ui.horizontal_wrapped(|ui| {
             if self.config.rules.is_empty() {
@@ -1065,6 +1179,17 @@ mod tests {
         view.evaluate_execution(Some(&snapshot), now + Duration::from_millis(300), true);
         assert!(view.execution_evaluation.intent.is_none());
     }
+    fn poll_inert(
+        view: &mut CombatView,
+        ctx: &egui::Context,
+        snapshot: Option<&Snapshot>,
+        inhibited: bool,
+    ) {
+        if let Some(runtime) = &view.runtime {
+            runtime.test_complete_cancellation();
+        }
+        view.poll(ctx, snapshot, inhibited);
+    }
     fn inert_experiment(config: Config) -> CombatView {
         let mut view = CombatView::new(config, false);
         view.runtime_enabled = true;
@@ -1074,6 +1199,7 @@ mod tests {
     }
     #[test]
     fn checkbox_enables_the_session_and_turning_it_off_cancels_active_permission() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
         let mut view = inert_experiment(Config::default());
         let ctx = egui::Context::default();
         let render = |view: &mut CombatView, events: Vec<egui::Event>| {
@@ -1124,17 +1250,18 @@ mod tests {
         click(&mut view);
         assert!(view.automatic_combat_on());
         assert!(view.experimental_start.is_some());
-        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
         assert!(view.allow_inputs);
         click(&mut view);
         assert!(!view.automatic_combat_on());
         assert!(!view.allow_inputs);
         assert!(view.experimental_start.is_none());
-        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
         assert!(!view.automatic_combat_on());
     }
     #[test]
     fn explicit_start_survives_preset_save_then_waits_for_observations_and_stop_cancels_it() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
         let mut view = inert_experiment(Config::default());
         assert!(!view.allow_inputs);
         assert!(view.experimental_start.is_none());
@@ -1146,14 +1273,14 @@ mod tests {
         assert!(view.experimental_start.is_some());
         assert!(!view.allow_inputs);
         let ctx = egui::Context::default();
-        view.poll(&ctx, None, false);
+        poll_inert(&mut view, &ctx, None, false);
         assert!(!view.allow_inputs);
         assert!(view.experimental_start.is_some());
-        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
         assert!(view.allow_inputs);
         assert!(view.experimental_start.is_none());
         view.stop();
-        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
         assert!(!view.allow_inputs);
 
         view.finish_configuration(view.config.clone(), true);
@@ -1162,7 +1289,8 @@ mod tests {
         assert!(view.experimental_start.is_none());
     }
     #[test]
-    fn stop_edits_and_preferences_reset_revoke_toggle_without_changing_target_choice() {
+    fn edits_preserve_requested_toggle_but_preferences_reset_turns_it_off() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
         let mut config = Config::ability_test();
         config.auto_target = false;
         let mut view = inert_experiment(config);
@@ -1174,10 +1302,12 @@ mod tests {
         view.finish_configuration(before, false);
         assert!(view.experimental_start.is_none());
         assert!(!view.allow_inputs);
+        assert!(view.automatic_combat_on());
 
         view.load_ability_preset();
         assert!(!view.config.auto_target);
         view.replace_config(Config::default());
+        assert!(!view.automatic_combat_on());
         view.finish_configuration(view.config.clone(), true);
         assert!(view.experimental_start.is_some());
         assert!(!view.config.auto_target);
@@ -1185,39 +1315,88 @@ mod tests {
         view.stop();
     }
     #[test]
-    fn pause_or_disconnect_cancels_pending_ui_start_and_does_not_rearm_on_resume() {
+    fn temporary_inhibition_retains_toggle_and_resumes_only_after_cooldown_and_new_capture() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
         let mut view = inert_experiment(Config::ability_test());
         let ctx = egui::Context::default();
         view.finish_configuration(view.config.clone(), true);
-        assert!(view.experimental_start.is_some());
+        let initial = observation(Instant::now());
+        poll_inert(&mut view, &ctx, Some(&initial), false);
+        assert!(view.allow_inputs);
+        poll_inert(&mut view, &ctx, None, true);
+        assert!(view.automatic_combat_on());
         assert!(!view.allow_inputs);
-        view.poll(&ctx, None, true);
-        assert!(view.experimental_start.is_none());
-        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        assert_eq!(view.status.state, State::CoolingDown);
+        let original_retry = view.resume_at.unwrap();
+        poll_inert(&mut view, &ctx, None, true);
+        assert_eq!(view.resume_at.unwrap(), original_retry);
+        let mut fresh = observation(Instant::now());
+        fresh.sequence = 2;
+        poll_inert(&mut view, &ctx, Some(&fresh), false);
+        assert!(!view.allow_inputs); // Cooldown has not elapsed.
+        view.resume_at = Some(Instant::now() - Duration::from_millis(1));
+        poll_inert(&mut view, &ctx, Some(&initial), false);
+        assert!(!view.allow_inputs); // Old capture/sequence cannot reauthorize.
+        poll_inert(&mut view, &ctx, Some(&fresh), false);
+        assert!(view.allow_inputs);
+        assert!(view.automatic_combat_on());
+        view.stop();
+        poll_inert(&mut view, &ctx, Some(&fresh), false);
+        assert!(!view.automatic_combat_on());
         assert!(!view.allow_inputs);
-
-        // The explicit CLI convenience still waits for its first connection,
-        // then follows the same cancellation rules after that connection.
-        let mut cli = inert_experiment(Config::ability_test());
-        cli.enable_experimental_session();
-        cli.poll(&ctx, None, true);
-        assert!(cli.experimental_start.is_some());
-        cli.poll(&ctx, None, false);
-        cli.poll(&ctx, None, true);
-        assert!(cli.experimental_start.is_none());
-        cli.poll(&ctx, Some(&observation(Instant::now())), false);
-        assert!(!cli.allow_inputs);
+    }
+    #[test]
+    fn emergency_stop_turns_off_requested_combat_and_cancels_automatic_recovery() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let mut view = inert_experiment(Config::ability_test());
+        let ctx = egui::Context::default();
+        view.finish_configuration(view.config.clone(), true);
+        poll_inert(&mut view, &ctx, None, true);
+        assert!(view.automatic_combat_on());
+        crate::combat_input::emergency_stop();
+        view.resume_at = Some(Instant::now() - Duration::from_secs(1));
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        assert!(!view.automatic_combat_on());
+        assert!(!view.allow_inputs);
+        assert!(!view.runtime.as_ref().unwrap().test_has_arm_request());
+    }
+    #[test]
+    fn uncertain_result_stays_latched_across_recovery_updates_until_explicit_reset() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let mut view = inert_experiment(Config::ability_test());
+        let ctx = egui::Context::default();
+        view.finish_configuration(view.config.clone(), true);
+        view.runtime
+            .as_ref()
+            .unwrap()
+            .test_publish(State::Blocked, "Native release unconfirmed");
+        for _ in 0..3 {
+            view.resume_at = Some(Instant::now() - Duration::from_secs(1));
+            poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+            assert!(view.automatic_combat_on());
+            assert!(!view.allow_inputs);
+            assert_eq!(view.status.reason, "Native release unconfirmed");
+            assert!(!view.runtime.as_ref().unwrap().test_has_arm_request());
+        }
+        view.stop();
+        view.finish_configuration(view.config.clone(), true);
+        assert!(view.runtime.as_ref().unwrap().fault().is_none());
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        assert!(view.allow_inputs);
     }
     #[test]
     fn disconnected_preview_and_expired_start_cannot_grant_permission() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
         let mut view = inert_experiment(Config::ability_test());
         view.inhibited = true;
-        assert!(view.begin_experimental_session().is_err());
+        assert!(view.begin_experimental_session().is_ok());
+        assert!(view.automatic_combat_on());
         assert!(!view.allow_inputs);
         view.inhibited = false;
         view.begin_experimental_session().unwrap();
         view.experimental_start = Some(Instant::now() - Duration::from_secs(1));
-        view.poll(
+        poll_inert(
+            &mut view,
             &egui::Context::default(),
             Some(&observation(Instant::now())),
             false,
@@ -1231,6 +1410,7 @@ mod tests {
     }
     #[test]
     fn experimental_start_rejects_unsupported_enabled_contracts_without_replacing_user_rules() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
         for case in 0..8 {
             let mut config = Config::ability_test();
             match case {

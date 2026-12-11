@@ -28,6 +28,11 @@
   session combat toggle may run without a cast-count or duration limit until
   disabled or a safety guard stops it. Keep one pending action and all release,
   cooldown, freshness, context and cancellation checks; do not auto-retry faults.
+  The next follow-up keeps requested-on intent through recoverable guards. Treat
+  known pre-dispatch interruptions as cooldowns, then automatically rearm only
+  with a newer fresh capture and full exact-build/context checks. Explicit Off,
+  Stop and emergency Stop cancel recovery. Unknown native delivery, release or
+  interrupted confirmation remains latched until an explicit user reset.
 - Reject unsupported game builds and ambiguous profiles rather than guessing.
 - Track validity and API comparison per field. Never label all memory verified
   because character identity matched.

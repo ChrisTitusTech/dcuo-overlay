@@ -73,6 +73,7 @@ pub(crate) fn cancellation_generation() -> u64 {
 pub enum State {
     Disarmed,
     Blocked,
+    CoolingDown,
     Armed,
     Executing,
     Stopped,
@@ -101,13 +102,16 @@ struct Mailbox {
     authorization: Option<(Config, Option<Binding>)>,
     latest: Option<Update>,
     stop: bool,
-    arm_request: Option<(Instant, u64)>,
+    pause: bool,
+    fault: Option<Status>,
+    arm_request: Option<(Instant, u64, u64)>,
     shutdown: bool,
     status: Status,
     events: VecDeque<Status>,
 }
 struct Shared {
     experimental: bool,
+    arm_epoch: std::sync::atomic::AtomicU64,
     authorization_epoch: std::sync::atomic::AtomicU64,
     mailbox: Mutex<Mailbox>,
     wake: Condvar,
@@ -133,6 +137,7 @@ impl Runtime {
     fn create(experimental: bool) -> Self {
         let shared = Arc::new(Shared {
             experimental,
+            arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
@@ -162,20 +167,68 @@ impl Runtime {
     }
     /// Replaces the pending observation/intent; never queues an action backlog.
     pub fn update(&self, config: Config, snapshot: Option<Snapshot>, intent: Option<Intent>) {
-        self.submit(config, snapshot, intent, None);
+        let _ = self.submit(config, snapshot, intent, None);
     }
     /// Publish permission and the deliberate arm request in one mailbox operation.
     /// The caller's original deadline is retained while observations connect.
-    pub fn arm_with_update(&self, config: Config, snapshot: Option<Snapshot>, deadline: Instant) {
-        self.submit(config, snapshot, None, Some(deadline));
+    pub fn arm_with_update(
+        &self,
+        config: Config,
+        snapshot: Option<Snapshot>,
+        deadline: Instant,
+    ) -> bool {
+        self.arm_at_generation(config, snapshot, deadline, cancellation_generation())
+    }
+    pub fn arm_at_generation(
+        &self,
+        config: Config,
+        snapshot: Option<Snapshot>,
+        deadline: Instant,
+        generation: u64,
+    ) -> bool {
+        self.submit(config, snapshot, None, Some((deadline, generation)))
+    }
+    /// Only an explicit user start/reset may clear an uncertain native result.
+    pub fn reset_fault(&self) {
+        self.shared.arm_epoch.fetch_add(1, Ordering::AcqRel);
+        if let Ok(mut m) = self.shared.mailbox.lock() {
+            m.fault = None;
+            m.arm_request = None;
+            m.status = Status::default();
+        }
+    }
+    pub fn fault(&self) -> Option<Status> {
+        self.shared
+            .mailbox
+            .lock()
+            .map(|m| m.fault.clone())
+            .unwrap_or_else(|_| {
+                Some(Status {
+                    state: State::Blocked,
+                    reason: "Input mailbox fault".into(),
+                })
+            })
+    }
+    /// Cancel execution promptly while retaining the user's requested-on intent.
+    pub fn pause(&self) {
+        self.shared.arm_epoch.fetch_add(1, Ordering::AcqRel);
+        self.shared.stop.store(true, Ordering::Release);
+        if let Ok(mut m) = self.shared.mailbox.lock() {
+            m.pause = true;
+            m.arm_request = None;
+            if let Some(u) = m.latest.as_mut() {
+                u.intent = None;
+            }
+        }
+        self.shared.wake.notify_one();
     }
     fn submit(
         &self,
         config: Config,
         snapshot: Option<Snapshot>,
         intent: Option<Intent>,
-        arm_deadline: Option<Instant>,
-    ) {
+        arm_deadline: Option<(Instant, u64)>,
+    ) -> bool {
         let intent = snapshot.as_ref().and(intent);
         if let Ok(mut m) = self.shared.mailbox.lock() {
             let binding = snapshot.as_ref().map(|s| s.binding.clone());
@@ -195,17 +248,33 @@ impl Runtime {
                 snapshot,
                 intent,
             });
-            if let Some(deadline) = arm_deadline {
-                m.arm_request = Some((deadline, cancellation_generation()));
+            if let Some((deadline, generation)) = arm_deadline {
+                if m.fault.is_some() || m.stop || m.pause || generation != cancellation_generation()
+                {
+                    return false;
+                }
+                m.arm_request = Some((
+                    deadline.min(Instant::now() + Duration::from_secs(30)),
+                    generation,
+                    self.shared.arm_epoch.load(Ordering::Acquire),
+                ));
+                m.status = Status {
+                    state: State::Disarmed,
+                    reason: "Arm requested; waiting for focused fresh gameplay".into(),
+                };
             }
+        } else {
+            return false;
         }
         self.shared.wake.notify_one();
+        true
     }
     #[cfg(all(test, feature = "window"))]
     pub(crate) fn experimental_without_worker() -> Self {
         Self {
             shared: Arc::new(Shared {
                 experimental: true,
+                arm_epoch: std::sync::atomic::AtomicU64::new(0),
                 authorization_epoch: std::sync::atomic::AtomicU64::new(0),
                 mailbox: Mutex::new(Mailbox::default()),
                 wake: Condvar::new(),
@@ -214,7 +283,22 @@ impl Runtime {
             worker: None,
         }
     }
+    #[cfg(all(test, feature = "window"))]
+    pub(crate) fn test_complete_cancellation(&self) {
+        let mut m = self.shared.mailbox.lock().unwrap();
+        m.stop = false;
+        m.pause = false;
+    }
+    #[cfg(all(test, feature = "window"))]
+    pub(crate) fn test_publish(&self, state: State, reason: &str) {
+        publish(&self.shared, state, reason);
+    }
+    #[cfg(all(test, feature = "window"))]
+    pub(crate) fn test_has_arm_request(&self) -> bool {
+        self.shared.mailbox.lock().unwrap().arm_request.is_some()
+    }
     pub fn stop(&self) {
+        self.shared.arm_epoch.fetch_add(1, Ordering::AcqRel);
         self.shared.stop.store(true, Ordering::Release);
         if let Ok(mut m) = self.shared.mailbox.lock() {
             m.stop = true;
@@ -257,6 +341,12 @@ fn publish(shared: &Shared, state: State, reason: impl Into<String>) {
             state,
             reason: reason.into(),
         };
+        if m.fault.is_some() && state != State::Stopped {
+            return;
+        }
+        if state == State::Blocked {
+            m.fault = Some(status.clone());
+        }
         if m.status != status {
             if std::env::var_os("DCUO_COMBAT_TRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
                 eprintln!("combat input: {:?}: {}", status.state, status.reason);
@@ -612,6 +702,45 @@ impl Confirmation {
     }
 }
 
+fn faulted(shared: &Shared) -> bool {
+    shared
+        .mailbox
+        .lock()
+        .map(|m| m.fault.is_some())
+        .unwrap_or(true)
+}
+fn arm_request_current(
+    shared: &Shared,
+    generation: u64,
+    epoch: u64,
+    batch_cancelled: bool,
+) -> bool {
+    !batch_cancelled
+        && !faulted(shared)
+        && generation == cancellation_generation()
+        && epoch == shared.arm_epoch.load(Ordering::Acquire)
+}
+fn accept_hotkey_reset(shared: &Shared, generation: u64, epoch: u64) -> Option<u64> {
+    let mut mailbox = shared.mailbox.lock().ok()?;
+    if mailbox.stop || mailbox.pause || generation != cancellation_generation() {
+        return None;
+    }
+    let next = epoch.wrapping_add(1);
+    shared
+        .arm_epoch
+        .compare_exchange(epoch, next, Ordering::AcqRel, Ordering::Acquire)
+        .ok()?;
+    mailbox.fault = None;
+    mailbox.arm_request = None;
+    Some(next)
+}
+fn guard_failure(confirmation_pending: bool, dispatch_started: bool) -> State {
+    if confirmation_pending || dispatch_started {
+        State::Blocked
+    } else {
+        State::CoolingDown
+    }
+}
 fn run(shared: Arc<Shared>) {
     let mut backend = match platform::Backend::new() {
         Ok(b) => b,
@@ -633,20 +762,30 @@ fn run(shared: Arc<Shared>) {
     let mut pending: Option<Confirmation> = None;
     let mut deliberate_request = false;
     let mut arm_generation = cancellation_generation();
+    let mut active_arm_epoch = shared.arm_epoch.load(Ordering::Acquire);
     loop {
-        let (update, stop, shutdown, request) = match shared.mailbox.lock() {
+        let (update, stop, pause, shutdown, request) = match shared.mailbox.lock() {
             Ok(mut m) => {
                 let u = m.latest.take();
                 let s = m.stop;
                 m.stop = false;
-                (u, s, m.shutdown, m.arm_request.take())
+                let p = m.pause;
+                m.pause = false;
+                (u, s, p, m.shutdown, m.arm_request.take())
             }
             Err(_) => break,
         };
         if shutdown {
             break;
         }
-        if stop {
+        if stop || pause {
+            if pending.is_some() {
+                publish(
+                    &shared,
+                    State::Blocked,
+                    "Native confirmation interrupted; result requires explicit reset",
+                );
+            }
             native = None;
             pending_arm = None;
             pending = None;
@@ -657,8 +796,16 @@ fn run(shared: Arc<Shared>) {
             context_deadline = None;
             publish(
                 &shared,
-                State::Stopped,
-                "Stopped; deliberate fresh arm required",
+                if stop {
+                    State::Stopped
+                } else {
+                    State::CoolingDown
+                },
+                if stop {
+                    "Stopped; deliberate fresh arm required"
+                } else {
+                    "Inputs paused; waiting for fresh gameplay"
+                },
             );
         }
         if let Some(u) = update {
@@ -672,6 +819,13 @@ fn run(shared: Arc<Shared>) {
                 .map(|s| s.binding.clone())
                 .or_else(|| binding.clone());
             if config != fingerprint || binding != next_binding {
+                if pending.is_some() {
+                    publish(
+                        &shared,
+                        State::Blocked,
+                        "Session or configuration changed before native confirmation; explicit reset required",
+                    );
+                }
                 native = None;
                 trace_authorization_change(
                     binding.as_ref(),
@@ -689,20 +843,25 @@ fn run(shared: Arc<Shared>) {
                 context_deadline = None;
                 publish(
                     &shared,
-                    State::Disarmed,
-                    "Configuration or session changed; fresh arm required",
+                    if shared.experimental {
+                        State::CoolingDown
+                    } else {
+                        State::Disarmed
+                    },
+                    "Configuration or session changed; waiting for fresh gameplay",
                 );
             }
             config = fingerprint;
             binding = next_binding;
             current = Some(u);
         }
-        if let Some((deadline, generation)) = request
-            && generation == cancellation_generation()
+        if let Some((deadline, generation, request_epoch)) = request
+            && arm_request_current(&shared, generation, request_epoch, stop || pause)
             && !armed
         {
             pending_arm = Some(deadline);
             arm_generation = generation;
+            active_arm_epoch = request_epoch;
             deliberate_request = true;
             shared.stop.store(false, Ordering::Release);
             publish(
@@ -711,7 +870,10 @@ fn run(shared: Arc<Shared>) {
                 "Arm requested; waiting for focused fresh gameplay",
             );
         }
-        if pending_arm.is_some() && arm_generation != cancellation_generation() {
+        if pending_arm.is_some()
+            && (arm_generation != cancellation_generation()
+                || active_arm_epoch != shared.arm_epoch.load(Ordering::Acquire))
+        {
             pending_arm = None;
             deliberate_request = false;
         }
@@ -719,6 +881,13 @@ fn run(shared: Arc<Shared>) {
             Ok((_, true)) => {
                 emergency_stop();
                 shared.stop.store(true, Ordering::Release);
+                if pending.is_some() {
+                    publish(
+                        &shared,
+                        State::Blocked,
+                        "Native confirmation interrupted by emergency Stop; explicit reset required",
+                    );
+                }
                 pending_arm = None;
                 pending = None;
                 deliberate_request = false;
@@ -729,16 +898,25 @@ fn run(shared: Arc<Shared>) {
                 native = None;
                 publish(&shared, State::Stopped, "Emergency Stop");
             }
-            Ok((true, false)) if !armed => {
+            Ok((true, false)) if !armed && !stop && !pause => {
+                let hotkey_epoch = shared.arm_epoch.load(Ordering::Acquire);
+                let hotkey_generation = cancellation_generation();
                 let focused = binding
                     .as_ref()
                     .ok_or_else(|| "Combat snapshot unavailable".to_string())
                     .and_then(|binding| backend.validate(binding));
                 match focused {
                     Ok(()) => {
+                        let Some(epoch) =
+                            accept_hotkey_reset(&shared, hotkey_generation, hotkey_epoch)
+                        else {
+                            pending_arm = None;
+                            continue;
+                        };
+                        active_arm_epoch = epoch;
                         pending_arm = Some(Instant::now() + Duration::from_secs(2));
                         deliberate_request = false;
-                        arm_generation = cancellation_generation();
+                        arm_generation = hotkey_generation;
                         publish(
                             &shared,
                             State::Disarmed,
@@ -747,18 +925,19 @@ fn run(shared: Arc<Shared>) {
                     }
                     Err(e) => {
                         pending_arm = None;
-                        publish(&shared, State::Blocked, e);
+                        publish(&shared, State::CoolingDown, e);
                     }
                 }
             }
             Err(e) => {
+                let failure = guard_failure(pending.is_some(), false);
                 pending_arm = None;
                 pending = None;
                 deliberate_request = false;
                 native = None;
                 armed = false;
                 lease = None;
-                publish(&shared, State::Blocked, e);
+                publish(&shared, failure, e);
             }
             _ => {}
         }
@@ -771,8 +950,8 @@ fn run(shared: Arc<Shared>) {
                 pending_arm = None;
                 publish(
                     &shared,
-                    State::Blocked,
-                    "Arm request expired; release shortcut and retry with valid gameplay context",
+                    State::CoolingDown,
+                    "Waiting for valid gameplay before the next arm attempt",
                 );
             } else if let Err(error) = focused {
                 if !deliberate_request {
@@ -784,6 +963,10 @@ fn run(shared: Arc<Shared>) {
                     .as_ref()
                     .ok_or_else(|| "Combat snapshot unavailable".to_string())
                     .and_then(|u| {
+                        if faulted(&shared) {
+                            pending_arm = None;
+                            return Err("Native result requires explicit reset".into());
+                        }
                         if !crate::native_game::PAIR_LIFETIME_PROVEN && !shared.experimental {
                             return Err(
                                 "Native activation blocked: lifetime/release contract unvalidated"
@@ -817,6 +1000,8 @@ fn run(shared: Arc<Shared>) {
                                 }
                                 shared.stop.load(Ordering::Acquire)
                                     || Instant::now() >= deadline
+                                    || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
+                                    || arm_generation != cancellation_generation()
                                     || backend.validate(&s.binding).is_err()
                             })
                             .inspect_err(|_| {
@@ -848,19 +1033,33 @@ fn run(shared: Arc<Shared>) {
                         if pending_arm.is_some() {
                             publish(&shared, State::Disarmed, format!("Waiting to arm: {e}"));
                         } else {
-                            publish(&shared, State::Blocked, e);
+                            publish(
+                                &shared,
+                                if faulted(&shared) {
+                                    State::Blocked
+                                } else {
+                                    State::CoolingDown
+                                },
+                                e,
+                            );
                         }
                     }
                 }
             }
         }
         if armed {
+            let confirmation_pending = pending.is_some();
+            let mut dispatch_started = false;
             let valid: Result<(), String> = current
                 .as_ref()
                 .ok_or_else(|| "Observation unavailable".into())
                 .and_then(|u| {
                     let l = lease.as_ref().ok_or("Input lease missing")?;
-                    if l.cancelled() || shared.stop.load(Ordering::Acquire) {
+                    if l.cancelled()
+                        || shared.stop.load(Ordering::Acquire)
+                        || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
+                        || arm_generation != cancellation_generation()
+                    {
                         return Err("Stop requested".into());
                     }
                     backend.validate(binding.as_ref().ok_or("Game binding unavailable")?)?;
@@ -915,7 +1114,7 @@ fn run(shared: Arc<Shared>) {
                         {
                             let mailbox =
                                 shared.mailbox.lock().map_err(|_| "Input mailbox fault")?;
-                            if mailbox.stop || mailbox.shutdown {
+                            if mailbox.stop || mailbox.pause || mailbox.shutdown {
                                 return Err("Target selection stopped before dispatch".into());
                             }
                             if let Some(latest) = &mailbox.latest {
@@ -945,6 +1144,7 @@ fn run(shared: Arc<Shared>) {
                                 State::Executing,
                                 "Selecting one native hostile target; awaiting fresh confirmation",
                             );
+                            dispatch_started = true;
                             native
                                 .as_mut()
                                 .ok_or("Native target bridge unavailable")?
@@ -955,6 +1155,9 @@ fn run(shared: Arc<Shared>) {
                                     }
                                     shared.stop.load(Ordering::Acquire)
                                         || l.cancelled()
+                                        || shared.arm_epoch.load(Ordering::Acquire)
+                                            != active_arm_epoch
+                                        || arm_generation != cancellation_generation()
                                         || shared.authorization_epoch.load(Ordering::Acquire)
                                             != epoch
                                         || Instant::now() >= candidate.expires_at
@@ -1001,7 +1204,7 @@ fn run(shared: Arc<Shared>) {
                             shared.authorization_epoch.load(Ordering::Acquire);
                         // Read the newest mailbox again immediately before dispatch.
                         if let Ok(m) = shared.mailbox.lock() {
-                            if m.stop || m.shutdown {
+                            if m.stop || m.pause || m.shutdown {
                                 return Err("Stop requested".into());
                             }
                             if let Some(newest) = &m.latest {
@@ -1017,6 +1220,7 @@ fn run(shared: Arc<Shared>) {
                         {
                             return Err("Experimental session allows only ability slots 2/3".into());
                         }
+                        dispatch_started = true;
                         native
                             .as_mut()
                             .ok_or("Native ability bridge unavailable")?
@@ -1027,6 +1231,8 @@ fn run(shared: Arc<Shared>) {
                                 }
                                 shared.stop.load(Ordering::Acquire)
                                     || l.cancelled()
+                                    || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
+                                    || arm_generation != cancellation_generation()
                                     || shared.authorization_epoch.load(Ordering::Acquire)
                                         != authorization_epoch
                                     || Instant::now() >= intent.expires_at
@@ -1055,7 +1261,11 @@ fn run(shared: Arc<Shared>) {
                 armed = false;
                 lease = None;
                 native = None;
-                publish(&shared, State::Blocked, e);
+                publish(
+                    &shared,
+                    guard_failure(confirmation_pending, dispatch_started),
+                    e,
+                );
             }
         }
         let Ok(m) = shared.mailbox.lock() else {
@@ -1083,6 +1293,9 @@ fn wait_shutdown(shared: &Shared) {
         let _ = shared.wake.wait_timeout(m, Duration::from_millis(10));
     }
 }
+
+#[cfg(test)]
+pub(crate) static LEASE_TEST: Mutex<()> = Mutex::new(());
 
 #[cfg(test)]
 mod tests {
@@ -1258,10 +1471,85 @@ mod tests {
         );
     }
     #[test]
+    fn recovery_never_clears_unknown_results_and_stop_invalidates_extracted_arm_requests() {
+        let _serial = LEASE_TEST.lock().unwrap();
+        let shared = Arc::new(Shared {
+            experimental: true,
+            arm_epoch: std::sync::atomic::AtomicU64::new(0),
+            authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            mailbox: Mutex::new(Mailbox::default()),
+            wake: Condvar::new(),
+            stop: AtomicBool::new(false),
+        });
+        let runtime = Runtime {
+            shared: shared.clone(),
+            worker: None,
+        };
+        let update = arm_fixture(Instant::now());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        assert!(runtime.arm_with_update(update.config.clone(), update.snapshot.clone(), deadline));
+        let (_, generation, epoch) = shared.mailbox.lock().unwrap().arm_request.take().unwrap();
+        assert!(arm_request_current(&shared, generation, epoch, false));
+        assert!(!arm_request_current(&shared, generation, epoch, true));
+        runtime.pause();
+        assert!(shared.stop.load(Ordering::Acquire));
+        assert!(accept_hotkey_reset(&shared, generation, epoch).is_none());
+        assert!(!arm_request_current(&shared, generation, epoch, false));
+        assert!(!runtime.arm_with_update(update.config.clone(), update.snapshot.clone(), deadline));
+        {
+            let mut m = shared.mailbox.lock().unwrap();
+            m.pause = false;
+        }
+        publish(
+            &shared,
+            guard_failure(true, false),
+            "Cooldown confirmation unknown",
+        );
+        runtime.update(update.config.clone(), None, None);
+        publish(&shared, State::CoolingDown, "New healthy context");
+        assert_eq!(
+            runtime.fault().unwrap().reason,
+            "Cooldown confirmation unknown"
+        );
+        assert!(!runtime.arm_with_update(update.config.clone(), update.snapshot.clone(), deadline));
+        runtime.stop();
+        assert!(shared.mailbox.lock().unwrap().arm_request.is_none());
+        assert!(runtime.fault().is_some());
+        {
+            let mut m = shared.mailbox.lock().unwrap();
+            m.stop = false;
+        }
+        let before_reset = shared.arm_epoch.load(Ordering::Acquire);
+        let hotkey_epoch = accept_hotkey_reset(&shared, generation, before_reset).unwrap();
+        assert!(runtime.fault().is_none());
+        assert!(arm_request_current(
+            &shared,
+            generation,
+            hotkey_epoch,
+            false
+        ));
+        runtime.reset_fault();
+        assert!(!arm_request_current(
+            &shared,
+            generation,
+            hotkey_epoch,
+            false
+        ));
+        assert!(!arm_request_current(&shared, generation, epoch, false));
+        assert!(runtime.arm_with_update(update.config.clone(), update.snapshot.clone(), deadline));
+        emergency_stop();
+        assert!(!runtime.arm_at_generation(update.config, update.snapshot, deadline, generation));
+        assert_eq!(guard_failure(false, false), State::CoolingDown);
+        assert_eq!(guard_failure(false, true), State::Blocked);
+        assert_eq!(guard_failure(true, false), State::Blocked);
+        assert_eq!(guard_failure(true, true), State::Blocked);
+    }
+    #[test]
     fn arm_request_is_atomic_with_permission_keeps_its_deadline_and_is_cleared_by_stop() {
         let _serial = LEASE_TEST.lock().unwrap();
         let shared = Arc::new(Shared {
             experimental: true,
+            arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
@@ -1281,7 +1569,8 @@ mod tests {
         );
         {
             let mailbox = shared.mailbox.lock().unwrap();
-            let (deadline, generation) = mailbox.arm_request.unwrap();
+            let (deadline, generation, epoch) = mailbox.arm_request.unwrap();
+            assert_eq!(epoch, shared.arm_epoch.load(Ordering::Acquire));
             assert_eq!(deadline, original_deadline);
             assert_eq!(generation, cancellation_generation());
             let latest = mailbox.latest.as_ref().unwrap();
@@ -1537,7 +1826,6 @@ mod tests {
             .is_err()
         );
     }
-    static LEASE_TEST: Mutex<()> = Mutex::new(());
     #[test]
     fn consumed_intent_expiry_does_not_stop_the_armed_observation_loop() {
         let now = Instant::now();
@@ -1576,6 +1864,7 @@ mod tests {
         let _serial = LEASE_TEST.lock().unwrap();
         let shared = Arc::new(Shared {
             experimental: false,
+            arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
@@ -1696,13 +1985,14 @@ mod tests {
     fn status_queue_is_bounded_and_latest_mailbox_replaces() {
         let shared = Shared {
             experimental: false,
+            arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
         };
         for n in 0..100 {
-            publish(&shared, State::Blocked, n.to_string());
+            publish(&shared, State::CoolingDown, n.to_string());
         }
         let m = shared.mailbox.lock().unwrap();
         assert_eq!(m.events.len(), 32);

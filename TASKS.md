@@ -306,6 +306,45 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
+### Recoverable guard cooldowns (2026-12-11)
+
+User requests keeping the toggle on and treating safety guards as cooldowns.
+Lead owns combat_input.rs/combat_view.rs, documentation, validation, local
+installation and commits. Offline read-only workers combat_recovery_review and
+combat_recovery_final (gpt-6.1-sol) review execution phases, cancellation races,
+freshness and unknown-result holds; no worker performs live operations.
+
+Requested-on intent is separate from execution permission. Known pre-dispatch
+guard interruptions cool down and automatically rearm only after at least one
+second and a new capture/sequence, retaining all exact-build/context/target/action
+checks. Pause, missing data, lost focus, menus and config/session changes retain
+the toggle; no invalid state authorizes a cast. Individual arm requests keep one
+original deadline capped at 30 seconds. Off/Stop/F9 revoke intent and queued
+recovery. Native delivery/release uncertainty or interrupted confirmation is
+latched across updates until explicit reset; the toggle stays on but held.
+Native ABI/helper interfaces and the production lifetime gate are unchanged.
+
+Review identified stop/coalesced-request and F8 validation cancellation races.
+Arm epochs and the anchored global Stop generation revoke extracted requests.
+The F8 reset uses a checked epoch exchange under the mailbox lock, never adopting
+an intervening pause/Stop. Final mailbox dispatch checks include temporary pause.
+Tests cover new capture/sequence and cooldown boundaries, automatic resume,
+unknown-result latching, queued request cancellation, F9, and the checkbox path.
+Validation: 435 workspace tests passed (12 explicit opt-ins ignored), 273
+headless tests passed, strict all-targets Clippy passed for Linux and Windows
+GNU, and formatting/diff checks passed. Initial obsolete stop-on-inhibition and
+status-queue assertions were updated to the new policy; new recovery/latching/
+epoch assertions and the full suite then passed. No additional native calls or
+live recovery acceptance are claimed; dispatch/helper code is unchanged and
+reuses previous isolated/live evidence. General lifetime acceptance stays open.
+
+Optimized companion build passed. The ownership-aware upgrader installed the
+binary byte-for-byte, and the existing immutable ABI2 helper pair was verified.
+The previous recorded companion closed normally; the update opened to Combat
+with the toggle off. Its normal X11 window properties, ordinary launcher without
+experimental startup, and absence of startup arming/execution were verified.
+Existing settings and unrelated user scripts were preserved.
+
 ### Continuous session combat toggle (2026-12-11)
 
 User explicitly removes the eight-attempt cap and requests indefinite combat

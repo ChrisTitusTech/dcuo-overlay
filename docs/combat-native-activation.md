@@ -100,13 +100,20 @@ with no cast-count/session-duration limit and one pending action at a time. A
 fresh exact-build baseline and focused game are required to arm. Each dispatch
 rechecks gameplay/chat/menu state, owner, hostile target, range, cooldown,
 resources, binding and deadline. No desktop ability keys are broadcast.
+The requested-on setting is separate from execution permission. Known
+pre-dispatch guard failures enter a cooldown and automatically request rearming
+after at least one second with a newer capture/sequence. Every new attempt still
+needs full exact-build/context proof. Expiring initial arm attempts never renew
+an old request; a later attempt uses newly validated observations.
 
 After Down, Up is freshly resolved and invoked, including release cleanup after a
 stop or expiry. A fresh held-state read must show release. The companion then
 requires a newer, positive cooldown for that exact slot within two seconds before
-another action. Unknown release, absent cooldown change, unexpected target,
-focus loss, known menu/death state or changed ownership/session stops execution.
-There is no retry after an unknown result and no automatic rearm after a stop.
+another action. Unknown delivery/release, absent cooldown change or interrupted
+confirmation latches a hold across later config/session updates; only an explicit
+reset may clear it. Focus/menu/death/ownership/read gaps before dispatch pause
+inputs and retain requested-on intent. Off and emergency Stop cancel recovery;
+no automatic retry is allowed after an uncertain native result.
 
 When no target is selected, the pure planner chooses a fresh living, targetable,
 proven hostile NPC in range of an eligible ability. The bridge validates the
@@ -209,9 +216,10 @@ base directory for development. ABI2 helpers reject mismatched protocol versions
 The installed companion uses the tested helper pair through `current`. Normal
 launcher startup stays disarmed. Open Combat, choose abilities and auto-targeting,
 then turn on **Automatic combat (this session)** and return to the game within
-30 seconds. It continues until toggled off or stopped by a safety guard; every
-cast still requires release/cooldown confirmation. Stop, edits and preference
-resets revoke permission. Permission is not saved. The advanced developer command remains available for
+normal gameplay. Temporary guard interruptions retain the toggle and pause
+execution; recovery waits for a cooldown and newer observations. Each cast still
+requires release/cooldown confirmation. Off, Stop and preference resets revoke
+intent; config edits pause for revalidation. Permission is not saved. The advanced developer command remains available for
 another explicit experimental session with the current game process:
 
 ```sh
@@ -222,7 +230,8 @@ Return focus to normal gameplay within the initial 30-second arm request. The
 Combat surface shows ability toggles, auto-target control, the session toggle,
 Stop and the current stop reason. Ctrl+Shift+F9 is emergency Stop; Ctrl+Shift+F8
 can arm while session permission is enabled. No Ctrl+Alt shortcuts are registered. The application
-does not restore focus or rearm itself after interruption. Ordinary launcher
+never restores focus. It may rearm after recoverable guards while requested on,
+but uncertain results stay held for an explicit reset. Ordinary launcher
 startup keeps production activation disabled; permission is not saved.
 
 The local companion installer still owns only its documented executable,

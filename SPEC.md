@@ -69,20 +69,29 @@ the original target-selection event, then require a fresh matching target before
 planning a cast. Merely choosing a candidate never authorizes an ability.
 
 The user approved experimental native slot 2/3 casts despite the remaining
-release-lifetime gap, then explicitly removed the eight-attempt limit. The
-session combat toggle runs without a cast-count or duration limit while enabled.
-Keep one attempt at a time, fresh held-state release verification and a positive
-native cooldown confirmation before continuing. Stop on unknown release, no
-cooldown change, focus/context loss or Stop; faults never trigger automatic
-rearming/retry. Production acceptance remains closed and session permission is
-never saved. Do not infer general combat or long-session acceptance.
+release-lifetime gap, removed the eight-attempt limit, then requested that the
+session toggle stay on through temporary guards. Keep requested-on intent
+separate from actual execution permission. Known pre-dispatch interruptions
+(focus, menus/chat, death, missing/stale observations or connection/session
+changes) pause inputs and enter a cooldown instead of turning the toggle off.
+Retry no sooner than one second, with a newer capture/sequence and full fresh
+exact-build, ownership, gameplay, target and readiness proofs before dispatch.
+There is no cast-count or duration limit while enabled.
 
-The normal companion exposes the experiment through an explicit **Automatic
-combat (this session)** toggle, ability toggles, auto-target selection and Stop.
-Turning on grants transient permission and one original 30-second focus/context
-request; no command-line flag is required. Turning off, editing configuration
-or resetting preferences revokes permission and cancels pending work. Ordinary
-launcher startup never arms automatically.
+Keep one pending action and require release plus an exact-slot positive cooldown
+confirmation before another action. Unknown delivery/release or interrupted /
+expired postconditions latch a visible hold; neither fresh configuration nor
+automatic recovery clears it. Only a deliberate user reset may clear that hold.
+Off, Stop and emergency Stop cancel all future retries and revoke armed intent.
+Production acceptance remains closed. Session permission is never saved, and
+ordinary startup never arms automatically. Do not infer general combat or
+long-session acceptance.
+
+The normal companion exposes **Automatic combat (this session)**, ability
+toggles, auto-target selection and Stop. Each arm attempt has an original deadline
+of at most 30 seconds; an expired pre-dispatch arm attempt is a cooldown, not a
+renewed stale request. Configuration edits invalidate execution and cool down
+while retaining requested-on intent; resetting preferences turns it off.
 
 ## Architecture
 
@@ -519,12 +528,13 @@ No observed outcome means unknown; it must not cause an unbounded retry loop.
 
 Provide Off, Observe, Dry run, Armed, Suspended and Fault states. Observe shows
 monsters/range; Dry run also explains proposed/suppressed actions. Arm with an
-explicit configured hotkey while the selected game window is foreground, after
+explicit session toggle or configured hotkey, validating foreground before execution, after
 valid configuration, fresh observations and a working emergency-stop binding.
 The companion provides visible armed status and Stop regardless of selected tab.
 Tab switching shares the same state and never creates extra readers/executors.
-Persist configuration, never armed state; startup/reconnect enters observation
-only when that observation preference is enabled, otherwise Off.
+Persist configuration, never requested-on or armed state. Ordinary startup enters
+observation only when that preference is enabled, otherwise Off. Reconnection may
+recover an already requested-on native session under the rules above.
 
 The executor verifies exact process creation identity/build, selected game window
 or proven Gamescope ownership, foreground focus, observation freshness, matching
@@ -541,10 +551,12 @@ Never release user-held keys as a general cleanup strategy.
 
 Focus loss, pause/disconnect, stale/invalid prerequisites, target loss, unsupported
 build, character/world transition, configuration changes and input errors cancel
-pending work and release executor-owned inputs. Suspend or fault execution;
-returning focus, respawning or reconnecting must not automatically rearm it.
-Releases are cleanup and must remain possible when a new press is forbidden.
-Record the reason and require a deliberate fresh arm after recovery.
+pending work and release executor-owned inputs. For the authorized native slot
+2/3 session, proven pre-dispatch interruptions enter a cooldown and automatically
+rearm only with fresh evidence while requested-on intent remains set. Uncertain
+native results stay latched and require an explicit reset. Off and emergency Stop
+always cancel recovery. Releases are cleanup and must remain possible when a new
+press is forbidden. Show the waiting/hold reason separately from the on setting.
 
 Every hold has a deadline and watchdog independent of UI repaint and reader
 progress. Stop handling must remain responsive during blocked reads/input calls.

@@ -38,21 +38,30 @@ affected action. The existing exact-build gate remains mandatory.
    game targets are preserved. A selected hostile target is required before each
    ability; the companion confirms any automatic selection with a fresh read.
 4. Turn on **Automatic combat (this session)**, then return to normal gameplay
-   with chat and menus closed within 30 seconds. This grants transient permission for that
-   start. Missing observations never authorize input or extend the deadline.
+   with chat and menus closed. The toggle stays on through temporary interruptions;
+   each arm attempt has its own bounded deadline. Missing observations never
+   authorize input or extend an existing request.
 5. Turn the toggle off, click **Stop combat** / **Stop game inputs**, or press
    **Ctrl+Shift+F9** to stop.
-   Changing focus, pausing, disconnecting or editing configuration also stops
-   execution. Turn the toggle off and on deliberately after correcting a blocked
-   context; execution does not retry faults automatically.
+   Changing focus, pausing, disconnecting, opening menus/chat or editing
+   configuration pauses execution while preserving the on setting. It resumes
+   automatically after a cooldown and fresh gameplay checks. Explicit Off/Stop
+   cancels those future retries.
 
 There is no cast-count or duration limit after arming. Per-cast readiness,
 release/cooldown confirmation and expiring dispatch deadlines still apply.
-Turning off cancels pending arming and inhibits further casts. Permission and
-arming are never saved; restarting the ordinary launcher never starts combat.
-Unknown release or no confirmed cooldown change stops the loop without retry.
-A blocked state stays visible with its reason; toggle off/on deliberately to
-request a new start after correcting it. Do not blindly retry an unknown result.
+Recoverable guards enter a cooldown of at least one second. Recovery requires a
+new capture newer than the pause boundary and previous same-session sequence,
+plus the normal exact-build/context/target/readiness guards. The app never moves
+focus back to the game. Changing settings invalidates execution before recovery;
+resetting preferences turns combat off.
+
+An unconfirmed native invocation, release or interrupted/expired confirmation is
+held with the toggle still on. Automatic retries and healthy later samples do
+not erase that uncertainty. Resolve the reported issue, then explicitly toggle
+off/on to reset it. Do not blindly retry an unknown result. Ctrl+Shift+F9 and
+Stop game inputs turn combat off and cancel queued recovery. Requested-on intent
+and permission are never saved; restarting the ordinary launcher stays off.
 
 The existing command remains an optional shortcut to open Combat with observations
 and the preset prepared, while staying disarmed:

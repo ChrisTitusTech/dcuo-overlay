@@ -268,7 +268,10 @@ experiment and automatic selection of a
 hostile NPC in range. That path requires one pending action, target/release/
 cooldown confirmation and immediate fault suppression. The later explicit user
 follow-up removes the eight-attempt cap: the session toggle may continue without
-a count or duration limit until disabled or stopped by a safety guard. See
+a count or duration limit. The next follow-up retains the on setting through
+recoverable guards, cooling down and revalidating fresh state before automatic
+rearming. Uncertain native outcomes remain held until explicitly reset; Stop
+always cancels recovery. See
 [native activation research](docs/combat-native-activation.md). No live native
 call is accepted by an address or vtable discovery alone.
 
@@ -282,7 +285,9 @@ their evidence gates. Local test installation does not complete C4 or authorize
 publication; unsupported actions remain disabled. The normal Combat surface now
 exposes an explicit session-only automatic-combat toggle, Stop, ability and
 auto-target controls without requiring a special launcher. Startup stays off;
-per-action deadlines, release/cooldown checks and fault suppression remain.
+per-action deadlines, release/cooldown checks and uncertain-result holds remain.
+Requested-on intent survives temporary interruptions within the running session;
+no intent is restored automatically at application startup.
 
 ### C0: Field feasibility and evidence contracts
 
