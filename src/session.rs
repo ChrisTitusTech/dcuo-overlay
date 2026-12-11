@@ -217,7 +217,9 @@ impl Controller {
         // Eight queued reader commands and two API requests, with one active
         // operation per worker. Events and autonomous samples remain bounded.
         let (events, receiver) = mpsc::sync_channel(16);
-        let generation = Arc::new(AtomicU64::new(0));
+        // Zero is an invalid combat session. Automatic startup attachment
+        // preserves this initial epoch (and pending API work) without invalidate.
+        let generation = Arc::new(AtomicU64::new(1));
         let stopping = Arc::new(AtomicBool::new(false));
         let worker_generation = generation.clone();
         let worker_stop = stopping.clone();
@@ -1386,6 +1388,12 @@ mod tests {
         ));
         assert!(!controller.auto_connect);
         assert_eq!(controller.view.selected_pid, Some(42));
+    }
+    #[test]
+    fn production_startup_uses_a_nonzero_session_before_explicit_selection() {
+        let controller = Controller::new();
+        assert_eq!(controller.epoch(), 1);
+        assert!(controller.auto_connect);
     }
     #[test]
     fn automatic_startup_connection_preserves_in_flight_api_reference() {

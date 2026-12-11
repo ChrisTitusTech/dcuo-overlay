@@ -20,6 +20,16 @@ const ENGINE_RVA: usize = 0x2161f00;
 pub(crate) const MANAGER_RVA: usize = 0x2165190;
 pub(crate) const DEFINITION_CACHE_OFFSET: usize = 0x21f0;
 
+pub(crate) fn name_table_bounds(count: u32, capacity: u32) -> Result<(), String> {
+    // Names grow as new areas/assets load. Reserve slots are not populated
+    // entries: the live client reached 247,905 names with 256,087 reserved.
+    // Neither bound allocates/scans the table; reads retain their own budgets.
+    if !(3..=500_000).contains(&count) || capacity < count || capacity > 1_000_000 {
+        return Err("Name table outside bounds".into());
+    }
+    Ok(())
+}
+
 fn object_table_bounds(count: usize, capacity: usize) -> Result<(), String> {
     // Reserve capacity is not a populated/readable entry count. The updated
     // client was observed with 206,051 entries and capacity 267,762. Keep the
@@ -670,13 +680,7 @@ impl Reader {
         reader.names = pointer(u64_at(&table, 0)?)?;
         reader.name_count = u32_at(&table, 8)?;
         let capacity = u32_at(&table, 12)?;
-        if reader.name_count < 3
-            || reader.name_count > 250_000
-            || capacity < reader.name_count
-            || capacity > 250_000
-        {
-            return Err("Invalid bounded name table".into());
-        }
+        name_table_bounds(reader.name_count, capacity)?;
         for (index, expected) in [(0, "None"), (1, "ByteProperty"), (2, "IntProperty")] {
             if reader.name(index)? != expected {
                 return Err("Name anchors mismatch".into());
@@ -2558,9 +2562,7 @@ impl Reader {
             let names = pointer(u64_at(&name_header, 0)?)?;
             let count = u32_at(&name_header, 8)?;
             let capacity = u32_at(&name_header, 12)?;
-            if !(3..=250_000).contains(&count) || capacity < count || capacity > 250_000 {
-                return Err("Changed name table outside bounds".into());
-            }
+            name_table_bounds(count, capacity)?;
             self.names = names;
             self.name_count = count;
             self.names_cache.borrow_mut().clear();
@@ -2688,6 +2690,22 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn name_growth_accepts_reserved_capacity_and_rejects_invalid_headers() {
+        for (count, capacity) in [(3, 3), (247_905, 256_087), (500_000, 1_000_000)] {
+            assert!(name_table_bounds(count, capacity).is_ok());
+        }
+        for (count, capacity) in [
+            (0, 256_087),
+            (2, 256_087),
+            (247_905, 247_904),
+            (500_001, 1_000_000),
+            (247_905, 1_000_001),
+            (u32::MAX, u32::MAX),
+        ] {
+            assert!(name_table_bounds(count, capacity).is_err());
+        }
+    }
     #[test]
     fn object_reserve_growth_does_not_expand_populated_scan_bound() {
         assert!(object_table_bounds(206_051, 267_762).is_ok());

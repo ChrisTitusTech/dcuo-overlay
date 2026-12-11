@@ -573,7 +573,9 @@ fn dependencies(
         return Err("action not ready".into());
     }
     yes(c, s, &proof.eligible, now)?;
-    yes(c, s, &proof.range, now)?;
+    if !*field(c, s, &proof.range, now)? {
+        return Err("action range not satisfied".into());
+    }
     let target = if r.action.targeted {
         let key = *field(c, s, &s.player.current_target, now)?;
         if proof.target != Some(key) {
@@ -853,6 +855,28 @@ mod tests {
                 .intent
                 .is_some()
         );
+    }
+    #[test]
+    fn native_range_exit_rearms_but_unknown_range_does_not() {
+        let now = Instant::now();
+        for range in [None, f(false, now)] {
+            let (mut c, mut s) = fixture(now);
+            c.rules[0].minimum_interval_ms = 50;
+            let mut evaluator = Evaluator::default();
+            assert!(evaluator.evaluate(&c, &s, now).intent.is_some());
+            s.sequence += 1;
+            s.player.actions[0].range = range.clone();
+            assert!(evaluator.evaluate(&c, &s, now).intent.is_none());
+            s.sequence += 1;
+            s.player.actions[0].range = f(true, now);
+            assert_eq!(
+                evaluator
+                    .evaluate(&c, &s, now + Duration::from_millis(51))
+                    .intent
+                    .is_some(),
+                range.is_some()
+            );
+        }
     }
     #[test]
     fn defensive_priority_and_single_pending() {

@@ -247,9 +247,7 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Guard<F> {
         let names = self.watch(add(base, 0x2177c50)?, 16)?;
         let count = u32_at(&names, 8);
         let cap = u32_at(&names, 12);
-        if !(3..=250_000).contains(&count) || cap < count || cap > 250_000 {
-            return Err("Dispatch name table bounds".into());
-        }
+        crate::native::name_table_bounds(count, cap)?;
         let names_base = pointer(u64_at(&names, 0))?;
         let mut cache = HashMap::new();
         for (index, expected) in [(0, "None"), (1, "ByteProperty"), (2, "IntProperty")] {
