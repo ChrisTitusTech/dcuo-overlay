@@ -72,11 +72,18 @@ The user approved experimental native slot 2/3 casts despite the remaining
 release-lifetime gap, removed the eight-attempt limit, then requested that the
 session toggle stay on through temporary guards. Keep requested-on intent
 separate from actual execution permission. Known pre-dispatch interruptions
-(focus, menus/chat, death, missing/stale observations or connection/session
+(menus/chat, death, missing/stale observations or connection/session
 changes) pause inputs and enter a cooldown instead of turning the toggle off.
 Retry no sooner than one second, with a newer capture/sequence and full fresh
 exact-build, ownership, gameplay, target and readiness proofs before dispatch.
-There is no cast-count or duration limit while enabled.
+There is no cast-count or duration limit while enabled. The later explicit
+background request removes desktop foreground focus as a prerequisite for this
+native slot 2/3 experiment. Continue while another application has focus, with
+exact process creation/build, selected game window/thread, owner, chat/menu,
+target, readiness, release and cooldown checks unchanged. ABI4 requires explicit
+background permission on the experimental native host; observation/normal modes
+and Broker/desktop input do not inherit it. Never move focus or send desktop
+ability keys as a substitute.
 
 Keep one pending action and require release plus an exact-slot positive cooldown
 confirmation before another action. Unknown delivery/release or interrupted /
@@ -531,7 +538,7 @@ No observed outcome means unknown; it must not cause an unbounded retry loop.
 
 Provide Off, Observe, Dry run, Armed, Suspended and Fault states. Observe shows
 monsters/range; Dry run also explains proposed/suppressed actions. Arm with an
-explicit session toggle or configured hotkey, validating foreground before execution, after
+explicit session toggle or configured hotkey, validating the selected game before execution, after
 valid configuration, fresh observations and a working emergency-stop binding.
 The companion provides visible armed status and Stop regardless of selected tab.
 Tab switching shares the same state and never creates extra readers/executors.
@@ -540,11 +547,13 @@ observation only when that preference is enabled, otherwise Off. Reconnection ma
 recover an already requested-on native session under the rules above.
 
 The executor verifies exact process creation identity/build, selected game window
-or proven Gamescope ownership, foreground focus, observation freshness, matching
+or proven Gamescope ownership, observation freshness, matching
 target, eligibility and user-input context. Chat, menus, Broker, loading, cutscene,
 death, respawn and other non-gameplay states inhibit combat; unknown input context
 also inhibits it. Prove these gates rather than assuming a focused game accepts
-combat keys. Never move focus or type into another window to make a rule run.
+combat keys. Desktop-input paths require foreground focus; the authorized native
+background path binds the selected process/window without that prerequisite.
+Never move focus or type into another window to make a rule run.
 
 Use one input coordinator for combat and existing Broker workflows. They are
 mutually exclusive; requesting either while the other owns input fails visibly
@@ -552,7 +561,8 @@ until it is stopped. Emergency Stop preempts both. Detect conflicting physical
 keys/modifiers and yield according to the backend's proven ownership policy.
 Never release user-held keys as a general cleanup strategy.
 
-Focus loss, pause/disconnect, stale/invalid prerequisites, target loss, unsupported
+For desktop-input paths focus loss, and for all paths pause/disconnect,
+stale/invalid prerequisites, target loss, unsupported
 build, character/world transition, configuration changes and input errors cancel
 pending work and release executor-owned inputs. For the authorized native slot
 2/3 session, proven pre-dispatch interruptions enter a cooldown and automatically

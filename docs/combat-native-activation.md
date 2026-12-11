@@ -91,6 +91,25 @@ code and thread proof; external readers retain their existing identity checks.
 Windows mapping comparison accounts for the verified image path annotation while
 requiring identical address ranges, permissions and other region metadata.
 
+## Explicit background execution
+
+The user subsequently authorizes native combat without desktop foreground focus.
+ABI4 adds an explicit `--allow-background` host permission. Real-game background
+permission requires experimental native activation; normal/observation modes do
+not gain it. Stop clears all activation/background permissions. Every request
+still binds the exact game process creation/build, HWND/thread and original
+event contract. Gameplay/chat/menu/target/readiness/range/release/cooldown checks
+remain unchanged. Broker and desktop key-input focus checks are untouched.
+No desktop ability key events or focus changes implement this feature.
+
+The synthetic suite now includes original-target cast and selection while a
+second owned process/window is positively verified as foreground. Without the
+permission, the original receives no events; with it, the original fixture alone
+receives the requested action. The live Linux test then confirmed six slot 2 releases/cooldowns and five target
+selections while 231 foreground samples showed only companion, Steam or T3
+windows, never the selected game. This establishes the tested background path,
+not physical Windows desktop, minimized/stalled game or general lifetime acceptance.
+
 ## Proven preflight rejection versus uncertain invocation
 
 ABI3 adds a structured `Guarded` acknowledgement for a fresh validated Cast or
@@ -118,7 +137,8 @@ The Combat screen's **Automatic combat (this session)** toggle (or the optional
 `--experimental-combat` developer flag) is an explicit, nonpersistent exception.
 The user removed the earlier eight-attempt cap. It permits only slots 2/3,
 with no cast-count/session-duration limit and one pending action at a time. A
-fresh exact-build baseline and focused game are required to arm. Each dispatch
+fresh exact-build baseline and the bound game window are required to arm;
+foreground focus is optional only with the explicit native background permission. Each dispatch
 rechecks gameplay/chat/menu state, owner, hostile target, range, cooldown,
 resources, binding and deadline. No desktop ability keys are broadcast.
 The requested-on setting is separate from execution permission. Known
@@ -132,7 +152,7 @@ stop or expiry. A fresh held-state read must show release. The companion then
 requires a newer, positive cooldown for that exact slot within two seconds before
 another action. Unknown delivery/release, absent cooldown change or interrupted
 confirmation latches a hold across later config/session updates; only an explicit
-reset may clear it. Focus/menu/death/ownership/read gaps before dispatch pause
+reset may clear it. Menu/death/ownership/read gaps before dispatch pause
 inputs and retain requested-on intent. Off and emergency Stop cancel recovery;
 no automatic retry is allowed after an uncertain native result.
 
@@ -219,7 +239,7 @@ DCUO_NATIVE_ISOLATED=1 xvfb-run -a python3 scripts/check_native_bridge.py
 cargo build --release -p dcuo-native-bridge --target x86_64-pc-windows-gnu
 ```
 
-Twelve fixture cases passed, including target-only permission and selection,
+Sixteen fixture cases passed, including target-only permission and selection,
 selection cancellation/expiry, paired slot 2/3 events, nested-boundary cancellation,
 deferred absolute-deadline expiry, and disabled casting. Replay and expired
 requests reject; fresh casts after Stop reject for both slots without changing
@@ -229,31 +249,32 @@ The script creates and removes a
 private Wine prefix and never selects a game process.
 
 For a local development installation, copy only `dcuo-native-host.exe` and the
-optimized Windows DLL (renamed `dcuo_native_bridge_v3.dll`) into a new immutable
+optimized Windows DLL (renamed `dcuo_native_bridge_v4.dll`) into a new immutable
 subdirectory of `~/.local/libexec/dcuo-companion/native/`. Point `current` there
 using a symlink. Do not overwrite a DLL already loaded by Wine. The client
 resolves the directory once so the host and DLL come from the same installation.
 The fixture is not installed. An explicit `DCUO_NATIVE_BRIDGE_DIR` overrides the
-base directory for development. ABI3 helpers reject mismatched protocol versions.
+base directory for development. ABI4 helpers reject mismatched protocol versions.
 
 The installed companion uses the tested helper pair through `current`. Normal
 launcher startup stays disarmed. Open Combat, choose abilities and auto-targeting,
-then turn on **Automatic combat (this session)** and return to the game within
-normal gameplay. Temporary guard interruptions retain the toggle and pause
-execution; recovery waits for a cooldown and newer observations. Each cast still
+then turn on **Automatic combat (this session)**. The game can remain in the
+background while its normal gameplay state is valid. Temporary guard
+interruptions retain the toggle and pause execution; recovery waits for a cooldown and newer observations. Each cast still
 requires release/cooldown confirmation. Off, Stop and preference resets revoke
-intent; config edits pause for revalidation. Permission is not saved. The advanced developer command remains available for
-another explicit experimental session with the current game process:
+intent; config edits pause for revalidation. Permission is not saved. The
+advanced developer command remains available for another explicit experimental session with the current game process:
 
 ```sh
 ~/.local/bin/dcuo-companion --experimental-combat --pid <game-pid>
 ```
 
-Return focus to normal gameplay within the initial 30-second arm request. The
+Each arm attempt keeps its original bounded deadline; it does not need a
+foreground game when the explicit background permission is active. The
 Combat surface shows ability toggles, auto-target control, the session toggle,
 Stop and the current stop reason. Ctrl+Shift+F9 is emergency Stop; Ctrl+Shift+F8
-can arm while session permission is enabled. No Ctrl+Alt shortcuts are registered. The application
-never restores focus. It may rearm after recoverable guards while requested on,
+can arm while session permission is enabled. No Ctrl+Alt shortcuts are registered.
+The application never restores focus. It may rearm after recoverable guards while requested on,
 but uncertain results stay held for an explicit reset. Ordinary launcher
 startup keeps production activation disabled; permission is not saved.
 

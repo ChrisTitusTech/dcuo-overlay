@@ -306,6 +306,44 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
+### Background native combat (2026-12-11)
+
+User explicitly requests continuing combat while the game lacks focus. Lead owns
+runtime/client/protocol/host/hook, UI wording, docs, integration, commits and live
+installation. background_platform_guard (gpt-6.1-sol) owns only the two platform
+combat adapters; background_fixture (gpt-6.1-sol) owns only the synthetic fixture
+and isolated harness. No worker performs live game/desktop operations.
+
+Background permission is scoped to the experimental native slot 2/3 bridge.
+Process creation/hash and exact selected game HWND/thread proofs remain; Linux
+still resolves the managed game window and Windows native host still pins it.
+Broker and desktop-input focus guards are unchanged. ABI4 prevents mixing a
+cached ABI3 helper with the new focus policy. Host --allow-background is explicit
+and rejected outside an activated experimental game bridge or owned fixture.
+Stop clears the permission. Chat/menu, owner/target/range/readiness, release,
+cooldown, cancellation and uncertain-result latching stay unchanged.
+
+Sixteen isolated cases passed: the previous twelve plus cast and target-selection
+positive/negative cases with a separately owned foreground window. The harness
+verifies its foreground PID/HWND before and after dispatch. All 438 workspace
+tests passed (12 explicit opt-ins ignored), 274 headless tests passed, strict
+Linux/Windows GNU Clippy and formatting/diff checks passed, and debug/optimized
+helpers plus optimized companion built successfully. Offline background_final_review
+(gpt-6.1-sol) found no actionable permission/lifecycle defects. Code: f7299aa.
+
+Installed an immutable ABI4 host/DLL pair through native/current and upgraded the
+companion byte-for-byte. Replaced the previous recorded instance normally and
+preserved its explicit requested-on intent for the live test. During the initial
+35-second observation, six slot 2 native pairs received release/cooldown
+confirmation and five automatic target selections were confirmed. All 231
+foreground samples belonged to companion, Steam or T3 windows, with no selected
+game-window samples. The loop later continued through 32 confirmed pairs (27
+slot 2, five slot 3), 24 target acquisitions, zero hard holds and zero focus-guard
+errors; foreground sampling was limited to the initial 35-second interval.
+It remains enabled. Broker/desktop-input behavior was not changed. Physical
+Windows, minimized/stalled-game, general lifetime and long-session gates remain
+open. Private runtime observations/binaries were not committed.
+
 ### Live auto-fire diagnosis and native preflight acknowledgement (2026-12-11)
 
 User reports no auto-firing. Inspected the full recorded session (idle, unarmed),

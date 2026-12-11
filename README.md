@@ -19,7 +19,8 @@ The local experimental Combat tab adds nearby NPC observations and a guarded
 slot 2 Birds' Blitz / slot 3 Gravity Well cooldown profile. Open **Combat** in the
 normal app, choose abilities and auto-targeting, then turn on **Automatic combat
 (this session)** and return to the game. Startup stays off. Combat runs without a
-cast-count or duration limit. Temporary guards pause inputs while keeping the
+cast-count or duration limit, including while another app has focus. Temporary
+gameplay guards pause inputs while keeping the
 toggle on, then resume after a cooldown and fresh checks. Unconfirmed native
 results remain held for an explicit reset; Off and Stop cancel recovery. See
 [combat test controls, evidence and limits](docs/combat.md).

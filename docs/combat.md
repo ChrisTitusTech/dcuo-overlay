@@ -37,13 +37,14 @@ affected action. The existing exact-build gate remains mandatory.
 3. Choose whether to **Automatically select a hostile NPC in range**. Existing
    game targets are preserved. A selected hostile target is required before each
    ability; the companion confirms any automatic selection with a fresh read.
-4. Turn on **Automatic combat (this session)**, then return to normal gameplay
-   with chat and menus closed. The toggle stays on through temporary interruptions;
+4. Turn on **Automatic combat (this session)** with in-game chat and menus
+   closed. Game focus is not required for the native background path. The toggle
+   stays on through temporary interruptions;
    each arm attempt has its own bounded deadline. Missing observations never
    authorize input or extend an existing request.
 5. Turn the toggle off, click **Stop combat** / **Stop game inputs**, or press
    **Ctrl+Shift+F9** to stop.
-   Changing focus, pausing, disconnecting, opening menus/chat or editing
+   Pausing, disconnecting, opening in-game menus/chat or editing
    configuration pauses execution while preserving the on setting. It resumes
    automatically after a cooldown and fresh gameplay checks. Explicit Off/Stop
    cancels those future retries.
@@ -53,7 +54,12 @@ release/cooldown confirmation and expiring dispatch deadlines still apply.
 Recoverable guards enter a cooldown of at least one second. Recovery requires a
 new capture newer than the pause boundary and previous same-session sequence,
 plus the normal exact-build/context/target/readiness guards. The app never moves
-focus back to the game. Changing settings invalidates execution before recovery;
+focus back to the game. The explicitly enabled native bridge can cast and select
+hostiles while another app is focused; it invokes events only inside the bound
+game process. Broker and desktop key-input workflows still require foreground
+focus. Game-side chat/menu state, fresh observations and normal readiness/range
+checks still gate every native action. Changing settings invalidates execution
+before recovery;
 resetting preferences turns combat off.
 
 A native preflight rejection that explicitly confirms no original event was
@@ -125,6 +131,12 @@ native preflight guard followed by successful recovery/casting without a hard
 hold. The current loop remained enabled and waited normally when focus left the
 game. Earlier slot 3 mismatch observations had cleared by the live test; both
 slots then passed their original name/binding checks.
+
+The ABI4 background test confirmed six Birds' Blitz releases/cooldowns and five
+automatic selections during a 35-second foreground-recorded interval. The selected
+game window was never foreground in 231 samples; companion, Steam and T3 windows
+were. Other gameplay guards remained active. Physical Windows and minimized /
+stalled-game acceptance remain separate.
 
 Passive line of sight, server damage and the complete object lifetime/release
 contract remain unproven. The exact-build production lifetime gate remains

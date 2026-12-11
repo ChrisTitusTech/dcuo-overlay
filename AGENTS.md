@@ -33,6 +33,11 @@
   with a newer fresh capture and full exact-build/context checks. Explicit Off,
   Stop and emergency Stop cancel recovery. Unknown native delivery, release or
   interrupted confirmation remains latched until an explicit user reset.
+  The next explicit request authorizes background native combat while the game
+  lacks desktop focus. Scope this to the enabled experimental native bridge;
+  retain process/window/thread identity and every gameplay/release/cooldown guard.
+  Broker and desktop key input remain foreground-only; never broadcast combat
+  keys or steal focus to implement background execution.
 - Reject unsupported game builds and ambiguous profiles rather than guessing.
 - Track validity and API comparison per field. Never label all memory verified
   because character identity matched.

@@ -290,7 +290,10 @@ Requested-on intent survives temporary interruptions within the running session;
 no intent is restored automatically at application startup. ABI3 now distinguishes
 proven no-invocation native preflight guards from uncertain results; local live
 validation confirmed both slots, automatic acquisition and preflight recovery.
-Complete lifetime, long-session and native Windows acceptance remain open.
+The later background request removes desktop focus as a gate only for explicitly
+enabled native experimental combat (ABI4); process/window binding and all other
+gameplay/release/cooldown checks remain. Broker and desktop-input focus guards are
+unchanged. Complete lifetime, long-session and native Windows acceptance remain open.
 
 ### C0: Field feasibility and evidence contracts
 
