@@ -13,7 +13,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[2]
 VERSION = tomllib.loads((ROOT / 'Cargo.toml').read_text())['package']['version']
 DEPLOY_URL = 'https://github.com/linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage'
-DEPLOY_SHA256 = '8aea8da0f7f7039d2a2cecb14657d752a222a5e1d3825caeef186c82f751cdd1'
+DEPLOY_SHA256 = '36afdc02a991409fc418c110ecc23b1d0e89b792b437551d64a165c585efb0a1'
 
 
 def copy(source, destination):
