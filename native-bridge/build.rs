@@ -5,7 +5,7 @@ fn main() {
     let path = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("fixture.def");
     std::fs::write(
         &path,
-        "EXPORTS\n DcuoFixtureBoundary\n DcuoFixtureDispatch\n DcuoFixtureCounts\n",
+        "EXPORTS\n DcuoFixtureBoundary\n DcuoFixtureDispatch\n DcuoFixtureCounts\n DcuoFixtureSelectTarget\n DcuoFixtureTargetCount\n",
     )
     .unwrap();
     let argument = if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {

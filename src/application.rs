@@ -38,6 +38,7 @@ Usage: dcuo-companion [--smoke-seconds SECONDS] [--position X Y]
   --world ID              Reference world ID (saved preference, otherwise 2).
   --api-base URL          Reference service (saved preference, otherwise https://dcuo.bot/api).
   --combat                Open the 2/3 ability test profile; input starts disarmed.
+  --experimental-combat   Session-only native experiment; at most 8 casts, confirmation required.
   --help                  Show help.
 ";
 
@@ -117,6 +118,7 @@ fn repaint_delay(
 
 struct Options {
     combat: bool,
+    experimental_combat: bool,
     smoke: Option<Duration>,
     position: Option<(i32, i32)>,
     pid: Option<i32>,
@@ -130,6 +132,7 @@ impl Default for Options {
     fn default() -> Self {
         Self {
             combat: false,
+            experimental_combat: false,
             smoke: None,
             position: None,
             pid: None,
@@ -150,6 +153,9 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Option<Option
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--combat" if !options.combat => options.combat = true,
+            "--experimental-combat" if !options.experimental_combat => {
+                options.experimental_combat = true;
+            }
             "--help" | "-h" => return Ok(None),
             "--smoke-seconds" if options.smoke.is_none() => {
                 let seconds = args
@@ -195,6 +201,9 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Option<Option
             }
             _ => return Err(format!("Unknown or repeated argument: {arg}")),
         }
+    }
+    if options.experimental_combat {
+        options.combat = true;
     }
     Ok(Some(options))
 }
@@ -420,12 +429,19 @@ impl Probe {
             controller.lookup_reference(&preferences.api_base, &name, &preferences.world);
         }
         let startup_scan = !name.is_empty() && options.pid.is_some();
-        let mut combat = crate::combat_view::CombatView::new(
-            preferences.combat.clone(),
-            options.smoke.is_none(),
-        );
+        let mut combat = if options.experimental_combat {
+            crate::combat_view::CombatView::new_experimental(
+                preferences.combat.clone(),
+                options.smoke.is_none(),
+            )
+        } else {
+            crate::combat_view::CombatView::new(preferences.combat.clone(), options.smoke.is_none())
+        };
         if options.combat {
             combat.prepare_requested_abilities();
+        }
+        if options.experimental_combat && options.smoke.is_none() {
+            combat.enable_experimental_session();
         }
         let mut character = crate::character_view::CharacterView::default();
         character.faction = preferences.feat_faction.clone();

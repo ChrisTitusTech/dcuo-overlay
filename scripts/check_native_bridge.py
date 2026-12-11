@@ -31,13 +31,13 @@ def line(process, timeout=10):
 
 
 def request(host, sequence, command, **fields):
-    payload = dict(version=1, sequence=sequence, command=dict(op=command, **fields))
+    payload = dict(version=2, sequence=sequence, command=dict(op=command, **fields))
     host.stdin.write((json.dumps(payload) + "\n").encode())
     host.stdin.flush()
     return line(host)
 
 
-def cast(slot, tick):
+def cast(slot, tick, auto_target=False):
     rule = dict(id=1, name="Synthetic", enabled=True, priority=0,
                 predicate="TargetHostile", action=dict(kind={"Ability": slot},
                 primitive="Tap", keys=[str(slot)], duration_ms=0,
@@ -45,12 +45,13 @@ def cast(slot, tick):
                 enter_range=2400.0, exit_range=2450.0, hard_range=2400.0,
                 uncertainty=25.0, dwell_ms=0, minimum_interval_ms=50)
     return dict(slot="two" if slot == 2 else "three", rule_id=1,
-                deadline_tick=tick, config=dict(enabled=True, rules=[rule]),
+                deadline_tick=tick, config=dict(enabled=True, auto_target=auto_target, rules=[rule]),
                 context=dict(session=1, generation=0, world=65536, pawn=131072,
                 owner=1, target=196608, target_id=2, target_index=1))
 
 
-def run_case(env, wine, nested=False, enable=True, expire=False):
+def run_case(env, wine, nested=False, enable=True, expire=False,
+             targeting=False, select=False):
     fixture = host = None
     with tempfile.TemporaryFile(mode="w+") as errors:
         try:
@@ -66,6 +67,8 @@ def run_case(env, wine, nested=False, enable=True, expire=False):
                     "--xid" if not nested else "--pid", str(target["xid"] if not nested else target["pid"]), "--fixture"]
             if enable:
                 args.append("--enable-casts")
+            if targeting:
+                args.append("--enable-targeting")
             host = subprocess.Popen(args, env=env, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=errors,
                                     bufsize=0)
@@ -76,15 +79,17 @@ def run_case(env, wine, nested=False, enable=True, expire=False):
             assert observed["proof"]["callback_thread"] == target["tid"]
             assert observed["proof"]["fixture"]
             assert "down=0 up=0" in observed["reason"], observed
+            assert "target_selections=0" in observed["reason"], observed
+            operation = "select_target" if select else "cast"
             if expire:
-                assert nested and enable and not observed["proof"]["top_level"], observed
+                assert nested and (targeting if select else enable) and not observed["proof"]["top_level"], observed
                 # Submit a still-valid request with some of its original budget
                 # already consumed. Repeated unsafe callbacks must preserve this
                 # absolute deadline rather than restarting it on each deferral.
                 deadline = observed["tick"] + 450
                 time.sleep(0.20)
-                payload = dict(version=1, sequence=2,
-                               command=dict(op="cast", cast=cast(2, deadline)))
+                payload = dict(version=2, sequence=2,
+                               command=dict(op=operation, cast=cast(2, deadline, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
                 selector = selectors.DefaultSelector()
@@ -103,18 +108,40 @@ def run_case(env, wine, nested=False, enable=True, expire=False):
             elif nested:
                 # Keep the request pending at an unsafe boundary, then cancel
                 # before any callback is permitted to dispatch it.
-                payload = dict(version=1, sequence=2, command=dict(op="cast", cast=cast(2, observed["tick"] + 400)))
+                payload = dict(version=2, sequence=2, command=dict(op=operation, cast=cast(2, observed["tick"] + 400, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
                 time.sleep(0.05)
-                host.stdin.write((json.dumps(dict(version=1, sequence=3, command=dict(op="stop"))) + "\n").encode())
+                host.stdin.write((json.dumps(dict(version=2, sequence=3, command=dict(op="stop"))) + "\n").encode())
                 host.stdin.flush()
                 replies = [line(host), line(host)]
                 assert {r["sequence"] for r in replies} == {2, 3}, replies
-                assert all(r["outcome"] != "events_dispatched" for r in replies), replies
+                assert all(r["outcome"] not in ["events_dispatched", "target_selected"] for r in replies), replies
                 observed = request(host, 4, "observe")
                 assert "down=0 up=0" in observed["reason"], observed
                 sequence = 5
+            elif select:
+                selected = request(host, 2, "select_target",
+                                   cast=cast(2, observed["tick"] + 400, auto_target=True))
+                if targeting:
+                    assert selected["outcome"] == "target_selected", selected
+                    assert selected["proof"]["callback_thread"] == target["tid"], selected
+                    assert selected["proof"]["top_level"], selected
+                    duplicate = request(host, 3, "select_target",
+                                        cast=cast(2, selected["tick"] + 400, auto_target=True))
+                    assert duplicate["outcome"] == "rejected", duplicate
+                    blocked = request(host, 4, "cast", cast=cast(2, duplicate["tick"] + 400))
+                    assert blocked["outcome"] == "rejected", blocked
+                    assert "enable-casts" in blocked["reason"], blocked
+                    observed = request(host, 5, "observe")
+                    sequence = 6
+                else:
+                    assert selected["outcome"] == "rejected", selected
+                    assert "enable-targeting" in selected["reason"], selected
+                    observed = request(host, 3, "observe")
+                    sequence = 4
+                assert "down=0 up=0" in observed["reason"], observed
+                assert f"target_selections={int(targeting)}" in observed["reason"], observed
             elif not enable:
                 blocked = request(host, 2, "cast", cast=cast(2, observed["tick"] + 400))
                 assert blocked["outcome"] == "rejected", blocked
@@ -144,9 +171,16 @@ def run_case(env, wine, nested=False, enable=True, expire=False):
                 assert "enable-casts" in blocked["reason"], blocked
                 stopped = blocked
                 sequence += 1
+            blocked = request(host, sequence, "select_target",
+                              cast=cast(2, stopped["tick"] + 400, auto_target=True))
+            assert blocked["outcome"] == "rejected", blocked
+            assert "enable-targeting" in blocked["reason"], blocked
+            sequence += 1
             observed = request(host, sequence, "observe")
             expected = 2 if enable and not nested else 0
             assert f"down={expected} up={expected}" in observed["reason"], observed
+            selections = int(select and targeting and not nested)
+            assert f"target_selections={selections}" in observed["reason"], observed
             stopped = request(host, sequence + 1, "shutdown")
             assert stopped["outcome"] == "stopped", stopped
             host.wait(timeout=5)
@@ -155,9 +189,11 @@ def run_case(env, wine, nested=False, enable=True, expire=False):
             fixture.wait(timeout=3)
             expected = 2 if enable and not nested else 0
             assert final["down"] == expected and final["up"] == expected, final
+            assert final["target_selections"] == selections, final
             assert fixture.returncode == 0
             print(f"passed: nested={nested} enable={enable} expire={expire} "
-                  f"stop_disarmed=True paired_events={expected}", flush=True)
+                  f"targeting={targeting} select={select} stop_disarmed=True "
+                  f"paired_events={expected} target_selections={selections}", flush=True)
         except Exception:
             errors.seek(0)
             print(errors.read()[-8000:], flush=True)
@@ -184,6 +220,10 @@ def main():
             run_case(env, wine, nested=True)
             run_case(env, wine, nested=True, expire=True)
             run_case(env, wine, enable=False)
+            run_case(env, wine, enable=False, targeting=True, select=True)
+            run_case(env, wine, enable=False, targeting=True, select=True, nested=True)
+            run_case(env, wine, enable=False, targeting=True, select=True, nested=True, expire=True)
+            run_case(env, wine, enable=False, select=True)
         finally:
             subprocess.run(["wineserver", "-k"], env=env, check=False, timeout=10)
 

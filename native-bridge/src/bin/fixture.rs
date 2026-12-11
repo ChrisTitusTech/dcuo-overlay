@@ -32,6 +32,7 @@ mod windows {
     static NESTED_ONLY: AtomicBool = AtomicBool::new(false);
     static DOWN: AtomicU32 = AtomicU32::new(0);
     static UP: AtomicU32 = AtomicU32::new(0);
+    static TARGET_SELECTIONS: AtomicU32 = AtomicU32::new(0);
     #[unsafe(no_mangle)]
     pub extern "system" fn DcuoFixtureBoundary() -> u32 {
         u32::from(
@@ -59,6 +60,21 @@ mod windows {
     #[unsafe(no_mangle)]
     pub extern "system" fn DcuoFixtureCounts() -> u64 {
         (u64::from(DOWN.load(Ordering::Acquire)) << 32) | u64::from(UP.load(Ordering::Acquire))
+    }
+    #[unsafe(no_mangle)]
+    pub extern "system" fn DcuoFixtureSelectTarget(target: u64) -> u32 {
+        if target != 196608 || DcuoFixtureBoundary() != 1 {
+            return 0;
+        }
+        u32::from(
+            TARGET_SELECTIONS
+                .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire)
+                .is_ok(),
+        )
+    }
+    #[unsafe(no_mangle)]
+    pub extern "system" fn DcuoFixtureTargetCount() -> u32 {
+        TARGET_SELECTIONS.load(Ordering::Acquire)
     }
     fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(Some(0)).collect()
@@ -176,7 +192,7 @@ mod windows {
         }
         println!(
             "{}",
-            serde_json::json!({"fixture":true,"down":DOWN.load(Ordering::Acquire),"up":UP.load(Ordering::Acquire),"stopped":true})
+            serde_json::json!({"fixture":true,"down":DOWN.load(Ordering::Acquire),"up":UP.load(Ordering::Acquire),"target_selections":TARGET_SELECTIONS.load(Ordering::Acquire),"stopped":true})
         );
         Ok(())
     }

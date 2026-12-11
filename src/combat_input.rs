@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicU8, Ordering},
+        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -101,11 +101,14 @@ struct Mailbox {
     authorization: Option<(Config, Option<Binding>)>,
     latest: Option<Update>,
     stop: bool,
+    arm_request: Option<(Instant, u64)>,
     shutdown: bool,
     status: Status,
     events: VecDeque<Status>,
 }
 struct Shared {
+    experimental: bool,
+    casts_remaining: AtomicU32,
     authorization_epoch: std::sync::atomic::AtomicU64,
     mailbox: Mutex<Mailbox>,
     wake: Condvar,
@@ -122,7 +125,16 @@ impl Default for Runtime {
 }
 impl Runtime {
     pub fn new() -> Self {
+        Self::create(false, 0)
+    }
+    /// Session-only exception, never persisted or enabled by the normal constructor.
+    pub fn new_experimental(max_casts: u32) -> Self {
+        Self::create(true, max_casts.clamp(1, 8))
+    }
+    fn create(experimental: bool, max_casts: u32) -> Self {
         let shared = Arc::new(Shared {
+            experimental,
+            casts_remaining: AtomicU32::new(max_casts),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
@@ -174,10 +186,21 @@ impl Runtime {
         }
         self.shared.wake.notify_one();
     }
+    /// Explicit arm request; waits only for the initial focused fresh game context.
+    pub fn request_arm(&self) {
+        if let Ok(mut mailbox) = self.shared.mailbox.lock() {
+            mailbox.arm_request = Some((
+                Instant::now() + Duration::from_secs(30),
+                cancellation_generation(),
+            ));
+        }
+        self.shared.wake.notify_one();
+    }
     pub fn stop(&self) {
         self.shared.stop.store(true, Ordering::Release);
         if let Ok(mut m) = self.shared.mailbox.lock() {
             m.stop = true;
+            m.arm_request = None;
             if let Some(u) = m.latest.as_mut() {
                 u.intent = None;
             }
@@ -427,12 +450,64 @@ fn pending_intent<'a>(
     Ok(Some(intent))
 }
 
+#[cfg(test)]
 fn armed_context<'a>(
     update: &'a Update,
     deadline: &mut Option<Instant>,
     now: Instant,
 ) -> Result<Option<&'a Snapshot>, String> {
-    if update.snapshot.is_none() {
+    armed_context_with_gap(update, deadline, now, Duration::ZERO)
+}
+fn armed_context_with_gap<'a>(
+    update: &'a Update,
+    deadline: &mut Option<Instant>,
+    now: Instant,
+    gap: Duration,
+) -> Result<Option<&'a Snapshot>, String> {
+    if gap != Duration::ZERO
+        && let Some(s) = &update.snapshot
+    {
+        // A failed optional ability/context capture is unknown, not evidence of
+        // chat/death. Known unsafe values still stop immediately. Missing facts
+        // never renew the last valid baseline and never permit a dispatch.
+        if s.player.gameplay.as_ref().is_some_and(|f| !f.value) {
+            return Err("Gameplay input suspended by chat, menu or cinematic state".into());
+        }
+        if s.player.alive.as_ref().is_some_and(|f| !f.value) {
+            return Err("Controlled character is not alive".into());
+        }
+        if s.player
+            .owner
+            .as_ref()
+            .is_some_and(|f| f.value != s.binding.owner)
+        {
+            return Err("Controlled character owner changed".into());
+        }
+        let missing = observed(&s.player.gameplay, &update.config, s, now).is_none()
+            || observed(&s.player.alive, &update.config, s, now).is_none()
+            || observed(&s.player.owner, &update.config, s, now).is_none();
+        if missing && now < s.expires_at {
+            crate::combat::base_valid(&update.config, s, now)?;
+            if s.binding.build != crate::native::PROFILE_ID
+                || s.binding.profile != crate::native::COMBAT_ACTION_PROFILE
+            {
+                return Err("Unsupported combat profile".into());
+            }
+            return if deadline.is_some_and(|until| now < until) {
+                Ok(None)
+            } else {
+                Err("Fresh combat baseline unavailable".into())
+            };
+        }
+    }
+    let absent_or_old = update.snapshot.as_ref().is_none_or(|s| {
+        gap != Duration::ZERO
+            && (now >= s.expires_at
+                || (s.capture_start <= now
+                    && now.duration_since(s.capture_start)
+                        > Duration::from_millis(update.config.freshness_ms)))
+    });
+    if absent_or_old {
         return if deadline.is_some_and(|deadline| now < deadline) {
             Ok(None) // No snapshot means no dispatch, even during this grace.
         } else {
@@ -440,12 +515,89 @@ fn armed_context<'a>(
         };
     }
     let snapshot = context_valid(update, now)?;
-    *deadline = Some(
+    *deadline = Some(if gap != Duration::ZERO {
+        snapshot.capture_end + gap
+    } else {
         snapshot
             .expires_at
-            .min(snapshot.capture_start + Duration::from_millis(update.config.freshness_ms)),
-    );
+            .min(snapshot.capture_start + Duration::from_millis(update.config.freshness_ms))
+    });
     Ok(Some(snapshot))
+}
+
+fn spend_cast(remaining: &AtomicU32) -> Result<(), String> {
+    remaining
+        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
+        .map(|_| ())
+        .map_err(|_| "Experimental cast budget exhausted".into())
+}
+#[derive(Clone, Copy)]
+enum ConfirmationKind {
+    Target(crate::combat::EntityKey),
+    Cooldown(u8),
+}
+struct Confirmation {
+    kind: ConfirmationKind,
+    binding: Binding,
+    sequence: u64,
+    sent: Instant,
+    deadline: Instant,
+}
+impl Confirmation {
+    fn new(snapshot: &Snapshot, kind: ConfirmationKind, sent: Instant) -> Self {
+        Self {
+            kind,
+            binding: snapshot.binding.clone(),
+            sequence: snapshot.sequence,
+            sent,
+            deadline: sent + Duration::from_secs(2),
+        }
+    }
+    fn check_deadline(&self, now: Instant) -> Result<(), String> {
+        if now >= self.deadline {
+            return Err("Native postcondition timeout; experimental execution stopped".into());
+        }
+        Ok(())
+    }
+    fn check(&self, config: &Config, snapshot: &Snapshot, now: Instant) -> Result<bool, String> {
+        self.check_deadline(now)?;
+        if snapshot.binding != self.binding {
+            return Err("Native postcondition session changed".into());
+        }
+        if snapshot.sequence <= self.sequence || snapshot.capture_start <= self.sent {
+            return Ok(false);
+        }
+        match self.kind {
+            ConfirmationKind::Target(expected) => {
+                if snapshot.player.current_target.is_none() {
+                    return Ok(false);
+                }
+                let current = observed(&snapshot.player.current_target, config, snapshot, now)
+                    .ok_or("Selected target observation unknown or stale")?;
+                if *current != expected {
+                    return Err("Unexpected native selected target".into());
+                }
+                Ok(true)
+            }
+            ConfirmationKind::Cooldown(slot) => {
+                let mut matches = snapshot
+                    .player
+                    .abilities
+                    .iter()
+                    .filter(|ability| ability.slot == slot);
+                let Some(ability) = matches.next() else {
+                    return Ok(false);
+                };
+                if matches.next().is_some() {
+                    return Err("Native cooldown confirmation ambiguous".into());
+                }
+                let Some(cooldown) = observed(&ability.cooldown_ms, config, snapshot, now) else {
+                    return Ok(false);
+                };
+                Ok(*cooldown > 0)
+            }
+        }
+    }
 }
 
 fn run(shared: Arc<Shared>) {
@@ -466,13 +618,16 @@ fn run(shared: Arc<Shared>) {
     let mut consumed: BTreeMap<u64, u64> = BTreeMap::new();
     let mut context_deadline: Option<Instant> = None;
     let mut native: Option<crate::native_bridge::Client> = None;
+    let mut pending: Option<Confirmation> = None;
+    let mut deliberate_request = false;
+    let mut arm_generation = cancellation_generation();
     loop {
-        let (update, stop, shutdown) = match shared.mailbox.lock() {
+        let (update, stop, shutdown, request) = match shared.mailbox.lock() {
             Ok(mut m) => {
                 let u = m.latest.take();
                 let s = m.stop;
                 m.stop = false;
-                (u, s, m.shutdown)
+                (u, s, m.shutdown, m.arm_request.take())
             }
             Err(_) => break,
         };
@@ -482,6 +637,8 @@ fn run(shared: Arc<Shared>) {
         if stop {
             native = None;
             pending_arm = None;
+            pending = None;
+            deliberate_request = false;
             armed = false;
             lease = None;
             current = None;
@@ -509,7 +666,11 @@ fn run(shared: Arc<Shared>) {
                     next_binding.as_ref(),
                     config != fingerprint,
                 );
-                pending_arm = None;
+                if armed || binding.is_some() {
+                    pending_arm = None;
+                    deliberate_request = false;
+                }
+                pending = None;
                 armed = false;
                 lease = None;
                 consumed.clear();
@@ -524,11 +685,31 @@ fn run(shared: Arc<Shared>) {
             binding = next_binding;
             current = Some(u);
         }
+        if let Some((deadline, generation)) = request
+            && generation == cancellation_generation()
+            && !armed
+        {
+            pending_arm = Some(deadline);
+            arm_generation = generation;
+            deliberate_request = true;
+            shared.stop.store(false, Ordering::Release);
+            publish(
+                &shared,
+                State::Disarmed,
+                "Arm requested; waiting for focused fresh gameplay",
+            );
+        }
+        if pending_arm.is_some() && arm_generation != cancellation_generation() {
+            pending_arm = None;
+            deliberate_request = false;
+        }
         match backend.hotkeys() {
             Ok((_, true)) => {
                 emergency_stop();
                 shared.stop.store(true, Ordering::Release);
                 pending_arm = None;
+                pending = None;
+                deliberate_request = false;
                 armed = false;
                 lease = None;
                 current = None;
@@ -536,7 +717,7 @@ fn run(shared: Arc<Shared>) {
                 native = None;
                 publish(&shared, State::Stopped, "Emergency Stop");
             }
-            Ok((true, false)) => {
+            Ok((true, false)) if !armed => {
                 let focused = binding
                     .as_ref()
                     .ok_or_else(|| "Combat snapshot unavailable".to_string())
@@ -544,6 +725,8 @@ fn run(shared: Arc<Shared>) {
                 match focused {
                     Ok(()) => {
                         pending_arm = Some(Instant::now() + Duration::from_secs(2));
+                        deliberate_request = false;
+                        arm_generation = cancellation_generation();
                         publish(
                             &shared,
                             State::Disarmed,
@@ -558,6 +741,9 @@ fn run(shared: Arc<Shared>) {
             }
             Err(e) => {
                 pending_arm = None;
+                pending = None;
+                deliberate_request = false;
+                native = None;
                 armed = false;
                 lease = None;
                 publish(&shared, State::Blocked, e);
@@ -569,30 +755,43 @@ fn run(shared: Arc<Shared>) {
                 .as_ref()
                 .ok_or_else(|| "Game binding unavailable".to_string())
                 .and_then(|binding| backend.validate(binding));
-            if let Err(error) = focused {
-                pending_arm = None;
-                publish(&shared, State::Blocked, error);
-            } else if Instant::now() >= deadline {
+            if Instant::now() >= deadline {
                 pending_arm = None;
                 publish(
                     &shared,
                     State::Blocked,
                     "Arm request expired; release shortcut and retry with valid gameplay context",
                 );
-            } else if backend.arm_released().unwrap_or(false) {
+            } else if let Err(error) = focused {
+                if !deliberate_request {
+                    pending_arm = None;
+                }
+                publish(&shared, State::Disarmed, format!("Waiting to arm: {error}"));
+            } else if deliberate_request || backend.arm_released().unwrap_or(false) {
                 let result = current
                     .as_ref()
                     .ok_or_else(|| "Combat snapshot unavailable".to_string())
                     .and_then(|u| {
-                        if !crate::native_game::PAIR_LIFETIME_PROVEN {
+                        if !crate::native_game::PAIR_LIFETIME_PROVEN && !shared.experimental {
                             return Err(
                                 "Native activation blocked: lifetime/release contract unvalidated"
                                     .into(),
                             );
                         }
+                        if shared.experimental
+                            && shared.casts_remaining.load(Ordering::Acquire) == 0
+                        {
+                            pending_arm = None;
+                            return Err("Experimental cast budget exhausted".into());
+                        }
                         let (s, action) = arm_eligible(u, Instant::now())?;
                         backend.validate(&s.binding)?;
                         backend.supported(action)?;
+                        if shared.experimental && !matches!(action.kind, ActionKind::Ability(2 | 3))
+                        {
+                            pending_arm = None;
+                            return Err("Experimental session allows only ability slots 2/3".into());
+                        }
                         if native.is_none() {
                             shared.stop.store(false, Ordering::Release);
                             publish(
@@ -600,7 +799,12 @@ fn run(shared: Arc<Shared>) {
                                 State::Disarmed,
                                 "Starting native ability bridge; no events requested",
                             );
-                            let client = crate::native_bridge::Client::connect(&s.binding, || {
+                            let connect = if shared.experimental {
+                                crate::native_bridge::Client::connect_experimental
+                            } else {
+                                crate::native_bridge::Client::connect
+                            };
+                            let client = connect(&s.binding, || {
                                 if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
                                     emergency_stop();
                                     shared.stop.store(true, Ordering::Release);
@@ -608,6 +812,10 @@ fn run(shared: Arc<Shared>) {
                                 shared.stop.load(Ordering::Acquire)
                                     || Instant::now() >= deadline
                                     || backend.validate(&s.binding).is_err()
+                            })
+                            .inspect_err(|_| {
+                                pending_arm = None;
+                                deliberate_request = false;
                             })?;
                             native = Some(client);
                             return Err(
@@ -621,6 +829,7 @@ fn run(shared: Arc<Shared>) {
                         pending_arm = None;
                         lease = Some(l);
                         armed = true;
+                        deliberate_request = false;
                         shared.stop.store(false, Ordering::Release);
                         publish(&shared, State::Armed, "Armed");
                     }
@@ -630,7 +839,11 @@ fn run(shared: Arc<Shared>) {
                         // A failed capture at key release is not a new arm
                         // request. Wait only within this deliberate request's
                         // original two-second deadline for fresh exact proof.
-                        publish(&shared, State::Disarmed, format!("Waiting to arm: {e}"));
+                        if pending_arm.is_some() {
+                            publish(&shared, State::Disarmed, format!("Waiting to arm: {e}"));
+                        } else {
+                            publish(&shared, State::Blocked, e);
+                        }
                     }
                 }
             }
@@ -645,19 +858,132 @@ fn run(shared: Arc<Shared>) {
                         return Err("Stop requested".into());
                     }
                     backend.validate(binding.as_ref().ok_or("Game binding unavailable")?)?;
+                    if let Some(confirmation) = &pending {
+                        confirmation.check_deadline(Instant::now())?;
+                    }
                     // Arming proved an exact action contract. While armed,
                     // ordinary target/cooldown gaps inhibit new intents without
                     // discarding that arm. Each pending intent still needs all
                     // fresh action/target proofs and synchronous revalidation.
-                    let Some(s) = armed_context(u, &mut context_deadline, Instant::now())? else {
+                    let Some(s) = armed_context_with_gap(
+                        u,
+                        &mut context_deadline,
+                        Instant::now(),
+                        if shared.experimental {
+                            Duration::from_secs(2)
+                        } else {
+                            Duration::ZERO
+                        },
+                    )?
+                    else {
                         publish(
                             &shared,
-                            State::Armed,
+                            if pending.is_some() {
+                                State::Executing
+                            } else {
+                                State::Armed
+                            },
                             "Waiting for a fresh capture; inputs inhibited",
                         );
                         return Ok(());
                     };
+                    if let Some(confirmation) = &pending {
+                        if confirmation.check(&u.config, s, Instant::now())? {
+                            let reason = match confirmation.kind {
+                                ConfirmationKind::Cooldown(slot) => {
+                                    format!("Confirmed native slot {slot} cooldown")
+                                }
+                                ConfirmationKind::Target(_) => {
+                                    "Confirmed native hostile target selection".into()
+                                }
+                            };
+                            pending = None;
+                            if shared.experimental
+                                && shared.casts_remaining.load(Ordering::Acquire) == 0
+                            {
+                                return Err(
+                                    "Experimental cast budget exhausted after confirmed cooldown"
+                                        .into(),
+                                );
+                            }
+                            publish(&shared, State::Armed, reason);
+                        }
+                        return Ok(());
+                    }
+                    if u.config.auto_target && s.player.current_target.is_none() {
+                        let epoch = shared.authorization_epoch.load(Ordering::Acquire);
+                        if let Some(candidate) =
+                            crate::combat_targeting::candidate(&u.config, s, Instant::now())?
+                        {
+                            let mailbox =
+                                shared.mailbox.lock().map_err(|_| "Input mailbox fault")?;
+                            if mailbox.stop || mailbox.shutdown {
+                                return Err("Target selection stopped before dispatch".into());
+                            }
+                            if let Some(latest) = &mailbox.latest {
+                                let snapshot = latest
+                                    .snapshot
+                                    .as_ref()
+                                    .ok_or("Selection observation unavailable")?;
+                                let next = crate::combat_targeting::candidate(
+                                    &latest.config,
+                                    snapshot,
+                                    Instant::now(),
+                                )?
+                                .ok_or("Target selection superseded")?;
+                                if latest.config != u.config
+                                    || next.binding != candidate.binding
+                                    || next.target != candidate.target
+                                    || next.action != candidate.action
+                                    || next.rule_id != candidate.rule_id
+                                    || next.sequence < candidate.sequence
+                                {
+                                    return Err("Target selection authorization changed".into());
+                                }
+                            }
+                            drop(mailbox);
+                            publish(
+                                &shared,
+                                State::Executing,
+                                "Selecting one native hostile target; awaiting fresh confirmation",
+                            );
+                            native
+                                .as_mut()
+                                .ok_or("Native target bridge unavailable")?
+                                .select_target(&u.config, &candidate, || {
+                                    if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
+                                        emergency_stop();
+                                        shared.stop.store(true, Ordering::Release);
+                                    }
+                                    shared.stop.load(Ordering::Acquire)
+                                        || l.cancelled()
+                                        || shared.authorization_epoch.load(Ordering::Acquire)
+                                            != epoch
+                                        || Instant::now() >= candidate.expires_at
+                                        || backend.validate(&s.binding).is_err()
+                                })?;
+                            pending = Some(Confirmation::new(
+                                s,
+                                ConfirmationKind::Target(
+                                    candidate.target.ok_or("Selection target missing")?,
+                                ),
+                                Instant::now(),
+                            ));
+                        } else {
+                            publish(
+                                &shared,
+                                State::Armed,
+                                "Waiting for a ready ability and hostile NPC in range",
+                            );
+                        }
+                        return Ok(());
+                    }
                     let Some(intent) = pending_intent(u, s, &consumed, Instant::now())? else {
+                        publish(
+                            &shared,
+                            State::Armed,
+                            "Waiting for ability readiness and target eligibility",
+                        );
                         return Ok(());
                     };
                     if consumed
@@ -668,7 +994,10 @@ fn run(shared: Arc<Shared>) {
                         publish(
                             &shared,
                             State::Executing,
-                            "Requesting original native ability events; cast outcome unknown",
+                            format!(
+                                "Requesting original native {:?} events; cast outcome unknown",
+                                intent.action.kind
+                            ),
                         );
                         let authorization_epoch =
                             shared.authorization_epoch.load(Ordering::Acquire);
@@ -685,6 +1014,14 @@ fn run(shared: Arc<Shared>) {
                         } else {
                             return Err("Input mailbox fault".into());
                         }
+                        if shared.experimental
+                            && !matches!(intent.action.kind, ActionKind::Ability(2 | 3))
+                        {
+                            return Err("Experimental session allows only ability slots 2/3".into());
+                        }
+                        if shared.experimental {
+                            spend_cast(&shared.casts_remaining)?;
+                        }
                         native
                             .as_mut()
                             .ok_or("Native ability bridge unavailable")?
@@ -700,15 +1037,26 @@ fn run(shared: Arc<Shared>) {
                                     || Instant::now() >= intent.expires_at
                                     || backend.validate(&s.binding).is_err()
                             })?;
+                        let ActionKind::Ability(slot) = intent.action.kind else {
+                            return Err("Only ability cooldown confirmation is supported".into());
+                        };
+                        pending = Some(Confirmation::new(
+                            s,
+                            ConfirmationKind::Cooldown(slot),
+                            Instant::now(),
+                        ));
                         publish(
                             &shared,
-                            State::Armed,
-                            "Original native events dispatched; cast outcome unconfirmed",
+                            State::Executing,
+                            format!("Native release confirmed; waiting for slot {slot} cooldown"),
                         );
                     }
                     Ok(())
                 });
             if let Err(e) = valid {
+                pending_arm = None;
+                pending = None;
+                deliberate_request = false;
                 armed = false;
                 lease = None;
                 native = None;
@@ -822,6 +1170,132 @@ mod tests {
                 },
             }),
         }
+    }
+    #[test]
+    fn cooldown_confirmation_waits_for_fresh_exact_slot_and_stops_at_deadline() {
+        use crate::combat::{AbilityStatus, Field};
+        let now = Instant::now();
+        let update = arm_fixture(now);
+        let old = update.snapshot.as_ref().unwrap();
+        let pending = Confirmation::new(old, ConfirmationKind::Cooldown(2), now);
+        let mut snapshot = old.clone();
+        let fresh = now + Duration::from_millis(1);
+        snapshot.player.abilities = vec![AbilityStatus {
+            slot: 2,
+            name: "Birds' Blitz".into(),
+            cooldown_ms: Some(Field {
+                value: 1000,
+                observed_at: fresh,
+            }),
+            resources_ready: None,
+            range_units: None,
+        }];
+        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
+        snapshot.sequence += 1;
+        snapshot.capture_start = fresh;
+        snapshot.capture_end = fresh;
+        assert!(pending.check(&update.config, &snapshot, fresh).unwrap());
+        snapshot.player.abilities[0]
+            .cooldown_ms
+            .as_mut()
+            .unwrap()
+            .value = 0;
+        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
+        assert!(
+            pending
+                .check(&update.config, &snapshot, now + Duration::from_secs(2))
+                .is_err()
+        );
+        snapshot.player.abilities[0].cooldown_ms = None;
+        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
+        assert!(
+            pending
+                .check(&update.config, &snapshot, now + Duration::from_secs(2))
+                .is_err()
+        );
+        snapshot.player.abilities[0].slot = 3;
+        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
+        snapshot.player.abilities[0].slot = 2;
+        snapshot
+            .player
+            .abilities
+            .push(snapshot.player.abilities[0].clone());
+        assert!(pending.check(&update.config, &snapshot, fresh).is_err());
+    }
+    #[test]
+    fn target_confirmation_requires_fresh_exact_lifetime_and_never_accepts_a_different_target() {
+        use crate::combat::{EntityKey, Field};
+        let now = Instant::now();
+        let update = arm_fixture(now);
+        let old = update.snapshot.as_ref().unwrap();
+        let expected = EntityKey {
+            object_index: 1,
+            object_id: 2,
+            lifetime: 3,
+        };
+        let pending = Confirmation::new(old, ConfirmationKind::Target(expected), now);
+        let mut snapshot = old.clone();
+        let fresh = now + Duration::from_millis(1);
+        snapshot.sequence += 1;
+        snapshot.capture_start = fresh;
+        snapshot.capture_end = fresh;
+        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
+        snapshot.player.current_target = Some(Field {
+            value: expected,
+            observed_at: now,
+        });
+        assert!(pending.check(&update.config, &snapshot, fresh).is_err());
+        snapshot.player.current_target.as_mut().unwrap().observed_at = fresh;
+        assert!(pending.check(&update.config, &snapshot, fresh).unwrap());
+        snapshot
+            .player
+            .current_target
+            .as_mut()
+            .unwrap()
+            .value
+            .lifetime += 1;
+        assert!(pending.check(&update.config, &snapshot, fresh).is_err());
+        snapshot.player.current_target = None;
+        assert!(
+            pending
+                .check(&update.config, &snapshot, now + Duration::from_secs(2))
+                .is_err()
+        );
+    }
+    #[test]
+    fn session_budget_is_consumed_before_attempt_and_arm_request_is_explicit_and_cleared_by_stop() {
+        let _serial = LEASE_TEST.lock().unwrap();
+        let shared = Arc::new(Shared {
+            experimental: true,
+            casts_remaining: AtomicU32::new(2),
+            authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            mailbox: Mutex::new(Mailbox::default()),
+            wake: Condvar::new(),
+            stop: AtomicBool::new(false),
+        });
+        let runtime = Runtime {
+            shared: shared.clone(),
+            worker: None,
+        };
+        assert!(shared.mailbox.lock().unwrap().arm_request.is_none());
+        let before = Instant::now();
+        runtime.request_arm();
+        let (deadline, generation) = shared.mailbox.lock().unwrap().arm_request.unwrap();
+        assert!(deadline >= before + Duration::from_secs(30));
+        assert!(deadline <= Instant::now() + Duration::from_secs(30));
+        assert_eq!(generation, cancellation_generation());
+        spend_cast(&shared.casts_remaining).unwrap();
+        let update = arm_fixture(Instant::now());
+        runtime.update(update.config.clone(), update.snapshot.clone(), None);
+        let mut next = update.snapshot.unwrap();
+        next.binding.session += 1;
+        runtime.update(update.config, Some(next), None);
+        assert_eq!(shared.casts_remaining.load(Ordering::Acquire), 1);
+        spend_cast(&shared.casts_remaining).unwrap();
+        assert!(spend_cast(&shared.casts_remaining).is_err());
+        assert_eq!(shared.casts_remaining.load(Ordering::Acquire), 0);
+        runtime.stop();
+        assert!(shared.mailbox.lock().unwrap().arm_request.is_none());
     }
     #[test]
     fn baseline_can_arm_without_firing_intent_but_unknown_exact_proof_cannot() {
@@ -944,6 +1418,121 @@ mod tests {
             .value = true;
         assert!(armed_context(&update, &mut deadline, expires).is_err());
     }
+    #[test]
+    fn experimental_gaps_inhibit_inputs_without_extending_confirmation_deadlines() {
+        let now = Instant::now();
+        let mut update = arm_fixture(now);
+        let mut deadline = None;
+        assert!(
+            armed_context_with_gap(&update, &mut deadline, now, Duration::from_secs(2))
+                .unwrap()
+                .is_some()
+        );
+        let original = deadline;
+        let pending = Confirmation::new(
+            update.snapshot.as_ref().unwrap(),
+            ConfirmationKind::Cooldown(2),
+            now,
+        );
+        update.snapshot = None;
+        for ms in [400, 800, 1500] {
+            assert!(
+                armed_context_with_gap(
+                    &update,
+                    &mut deadline,
+                    now + Duration::from_millis(ms),
+                    Duration::from_secs(2)
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert_eq!(deadline, original);
+        }
+        let mut fresh = arm_fixture(now + Duration::from_millis(1500));
+        fresh.snapshot.as_mut().unwrap().sequence = 2;
+        assert!(
+            armed_context_with_gap(
+                &fresh,
+                &mut deadline,
+                now + Duration::from_millis(1500),
+                Duration::from_secs(2)
+            )
+            .unwrap()
+            .is_some()
+        );
+        assert!(deadline.unwrap() > pending.deadline);
+        assert!(
+            pending
+                .check_deadline(now + Duration::from_secs(2))
+                .is_err()
+        );
+        fresh.snapshot.as_mut().unwrap().player.gameplay = None;
+        assert!(
+            armed_context_with_gap(
+                &fresh,
+                &mut deadline,
+                now + Duration::from_millis(1600),
+                Duration::from_secs(2)
+            )
+            .unwrap()
+            .is_none()
+        );
+        for ms in [1700, 2500, 3400] {
+            let mut unknown = arm_fixture(now + Duration::from_millis(ms));
+            unknown.snapshot.as_mut().unwrap().player.gameplay = None;
+            let saved = deadline;
+            assert!(
+                armed_context_with_gap(
+                    &unknown,
+                    &mut deadline,
+                    now + Duration::from_millis(ms),
+                    Duration::from_secs(2)
+                )
+                .unwrap()
+                .is_none()
+            );
+            assert_eq!(deadline, saved);
+        }
+        let mut unsafe_context = arm_fixture(now + Duration::from_millis(3400));
+        unsafe_context
+            .snapshot
+            .as_mut()
+            .unwrap()
+            .player
+            .gameplay
+            .as_mut()
+            .unwrap()
+            .value = false;
+        assert!(
+            armed_context_with_gap(
+                &unsafe_context,
+                &mut deadline,
+                now + Duration::from_millis(3400),
+                Duration::from_secs(2)
+            )
+            .is_err()
+        );
+        update.snapshot = arm_fixture(now).snapshot;
+        assert!(
+            armed_context_with_gap(
+                &update,
+                &mut deadline,
+                now + Duration::from_millis(1800),
+                Duration::from_secs(2)
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            armed_context_with_gap(
+                &update,
+                &mut deadline,
+                now + Duration::from_secs(4),
+                Duration::from_secs(2)
+            )
+            .is_err()
+        );
+    }
     static LEASE_TEST: Mutex<()> = Mutex::new(());
     #[test]
     fn consumed_intent_expiry_does_not_stop_the_armed_observation_loop() {
@@ -982,6 +1571,8 @@ mod tests {
     fn latest_mailbox_stop_and_join_do_not_depend_on_reader_or_desktop() {
         let _serial = LEASE_TEST.lock().unwrap();
         let shared = Arc::new(Shared {
+            experimental: false,
+            casts_remaining: AtomicU32::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
@@ -1101,6 +1692,8 @@ mod tests {
     #[test]
     fn status_queue_is_bounded_and_latest_mailbox_replaces() {
         let shared = Shared {
+            experimental: false,
+            casts_remaining: AtomicU32::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),

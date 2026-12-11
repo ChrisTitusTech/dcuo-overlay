@@ -40,6 +40,16 @@ fn read_budget(started: Instant, calls: usize, total: usize, size: usize) -> Res
     }
     Ok(())
 }
+fn same_image_region(region: &process::Mapping, candidate: &process::Mapping) -> bool {
+    // Windows candidate() enriches the main header region with its executable
+    // path. VirtualQueryEx regions carry no path; keep every kernel region
+    // attribute exact while comparing their unannotated identity.
+    let mut expected = candidate.clone();
+    if expected.device == "windows-mapped" && expected.inode == 0 && region.path.is_none() {
+        expected.path = None;
+    }
+    region == &expected
+}
 fn action_rule<'a>(
     config: &'a combat::Config,
     intent: &combat::Intent,
@@ -116,7 +126,16 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Guard<F> {
         }
         Ok(())
     }
+    #[cfg(test)]
     fn chain(&mut self, base: usize, intent: &combat::Intent) -> Result<Chain, String> {
+        self.chain_mode(base, intent, false)
+    }
+    fn chain_mode(
+        &mut self,
+        base: usize,
+        intent: &combat::Intent,
+        selecting: bool,
+    ) -> Result<Chain, String> {
         let engine = self.ptr(add(base, 0x2161f00)?)?;
         let players = self.watch(add(engine, 0x6b4)?, 16)?;
         if u32_at(&players, 8) != 1 || !(1..=64).contains(&u32_at(&players, 12)) {
@@ -139,8 +158,16 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Guard<F> {
         if self.ptr(add(mode, 0x5c)?)? != controller || self.ptr(add(mode, 0x64)?)? != pawn {
             return Err("Dispatch targeting owner changed".into());
         }
-        let target = self.ptr(add(mode, 0x70)?)?;
         let expected = intent.target.ok_or("Dispatch target absent")?;
+        let selected = u64_at(&self.watch(add(mode, 0x70)?, 8)?, 0);
+        let target = if selecting {
+            if selected != 0 {
+                return Err("Target selection preserves an existing target".into());
+            }
+            pointer(expected.lifetime)?
+        } else {
+            pointer(selected)?
+        };
         if target as u64 != expected.lifetime
             || u32_at(&self.watch(add(target, 8)?, 4)?, 0) != expected.object_index
             || u64_at(&self.watch(add(target, 0x68)?, 8)?, 0) != expected.object_id
@@ -353,9 +380,31 @@ pub fn revalidate(
     intent: &combat::Intent,
     cancelled: impl Fn() -> bool,
 ) -> Result<(), String> {
+    revalidate_mode(config, intent, cancelled, false)
+}
+
+/// Fresh selection checks use the same native candidate/context/readiness/range
+/// guard, require an empty selected-target slot, and never authorize a cast.
+pub fn revalidate_target_selection(
+    config: &combat::Config,
+    intent: &combat::Intent,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
+    if !config.auto_target {
+        return Err("Automatic target selection is disabled".into());
+    }
+    revalidate_mode(config, intent, cancelled, true)
+}
+
+fn revalidate_mode(
+    config: &combat::Config,
+    intent: &combat::Intent,
+    cancelled: impl Fn() -> bool,
+    selecting: bool,
+) -> Result<(), String> {
     let started = Instant::now();
     active(intent, &cancelled)?;
-    let rule = action_rule(config, intent)?;
+    action_rule(config, intent)?;
     let pid = i32::try_from(intent.binding.pid).map_err(|_| "Dispatch PID exceeds host")?;
     let candidate = process::candidate(pid).map_err(|e| e.to_string())?;
     if candidate.identity.start_ticks != intent.binding.process_start {
@@ -364,7 +413,10 @@ pub fn revalidate(
     let base = candidate.mapping.start;
     let mut maps = process::mappings(pid).map_err(|e| e.to_string())?;
     maps.sort_by_key(|m| m.start);
-    if !maps.contains(&candidate.mapping) {
+    if !maps
+        .iter()
+        .any(|region| same_image_region(region, &candidate.mapping))
+    {
         return Err("Dispatch image mapping changed".into());
     }
     let mut calls = 0usize;
@@ -386,11 +438,67 @@ pub fn revalidate(
         memory::read_discovery(&candidate.identity, mapping, address, size)
             .map_err(|e| e.to_string())
     };
+    validate_fields(base, config, intent, selecting, read, &cancelled)?;
+    active(intent, &cancelled)?;
+    let final_candidate = process::candidate(pid).map_err(|e| e.to_string())?;
+    active(intent, &cancelled)?;
+    if started.elapsed() > LIMIT
+        || final_candidate.identity != candidate.identity
+        || final_candidate.mapping != candidate.mapping
+    {
+        return Err("Dispatch source expired or changed".into());
+    }
+    Ok(())
+}
+
+/// Same field validation with an owned in-process read adapter. The caller must
+/// prove the executable, process creation, main-thread boundary and cancellation
+/// channel; this function never invokes game code or discovers another process.
+pub fn revalidate_in_process(
+    base: usize,
+    config: &combat::Config,
+    intent: &combat::Intent,
+    selecting: bool,
+    cancelled: impl Fn() -> bool,
+    mut local_read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    if selecting && !config.auto_target {
+        return Err("Automatic target selection is disabled".into());
+    }
+    let started = Instant::now();
+    let mut calls = 0;
+    let mut total = 0;
+    let read = |address, size| {
+        active(intent, &cancelled)?;
+        read_budget(started, calls, total, size)?;
+        calls += 1;
+        total += size;
+        let bytes = local_read(address, size)?;
+        if started.elapsed() > LIMIT {
+            return Err("In-process dispatch deadline exceeded".into());
+        }
+        Ok(bytes)
+    };
+    validate_fields(base, config, intent, selecting, read, &cancelled)?;
+    if started.elapsed() > LIMIT {
+        return Err("In-process dispatch deadline exceeded".into());
+    }
+    active(intent, &cancelled)
+}
+fn validate_fields(
+    base: usize,
+    config: &combat::Config,
+    intent: &combat::Intent,
+    selecting: bool,
+    read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
+    cancelled: &impl Fn() -> bool,
+) -> Result<(), String> {
+    let rule = action_rule(config, intent)?;
     let mut guard = Guard {
         read,
         watched: Vec::new(),
     };
-    let chain = guard.chain(base, intent)?;
+    let chain = guard.chain_mode(base, intent, selecting)?;
     let local_client = guard.ptr(add(chain.pawn, 0x5c)?)?;
     let target_client = guard.ptr(add(chain.target, 0x5c)?)?;
     if combat_relationship::hostile(base, local_client, target_client, |a, s| guard.watch(a, s))?
@@ -431,7 +539,7 @@ pub fn revalidate(
     guard.range(chain, rule, ability.range_units)?;
     guard.bindings(base, chain.input)?;
     guard.stable()?;
-    let current = guard.chain(base, intent)?;
+    let current = guard.chain_mode(base, intent, selecting)?;
     if current.world != chain.world
         || current.controller != chain.controller
         || current.input != chain.input
@@ -447,22 +555,76 @@ pub fn revalidate(
     if u32_at(&state, 0) & 1 == 0 || state[4] != 0x33 {
         return Err("Dispatch combo became busy".into());
     }
-    active(intent, &cancelled)?;
-    let final_candidate = process::candidate(pid).map_err(|e| e.to_string())?;
-    active(intent, &cancelled)?;
-    if started.elapsed() > LIMIT
-        || final_candidate.identity != candidate.identity
-        || final_candidate.mapping != candidate.mapping
-    {
-        return Err("Dispatch source expired or changed".into());
-    }
-    Ok(())
+    active(intent, cancelled)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
+    #[test]
+    fn windows_image_path_annotation_preserves_exact_region_identity() {
+        let annotated = process::Mapping {
+            start: 0x140000000,
+            end: 0x140001000,
+            readable: true,
+            writable: false,
+            executable: false,
+            offset: 0,
+            device: "windows-mapped".into(),
+            inode: 0,
+            path: Some("C:\\client\\DCGAME.EXE".into()),
+        };
+        let mut raw = annotated.clone();
+        raw.path = None;
+        assert!(same_image_region(&raw, &annotated));
+        for changed in [
+            process::Mapping {
+                end: raw.end + 1,
+                ..raw.clone()
+            },
+            process::Mapping {
+                start: raw.start + 1,
+                ..raw.clone()
+            },
+            process::Mapping {
+                readable: false,
+                ..raw.clone()
+            },
+            process::Mapping {
+                writable: true,
+                ..raw.clone()
+            },
+            process::Mapping {
+                executable: true,
+                ..raw.clone()
+            },
+            process::Mapping {
+                offset: 1,
+                ..raw.clone()
+            },
+            process::Mapping {
+                device: "windows-private".into(),
+                ..raw.clone()
+            },
+            process::Mapping {
+                path: Some("C:\\other.exe".into()),
+                ..raw.clone()
+            },
+        ] {
+            assert!(!same_image_region(&changed, &annotated));
+        }
+        let linux = process::Mapping {
+            device: "103:09".into(),
+            inode: 7,
+            ..annotated
+        };
+        let anonymous = process::Mapping {
+            path: None,
+            ..linux.clone()
+        };
+        assert!(!same_image_region(&anonymous, &linux));
+    }
     fn contract() -> (combat::Config, combat::Intent) {
         let action = combat::Action {
             kind: combat::ActionKind::Ability(2),

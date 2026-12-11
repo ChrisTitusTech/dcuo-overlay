@@ -17,6 +17,7 @@ pub struct Client {
     identity: wire::Identity,
     sequence: u64,
     clock: (u64, Instant),
+    experimental: bool,
 }
 fn packet(reader: &mut impl BufRead) -> Result<Option<wire::Reply>, String> {
     use std::io::Read;
@@ -44,8 +45,19 @@ fn helper_paths() -> Result<(PathBuf, PathBuf), String> {
                 .unwrap_or_default()
                 .join("libexec/dcuo-companion/native")
         });
+    // Local deployment selects one immutable, tested helper pair atomically.
+    // Resolve the directory once so host and DLL cannot follow different links.
+    let current = dir.join("current");
+    let dir = if current.symlink_metadata().is_ok() {
+        current
+    } else {
+        dir
+    };
+    let dir = dir
+        .canonicalize()
+        .map_err(|e| format!("Native helper directory unavailable: {e}"))?;
     let host = dir.join("dcuo-native-host.exe");
-    let dll = dir.join("dcuo_native_bridge.dll");
+    let dll = dir.join(format!("dcuo_native_bridge_v{}.dll", wire::VERSION));
     if !host.is_file() || !dll.is_file() {
         return Err("Native ability helpers are not installed".into());
     }
@@ -55,7 +67,13 @@ fn helper_paths() -> Result<(PathBuf, PathBuf), String> {
     ))
 }
 #[cfg(target_os = "linux")]
-fn command(binding: &combat::Binding, host: &Path, dll: &Path) -> Result<(Command, u64), String> {
+fn command(
+    binding: &combat::Binding,
+    host: &Path,
+    dll: &Path,
+    targeting: bool,
+    experimental: bool,
+) -> Result<(Command, u64), String> {
     let pid = i32::try_from(binding.pid).map_err(|_| "Invalid game PID")?;
     let candidate = crate::process::candidate(pid).map_err(|e| e.to_string())?;
     if candidate.identity.start_ticks != binding.process_start {
@@ -158,6 +176,12 @@ fn command(binding: &combat::Binding, host: &Path, dll: &Path) -> Result<(Comman
     if crate::native_game::PAIR_LIFETIME_PROVEN {
         command.arg("--enable-casts");
     }
+    if targeting {
+        command.arg("--enable-targeting");
+    }
+    if experimental {
+        command.args(["--enable-casts", "--experimental-ability-pair"]);
+    }
     Ok((command, xid))
 }
 #[cfg(target_os = "linux")]
@@ -212,7 +236,13 @@ fn selected_game_window(pid: i32, display: &str, authority: Option<&Path>) -> Re
     Ok(u64::from(matches[0]))
 }
 #[cfg(target_os = "windows")]
-fn command(binding: &combat::Binding, host: &Path, dll: &Path) -> Result<(Command, u64), String> {
+fn command(
+    binding: &combat::Binding,
+    host: &Path,
+    dll: &Path,
+    targeting: bool,
+    experimental: bool,
+) -> Result<(Command, u64), String> {
     let mut command = Command::new(host);
     command.args([
         "--dll",
@@ -223,15 +253,41 @@ fn command(binding: &combat::Binding, host: &Path, dll: &Path) -> Result<(Comman
     if crate::native_game::PAIR_LIFETIME_PROVEN {
         command.arg("--enable-casts");
     }
+    if targeting {
+        command.arg("--enable-targeting");
+    }
+    if experimental {
+        command.args(["--enable-casts", "--experimental-ability-pair"]);
+    }
     Ok((command, 0))
 }
 impl Client {
     pub fn connect(
         binding: &combat::Binding,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, String> {
+        Self::connect_mode(binding, false, false, cancelled)
+    }
+    pub fn connect_targeting(
+        binding: &combat::Binding,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, String> {
+        Self::connect_mode(binding, true, false, cancelled)
+    }
+    pub(crate) fn connect_experimental(
+        binding: &combat::Binding,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, String> {
+        Self::connect_mode(binding, true, true, cancelled)
+    }
+    fn connect_mode(
+        binding: &combat::Binding,
+        targeting: bool,
+        experimental: bool,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
         let (host, dll) = helper_paths()?;
-        let (mut command, xid) = command(binding, &host, &dll)?;
+        let (mut command, xid) = command(binding, &host, &dll, targeting, experimental)?;
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -292,7 +348,7 @@ impl Client {
                 || identity.created == 0
                 || identity.hwnd == 0
                 || identity.mode
-                    != if crate::native_game::PAIR_LIFETIME_PROVEN {
+                    != if crate::native_game::PAIR_LIFETIME_PROVEN || targeting || experimental {
                         wire::MODE_GAME
                     } else {
                         wire::MODE_OBSERVE
@@ -322,6 +378,7 @@ impl Client {
                     identity,
                     sequence: 0,
                     clock: (tick, Instant::now()),
+                    experimental,
                 };
                 client.observe_ready(&mut cancelled)?;
                 Ok(client)
@@ -402,9 +459,39 @@ impl Client {
         intent: &combat::Intent,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<(), String> {
-        if !crate::native_game::PAIR_LIFETIME_PROVEN {
+        if !crate::native_game::PAIR_LIFETIME_PROVEN && !self.experimental {
             return Err("Native activation blocked: lifetime/release contract unvalidated".into());
         }
+        self.request_action(config, intent, false, false, &mut cancelled)
+    }
+    pub fn select_target(
+        &mut self,
+        config: &combat::Config,
+        intent: &combat::Intent,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<(), String> {
+        if !config.auto_target {
+            return Err("Automatic target selection is disabled".into());
+        }
+        self.request_action(config, intent, true, false, &mut cancelled)
+    }
+    #[cfg(test)]
+    fn check_cast(
+        &mut self,
+        config: &combat::Config,
+        intent: &combat::Intent,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<(), String> {
+        self.request_action(config, intent, false, true, cancelled)
+    }
+    fn request_action(
+        &mut self,
+        config: &combat::Config,
+        intent: &combat::Intent,
+        selecting: bool,
+        checking: bool,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<(), String> {
         let target = intent
             .target
             .ok_or("Native cast requires a selected target")?;
@@ -443,7 +530,13 @@ impl Client {
             rule_id: intent.rule_id,
             deadline_tick,
         };
-        let sequence = self.send(wire::Command::Cast { cast })?;
+        let sequence = self.send(if checking {
+            wire::Command::Check { cast }
+        } else if selecting {
+            wire::Command::SelectTarget { cast }
+        } else {
+            wire::Command::Cast { cast }
+        })?;
         loop {
             if cancelled() || Instant::now() >= intent.expires_at {
                 self.stop();
@@ -460,7 +553,17 @@ impl Client {
                         return Err("Native helper identity changed".into());
                     }
                     self.clock = (reply.tick, Instant::now());
-                    return if reply.outcome == wire::Outcome::EventsDispatched {
+                    if std::env::var_os("DCUO_NATIVE_TRACE").is_some() {
+                        eprintln!("native reply: {}", reply.reason);
+                    }
+                    return if reply.outcome
+                        == if checking {
+                            wire::Outcome::Observed
+                        } else if selecting {
+                            wire::Outcome::TargetSelected
+                        } else {
+                            wire::Outcome::EventsDispatched
+                        } {
                         Ok(())
                     } else {
                         Err(format!("Native cast blocked: {}", reply.reason))
@@ -536,5 +639,165 @@ mod tests {
         let client = Client::connect(&binding, || false).unwrap();
         assert_eq!(client.identity.mode, wire::MODE_OBSERVE);
         drop(client);
+    }
+    #[test]
+    #[ignore = "explicit live hostile-target selection; no ability events"]
+    fn select_one_live_hostile_target_without_casting() {
+        let pid: i32 = std::env::var("DCUO_NATIVE_TEST_PID")
+            .expect("Explicit game PID required")
+            .parse()
+            .unwrap();
+        let selected = crate::process::candidate(pid).unwrap();
+        assert_eq!(
+            crate::process::executable_metadata(&selected)
+                .unwrap()
+                .sha256,
+            crate::native::PROFILE_ID
+        );
+        let binding = combat::Binding {
+            pid: pid as u32,
+            process_start: selected.identity.start_ticks,
+            build: crate::native::PROFILE_ID.into(),
+            profile: crate::native::COMBAT_ACTION_PROFILE.into(),
+            session: 0,
+            world: 0,
+            owner: 0,
+            pawn: 0,
+            context_generation: 0,
+        };
+        let mut client = Client::connect_targeting(&binding, || false).unwrap();
+        let mut reader = crate::native::Reader::new(pid).unwrap();
+        reader.set_combat_enabled(true);
+        let mut config = combat::Config::ability_test();
+        config.intent_ttl_ms = 450;
+        let mut confirmed = false;
+        for _ in 0..40 {
+            let sample = reader.sample().unwrap();
+            let Some(snapshot) = sample.combat else {
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            };
+            if snapshot.player.current_target.is_some() {
+                panic!("A target is already selected; preserving it without selection");
+            }
+            let Some(intent) =
+                crate::combat_targeting::candidate(&config, &snapshot, Instant::now()).unwrap()
+            else {
+                thread::sleep(Duration::from_millis(100));
+                continue;
+            };
+            client
+                .select_target(&config, &intent, || {
+                    crate::broker_hotkey::session_focused(pid).is_err()
+                })
+                .unwrap();
+            for _ in 0..10 {
+                thread::sleep(Duration::from_millis(100));
+                let after = reader.sample().unwrap();
+                if after
+                    .combat
+                    .as_ref()
+                    .and_then(|s| s.player.current_target.as_ref())
+                    .is_some_and(|field| Some(field.value) == intent.target)
+                {
+                    confirmed = true;
+                    break;
+                }
+            }
+            break; // Acknowledged/unknown request is never retried.
+        }
+        drop(client);
+        assert!(
+            confirmed,
+            "Original target-selection event was not confirmed"
+        );
+        println!(
+            "Native hostile NPC selection confirmed by fresh observation; no abilities invoked"
+        );
+    }
+    #[test]
+    #[ignore = "one explicitly authorized experimental native cast, then require cooldown evidence"]
+    fn experimental_one_live_cast_requires_release_and_cooldown() {
+        let pid: i32 = std::env::var("DCUO_NATIVE_TEST_PID")
+            .expect("Explicit game PID required")
+            .parse()
+            .unwrap();
+        assert_eq!(
+            std::env::var("DCUO_EXPERIMENTAL_CAST_CONSENT").as_deref(),
+            Ok("session-only")
+        );
+        let candidate = crate::process::candidate(pid).unwrap();
+        assert_eq!(
+            crate::process::executable_metadata(&candidate)
+                .unwrap()
+                .sha256,
+            crate::native::PROFILE_ID
+        );
+        let binding = combat::Binding {
+            pid: pid as u32,
+            process_start: candidate.identity.start_ticks,
+            build: crate::native::PROFILE_ID.into(),
+            profile: crate::native::COMBAT_ACTION_PROFILE.into(),
+            session: 0,
+            world: 0,
+            owner: 0,
+            pawn: 0,
+            context_generation: 0,
+        };
+        let mut client = Client::connect_experimental(&binding, || false).unwrap();
+        let mut reader = crate::native::Reader::new(pid).unwrap();
+        reader.set_combat_enabled(true);
+        let mut config = combat::Config::ability_test();
+        config.intent_ttl_ms = 450;
+        config
+            .rules
+            .retain(|r| r.action.kind == combat::ActionKind::Ability(2));
+        let mut intent = None;
+        for _ in 0..40 {
+            let sample = reader.sample().unwrap();
+            if let Some(s) = sample.combat
+                && let Some(i) = combat::Evaluator::default()
+                    .evaluate(&config, &s, Instant::now())
+                    .intent
+            {
+                intent = Some(i);
+                break;
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
+        let intent = intent.expect("No fresh eligible hostile target/readiness; no cast requested");
+        client
+            .check_cast(&config, &intent, || {
+                crate::broker_hotkey::session_focused(pid).is_err()
+            })
+            .expect("Native preflight failed; no ability invoked");
+        println!("Native preflight passed; requesting exactly one experimental slot 2 pair");
+        client
+            .cast(&config, &intent, || {
+                crate::broker_hotkey::session_focused(pid).is_err()
+            })
+            .expect("Experimental pair failed or release unconfirmed; STOP");
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut confirmed = false;
+        while Instant::now() < deadline {
+            let sample = reader.sample().unwrap();
+            if let Some(s) = sample.combat
+                && s.player
+                    .abilities
+                    .iter()
+                    .any(|a| a.slot == 2 && a.cooldown_ms.as_ref().is_some_and(|c| c.value > 0))
+            {
+                confirmed = true;
+                break;
+            }
+            thread::sleep(Duration::from_millis(80));
+        }
+        client.stop();
+        drop(client);
+        assert!(
+            confirmed,
+            "No cooldown change confirmed; stopped without retry"
+        );
+        println!("Slot 2 native release postcondition and cooldown change confirmed; host stopped");
     }
 }

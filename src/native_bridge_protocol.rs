@@ -7,13 +7,16 @@ use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const MAX_PACKET: usize = 16 * 1024;
 pub const MAX_FRAMES: usize = 48;
 pub const MAX_DEADLINE_MS: u64 = 500;
-pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v1";
+pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v2";
 pub const MAPPING_PREFIX: &str = "Local\\DcuoNativeBridge-";
-pub const MAGIC: [u8; 8] = *b"DCUONB01";
+pub const MAGIC: [u8; 8] = *b"DCUONB02";
+pub const ALLOW_CASTS: u32 = 1;
+pub const ALLOW_TARGETING: u32 = 2;
+pub const ALLOW_EXPERIMENTAL_PAIR: u32 = 4;
 pub const IDLE: u32 = 0;
 pub const WRITING: u32 = 1;
 pub const PENDING: u32 = 2;
@@ -71,6 +74,8 @@ pub enum Command {
     Observe,
     Cast { cast: Cast },
     Check { cast: Cast },
+    SelectTarget { cast: Cast },
+    CheckTarget { cast: Cast },
     Stop,
     Shutdown,
 }
@@ -90,8 +95,19 @@ impl Request {
         if self.version != VERSION || self.sequence == 0 {
             return Err("Unsupported protocol or zero sequence".into());
         }
-        if let Command::Cast { cast } | Command::Check { cast } = &self.command {
+        if let Command::Cast { cast }
+        | Command::Check { cast }
+        | Command::SelectTarget { cast }
+        | Command::CheckTarget { cast } = &self.command
+        {
             cast.config.validate()?;
+            if matches!(
+                self.command,
+                Command::SelectTarget { .. } | Command::CheckTarget { .. }
+            ) && !cast.config.auto_target
+            {
+                return Err("Automatic target selection is disabled".into());
+            }
             if cast.deadline_tick <= now_tick || cast.deadline_tick - now_tick > MAX_DEADLINE_MS {
                 return Err("Expired or excessive cast deadline".into());
             }
@@ -129,6 +145,7 @@ pub struct Proof {
 pub enum Outcome {
     Observed,
     EventsDispatched,
+    TargetSelected,
     Rejected,
     Stopped,
 }

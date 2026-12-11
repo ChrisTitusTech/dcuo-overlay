@@ -152,6 +152,8 @@ mod windows {
         xid: Option<u64>,
         fixture: bool,
         casts: bool,
+        targeting: bool,
+        experimental: bool,
     }
     impl Options {
         fn parse() -> Result<Self, String> {
@@ -161,6 +163,8 @@ mod windows {
                 xid: None,
                 fixture: false,
                 casts: false,
+                targeting: false,
+                experimental: false,
             };
             let mut args = std::env::args_os().skip(1);
             while let Some(arg) = args.next() {
@@ -174,6 +178,8 @@ mod windows {
                     }
                     Some("--fixture") => options.fixture = true,
                     Some("--enable-casts") => options.casts = true,
+                    Some("--enable-targeting") => options.targeting = true,
+                    Some("--experimental-ability-pair") => options.experimental = true,
                     _ => return Err("Expected --dll ABSOLUTE_DLL (--pid PID | --xid XID) [--fixture] [--enable-casts]".into()),
                 }
             }
@@ -182,6 +188,7 @@ mod windows {
                 || options.pid.is_some() == options.xid.is_some()
                 || options.pid == Some(0)
                 || options.xid == Some(0)
+                || (options.experimental && !options.casts)
             {
                 return Err(
                     "An absolute existing DLL and exactly one nonzero --pid or --xid are required"
@@ -439,7 +446,7 @@ mod windows {
         });
         let mode = if options.fixture {
             MODE_FIXTURE
-        } else if options.casts {
+        } else if options.casts || options.targeting {
             MODE_GAME
         } else {
             MODE_OBSERVE
@@ -461,10 +468,20 @@ mod windows {
                 nonce,
             ));
         }
-        mapping
-            .page()
-            .allow_casts
-            .store(u32::from(options.casts), Ordering::Release);
+        mapping.page().allow_casts.store(
+            if options.casts { ALLOW_CASTS } else { 0 }
+                | if options.targeting {
+                    ALLOW_TARGETING
+                } else {
+                    0
+                }
+                | if options.experimental {
+                    ALLOW_EXPERIMENTAL_PAIR
+                } else {
+                    0
+                },
+            Ordering::Release,
+        );
         let atom = Atom(unsafe { GlobalAddAtomW(name.as_ptr()) });
         if atom.0 == 0 {
             return Err(error("GlobalAddAtomW"));
@@ -619,7 +636,7 @@ mod windows {
                             continue;
                         }
                         if matches!(request.command, Command::Cast { .. })
-                            && mapping.page().allow_casts.load(Ordering::Acquire) == 0
+                            && mapping.page().allow_casts.load(Ordering::Acquire) & ALLOW_CASTS == 0
                         {
                             emit(
                                 mapping.page(),
@@ -627,6 +644,20 @@ mod windows {
                                     request.sequence,
                                     Outcome::Rejected,
                                     "Casts require --enable-casts",
+                                ),
+                            )?;
+                            continue;
+                        }
+                        if matches!(request.command, Command::SelectTarget { .. })
+                            && mapping.page().allow_casts.load(Ordering::Acquire) & ALLOW_TARGETING
+                                == 0
+                        {
+                            emit(
+                                mapping.page(),
+                                &reply(
+                                    request.sequence,
+                                    Outcome::Rejected,
+                                    "Target selection requires --enable-targeting",
                                 ),
                             )?;
                             continue;

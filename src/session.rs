@@ -192,6 +192,8 @@ pub struct Controller {
     wiki_request: u64,
     api_pending: bool,
     last_native_owner: Option<native::Sample>,
+    last_combat_binding: Option<crate::combat::Binding>,
+    combat_context_generation: u64,
     feats_enabled: Arc<AtomicBool>,
     broker_enabled: Arc<AtomicBool>,
     ground_spawns_enabled: Arc<AtomicBool>,
@@ -265,6 +267,8 @@ impl Controller {
             wiki_request: 0,
             api_pending: false,
             last_native_owner: None,
+            last_combat_binding: None,
+            combat_context_generation: 0,
             feats_enabled,
             broker_enabled,
             ground_spawns_enabled,
@@ -345,6 +349,8 @@ impl Controller {
         self.view.native = None;
         self.view.wiki_items = None;
         self.last_native_owner = None;
+        self.last_combat_binding = None;
+        self.combat_context_generation = self.combat_context_generation.wrapping_add(1);
         self.view.feats = None;
         self.view.location_generation = self.view.location_generation.wrapping_add(1);
     }
@@ -682,7 +688,19 @@ impl Controller {
                                 sample.combat = None;
                             }
                             if let Some(combat) = &mut sample.combat {
-                                Arc::make_mut(combat).binding.session = event.generation;
+                                let combat = Arc::make_mut(combat);
+                                combat.binding.session = event.generation;
+                                // Map/physics failures clear location independently. Retain
+                                // this comparison through those gaps so only actual combat
+                                // ownership changes invalidate an existing arm.
+                                let mut identity = combat.binding.clone();
+                                identity.context_generation = 0;
+                                if self.last_combat_binding.as_ref() != Some(&identity) {
+                                    self.combat_context_generation =
+                                        self.combat_context_generation.wrapping_add(1);
+                                    self.last_combat_binding = Some(identity);
+                                }
+                                combat.binding.context_generation = self.combat_context_generation;
                             }
                             // Queued samples from before the latest enable cannot
                             // restore optional markers after an off/on transition.
@@ -728,10 +746,6 @@ impl Controller {
                                 retain_feats(&mut self.view.feats, feats);
                             }
                             self.last_native_owner = Some(sample.clone());
-                            if let Some(combat) = &mut sample.combat {
-                                Arc::make_mut(combat).binding.context_generation =
-                                    self.view.location_generation;
-                            }
                             self.view.native = Some(sample);
                             self.view.native_status = "Experimental controlled-pawn physics; character identity and map context unproven".into();
                         }
@@ -1900,6 +1914,8 @@ mod tests {
                 wiki_request: 0,
                 api_pending: false,
                 last_native_owner: None,
+                last_combat_binding: None,
+                combat_context_generation: 0,
                 feats_enabled: Arc::new(AtomicBool::new(false)),
                 broker_enabled: Arc::new(AtomicBool::new(false)),
                 ground_spawns_enabled: Arc::new(AtomicBool::new(false)),
@@ -1930,36 +1946,36 @@ mod tests {
             captured_at: 1,
         }
     }
+    fn combat_sample(owner: u32) -> native::Sample {
+        let mut sample = native::Sample::synthetic(owner);
+        let at = sample.observed_at;
+        sample.combat = Some(Arc::new(crate::combat::Snapshot {
+            binding: crate::combat::Binding {
+                pawn: 0x10000,
+                context_generation: 999,
+                pid: 42,
+                process_start: 1,
+                build: "synthetic".into(),
+                profile: "synthetic".into(),
+                session: 999,
+                world: 1,
+                owner: u64::from(owner),
+            },
+            sequence: 1,
+            capture_start: at,
+            capture_end: at,
+            expires_at: at + Duration::from_secs(1),
+            player: crate::combat::Player::default(),
+            entities: Vec::new(),
+            coverage: crate::combat::Coverage::Partial,
+        }));
+        sample
+    }
     #[test]
     fn combat_toggle_rejects_queued_data_and_binds_owner_context() {
-        fn sample(owner: u32) -> native::Sample {
-            let mut sample = native::Sample::synthetic(owner);
-            let at = sample.observed_at;
-            sample.combat = Some(Arc::new(crate::combat::Snapshot {
-                binding: crate::combat::Binding {
-                    pawn: 0x10000,
-                    context_generation: 999,
-                    pid: 42,
-                    process_start: 1,
-                    build: "synthetic".into(),
-                    profile: "synthetic".into(),
-                    session: 999,
-                    world: 1,
-                    owner: u64::from(owner),
-                },
-                sequence: 1,
-                capture_start: at,
-                capture_end: at,
-                expires_at: at + Duration::from_secs(1),
-                player: crate::combat::Player::default(),
-                entities: Vec::new(),
-                coverage: crate::combat::Coverage::Partial,
-            }));
-            sample
-        }
         let (mut controller, events) = offline_controller();
         controller.view.connected = true;
-        let old = sample(1);
+        let old = combat_sample(1);
         controller.set_combat_enabled(true);
         events
             .send(Event {
@@ -1969,7 +1985,7 @@ mod tests {
             .unwrap();
         controller.poll();
         assert!(controller.view.native.as_ref().unwrap().combat.is_none());
-        let fresh = sample(1);
+        let fresh = combat_sample(1);
         events
             .send(Event {
                 generation: 1,
@@ -1989,7 +2005,7 @@ mod tests {
         assert_eq!(binding.session, 1);
         assert_eq!(
             binding.context_generation,
-            controller.view.location_generation
+            controller.combat_context_generation
         );
         controller.set_combat_enabled(false);
         assert!(controller.view.native.as_ref().unwrap().combat.is_none());
@@ -2006,7 +2022,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(Arc::new(sample(2)))),
+                update: Update::Native(Ok(Arc::new(combat_sample(2)))),
             })
             .unwrap();
         controller.poll();
@@ -2022,8 +2038,121 @@ mod tests {
                 .unwrap()
                 .binding
                 .context_generation,
-            controller.view.location_generation
+            controller.combat_context_generation
         );
+    }
+    fn deliver_combat_sample(
+        controller: &mut Controller,
+        events: &SyncSender<Event>,
+        sample: native::Sample,
+    ) {
+        events
+            .send(Event {
+                generation: controller.epoch(),
+                update: Update::Native(Ok(Arc::new(sample))),
+            })
+            .unwrap();
+        controller.poll();
+    }
+    fn current_combat_generation(controller: &Controller) -> u64 {
+        controller
+            .view
+            .native
+            .as_ref()
+            .unwrap()
+            .combat
+            .as_ref()
+            .unwrap()
+            .binding
+            .context_generation
+    }
+    #[test]
+    fn physics_failure_recovery_and_streaming_changes_preserve_combat_binding() {
+        let (mut controller, events) = offline_controller();
+        controller.view.connected = true;
+        controller.set_combat_enabled(true);
+        deliver_combat_sample(&mut controller, &events, combat_sample(1));
+        let combat_generation = current_combat_generation(&controller);
+        let map_generation = controller.view.location_generation;
+        events
+            .send(Event {
+                generation: controller.epoch(),
+                update: Update::Native(Err("Synthetic transient physics read failure".into())),
+            })
+            .unwrap();
+        controller.poll();
+        assert!(controller.view.native.is_none());
+        assert!(controller.view.location_generation > map_generation);
+        assert_eq!(controller.combat_context_generation, combat_generation);
+        assert!(controller.last_combat_binding.is_some());
+        deliver_combat_sample(&mut controller, &events, combat_sample(1));
+        assert_eq!(current_combat_generation(&controller), combat_generation);
+        let map_generation = controller.view.location_generation;
+        let mut streaming = combat_sample(1).with_changed_streaming();
+        streaming.area_key = Some("SyntheticOtherStreamingArea".into());
+        // Reader-provided generation metadata is not ownership evidence.
+        Arc::make_mut(streaming.combat.as_mut().unwrap())
+            .binding
+            .context_generation += 1;
+        deliver_combat_sample(&mut controller, &events, streaming);
+        assert!(controller.view.location_generation > map_generation);
+        assert_eq!(current_combat_generation(&controller), combat_generation);
+    }
+    #[test]
+    fn real_combat_binding_changes_and_explicit_invalidation_advance_context() {
+        for case in 0..7 {
+            let (mut controller, events) = offline_controller();
+            controller.view.connected = true;
+            controller.set_combat_enabled(true);
+            deliver_combat_sample(&mut controller, &events, combat_sample(1));
+            let before = current_combat_generation(&controller);
+            let mut sample = combat_sample(1);
+            let binding = &mut Arc::make_mut(sample.combat.as_mut().unwrap()).binding;
+            match case {
+                0 => binding.world += 1,
+                1 => binding.pawn += 1,
+                2 => binding.owner += 1,
+                3 => binding.pid += 1,
+                4 => binding.process_start += 1,
+                5 => binding.build.push_str("-changed"),
+                _ => binding.profile.push_str("-changed"),
+            }
+            deliver_combat_sample(&mut controller, &events, sample);
+            assert!(
+                current_combat_generation(&controller) > before,
+                "case {case}"
+            );
+        }
+        let (mut controller, events) = offline_controller();
+        controller.view.connected = true;
+        controller.set_combat_enabled(true);
+        deliver_combat_sample(&mut controller, &events, combat_sample(1));
+        let before = current_combat_generation(&controller);
+        let session = controller.epoch();
+        controller.invalidate();
+        assert!(controller.combat_context_generation > before);
+        assert!(controller.last_combat_binding.is_none());
+        assert!(controller.epoch() > session);
+        deliver_combat_sample(&mut controller, &events, combat_sample(1));
+        let binding = &controller
+            .view
+            .native
+            .as_ref()
+            .unwrap()
+            .combat
+            .as_ref()
+            .unwrap()
+            .binding;
+        assert!(binding.context_generation > before);
+        assert_eq!(binding.session, controller.epoch());
+        let before = binding.context_generation;
+        controller.pause();
+        assert!(controller.combat_context_generation > before);
+        assert!(controller.last_combat_binding.is_none());
+        let before = controller.combat_context_generation;
+        controller.disconnect();
+        assert!(controller.combat_context_generation > before);
+        assert!(controller.last_combat_binding.is_none());
     }
     #[test]
     fn wiki_results_reject_old_requests_and_cancelled_generations() {

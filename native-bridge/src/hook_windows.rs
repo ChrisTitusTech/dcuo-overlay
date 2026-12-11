@@ -1,7 +1,8 @@
 use crate::mapping_nonce;
 use dcuo_companion::native_bridge_protocol::{
-    Cast, Command, MAX_FRAMES, MESSAGE_NAME, MODE_FIXTURE, MODE_GAME, MODE_OBSERVE, Outcome, Page,
-    Proof, Reply, Request, VERSION, decode, encode,
+    ALLOW_CASTS, ALLOW_EXPERIMENTAL_PAIR, ALLOW_TARGETING, Cast, Command, MAX_FRAMES, MESSAGE_NAME,
+    MODE_FIXTURE, MODE_GAME, MODE_OBSERVE, Outcome, Page, Proof, Reply, Request, VERSION, decode,
+    encode,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -229,28 +230,54 @@ fn process_request(page: &Page, request: &Request) -> Result<Response, String> {
                 let counts: unsafe extern "system" fn() -> u64 =
                     unsafe { std::mem::transmute(export(module, b"DcuoFixtureCounts\0")?) };
                 let counts = unsafe { counts() };
+                let selected: unsafe extern "system" fn() -> u32 =
+                    unsafe { std::mem::transmute(export(module, b"DcuoFixtureTargetCount\0")?) };
                 format!(
-                    "Fixture observed: down={} up={}",
+                    "Fixture observed: down={} up={} target_selections={}",
                     counts >> 32,
-                    counts as u32
+                    counts as u32,
+                    unsafe { selected() }
                 )
             } else {
                 "Observed callback only; no activation".into()
             };
             Ok(Some((Outcome::Observed, reason, Some(proof))))
         }
-        Command::Cast { cast } | Command::Check { cast } => {
-            let activate = matches!(request.command, Command::Cast { .. });
+        Command::Cast { cast }
+        | Command::Check { cast }
+        | Command::SelectTarget { cast }
+        | Command::CheckTarget { cast } => {
+            let selecting = matches!(
+                request.command,
+                Command::SelectTarget { .. } | Command::CheckTarget { .. }
+            );
+            let activate = matches!(
+                request.command,
+                Command::Cast { .. } | Command::SelectTarget { .. }
+            );
+            let permission = if selecting {
+                ALLOW_TARGETING
+            } else {
+                ALLOW_CASTS
+            };
             if activate && page.mode == MODE_OBSERVE {
                 return Err("Observe mode refuses all casts".into());
             }
-            if activate && page.allow_casts.load(Ordering::Acquire) == 0 {
+            if activate && page.allow_casts.load(Ordering::Acquire) & permission == 0 {
                 return Err("Native casts are not enabled".into());
             }
             let epoch = request.cancel_epoch;
             check_context(page, cast, epoch)?;
             if module.game && matches!(page.mode, MODE_GAME | MODE_OBSERVE) {
-                return game_request(page, cast, epoch, module, &_absolute_frames, activate);
+                return game_request(
+                    page,
+                    cast,
+                    epoch,
+                    module,
+                    &_absolute_frames,
+                    activate,
+                    selecting,
+                );
             }
             if page.mode != MODE_FIXTURE || !module.fixture {
                 return Err("Unsupported native bridge mode".into());
@@ -259,6 +286,24 @@ fn process_request(page: &Page, request: &Request) -> Result<Response, String> {
                 return Ok(Some((
                     Outcome::Observed,
                     "Fixture validation only".into(),
+                    Some(proof),
+                )));
+            }
+            if selecting {
+                let boundary: unsafe extern "system" fn() -> u32 =
+                    unsafe { std::mem::transmute(export(module, b"DcuoFixtureBoundary\0")?) };
+                check_permission(page, cast, epoch, ALLOW_TARGETING)?;
+                if unsafe { boundary() } != 1 {
+                    return Ok(None);
+                }
+                let select: unsafe extern "system" fn(u64) -> u32 =
+                    unsafe { std::mem::transmute(export(module, b"DcuoFixtureSelectTarget\0")?) };
+                if unsafe { select(cast.context.target) } != 1 {
+                    return Err("Fixture rejected target selection".into());
+                }
+                return Ok(Some((
+                    Outcome::TargetSelected,
+                    "Fixture selected target".into(),
                     Some(proof),
                 )));
             }
@@ -289,8 +334,11 @@ fn process_request(page: &Page, request: &Request) -> Result<Response, String> {
 }
 
 fn check_active(page: &Page, cast: &Cast, epoch: u64) -> Result<(), String> {
+    check_permission(page, cast, epoch, ALLOW_CASTS)
+}
+fn check_permission(page: &Page, cast: &Cast, epoch: u64, permission: u32) -> Result<(), String> {
     check_context(page, cast, epoch)?;
-    if page.allow_casts.load(Ordering::Acquire) == 0 {
+    if page.allow_casts.load(Ordering::Acquire) & permission == 0 {
         return Err("Native cast cancelled".into());
     }
     Ok(())
@@ -361,6 +409,7 @@ fn game_request(
     module: &Module,
     frames: &[u64],
     activate: bool,
+    selecting: bool,
 ) -> Result<Response, String> {
     use dcuo_companion::{combat, combat_dispatch, native, native_game};
     use std::time::{Duration, Instant};
@@ -416,6 +465,79 @@ fn game_request(
             lifetime: c.target,
         }),
     };
+    if selecting {
+        combat_dispatch::revalidate_in_process(
+            module.base,
+            &cast.config,
+            &intent,
+            true,
+            || check_context(page, cast, epoch).is_err(),
+            local_read,
+        )?;
+        let mut plan = native_game::target::prepare(module.base, c, local_read)?;
+        plan.reread_validate(local_read)?;
+        let (_, frames) = capture_proof(module)?;
+        let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
+        let boundary = native_game::inspect_boundary(
+            module.base,
+            unsafe { GetCurrentThreadId() },
+            &frames,
+            local_read,
+        )?;
+        plan.addresses(&boundary)?;
+        check_context(page, cast, epoch)?;
+        if !activate {
+            return Ok(Some((
+                Outcome::Observed,
+                "Native target selection validated; no event invoked".into(),
+                Some(boundary.report()),
+            )));
+        }
+        host_alive(page)?;
+        if unsafe { GetForegroundWindow() } != page.hwnd as _ {
+            return Err("Game focus changed before target selection".into());
+        }
+        if [
+            VK_SHIFT,
+            VK_CONTROL,
+            VK_MENU,
+            VK_LWIN,
+            VK_RWIN,
+            u16::from(b'2'),
+            u16::from(b'3'),
+        ]
+        .iter()
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
+        {
+            return Err("Physical ability or modifier input conflicts with selection".into());
+        }
+        plan.reread_validate(local_read)?;
+        let (_, frames) = capture_proof(module)?;
+        let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
+        let boundary = native_game::inspect_boundary(
+            module.base,
+            unsafe { GetCurrentThreadId() },
+            &frames,
+            local_read,
+        )?;
+        let addresses = plan.addresses(&boundary)?;
+        check_permission(page, cast, epoch, ALLOW_TARGETING)?;
+        type Event = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void);
+        let dispatch: Event = unsafe { std::mem::transmute(addresses.process_event()) };
+        let mut params = addresses.parameters();
+        unsafe {
+            dispatch(
+                addresses.mode() as _,
+                addresses.function() as _,
+                params.as_mut_ptr(),
+            );
+        }
+        return Ok(Some((
+            Outcome::TargetSelected,
+            "Original target-selection event invoked; fresh target observation required".into(),
+            Some(boundary.report()),
+        )));
+    }
     let mut plan = native_game::prepare_call(module.base, c, cast.slot, local_read)?;
     plan.reread_validate(local_read)?;
     let (_, current_stack) = capture_proof(module)?;
@@ -428,9 +550,14 @@ fn game_request(
     )?;
     plan.addresses(&boundary)?;
     check_context(page, cast, epoch)?;
-    combat_dispatch::revalidate(&cast.config, &intent, || {
-        check_context(page, cast, epoch).is_err()
-    })
+    combat_dispatch::revalidate_in_process(
+        module.base,
+        &cast.config,
+        &intent,
+        false,
+        || check_context(page, cast, epoch).is_err(),
+        local_read,
+    )
     .map_err(|reason| format!("Native event metadata validated; combat guard: {reason}"))?;
     if !activate {
         return Ok(Some((
@@ -444,7 +571,9 @@ fn game_request(
     }
     // Validation is available now; activation stays closed until the complete
     // event-pair lifetime/release scope has demonstrated acceptance.
-    if !dcuo_companion::native_game::PAIR_LIFETIME_PROVEN {
+    if !dcuo_companion::native_game::PAIR_LIFETIME_PROVEN
+        && page.allow_casts.load(Ordering::Acquire) & ALLOW_EXPERIMENTAL_PAIR == 0
+    {
         return Err("Native pair lifetime/release contract is not validated".into());
     }
     check_active(page, cast, epoch)?;
@@ -472,7 +601,7 @@ fn game_request(
     let addresses = plan.addresses(&boundary)?;
     if page.shutdown.load(Ordering::Acquire) != 0
         || page.cancel_epoch.load(Ordering::Acquire) != epoch
-        || page.allow_casts.load(Ordering::Acquire) == 0
+        || page.allow_casts.load(Ordering::Acquire) & ALLOW_CASTS == 0
     {
         return Err("Native request cancelled before invocation".into());
     }
@@ -480,6 +609,7 @@ fn game_request(
     // validated original zero-parameter script entries on the proven thread.
     type Event = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void);
     let dispatch: Event = unsafe { std::mem::transmute(addresses.process_event()) };
+    let before = experimental_observation(c, cast.slot);
     let mut parameters = native_game::Parameters::default();
     unsafe {
         dispatch(
@@ -488,6 +618,7 @@ fn game_request(
             parameters.as_mut_ptr(),
         );
     }
+    let after_down = experimental_observation(c, cast.slot);
     // Cleanup is required after accepted Down, even if Stop/expiry arrives.
     // Resolve again without renewing permission for another activation; never
     // call an old input object after its owner/lifetime changes.
@@ -524,14 +655,40 @@ fn game_request(
             "Down invoked; matching release could not be validated: {error}; outcome unknown"
         ));
     }
+    native_game::verify_released(module.base, c, cast.slot, local_read).map_err(|error| {
+        page.allow_casts.store(0, Ordering::Release);
+        format!("Release postcondition unconfirmed: {error}; outcome unknown")
+    })?;
     Ok(Some((
         Outcome::EventsDispatched,
         format!(
-            "Original ability events dispatched in {}ms; cast outcome unconfirmed",
-            started.elapsed().as_millis()
+            "Original ability events dispatched in {}ms; release bit clear; before={before}, after_down={after_down}, after_up={}; cast outcome unconfirmed",
+            started.elapsed().as_millis(),
+            experimental_observation(c, cast.slot)
         ),
         Some(boundary.report()),
     )))
+}
+
+fn experimental_observation(
+    c: &dcuo_companion::native_bridge_protocol::GameContext,
+    slot: dcuo_companion::native_bridge_protocol::Slot,
+) -> String {
+    let read_word = |offset: usize| -> Option<u32> {
+        let bytes = local_read((c.pawn as usize).checked_add(offset)?, 4).ok()?;
+        Some(u32::from_le_bytes(bytes.try_into().ok()?))
+    };
+    let combo = (|| {
+        let bytes = local_read((c.pawn as usize).checked_add(0xb7c)?, 8).ok()?;
+        let address = usize::try_from(u64::from_le_bytes(bytes.try_into().ok()?)).ok()?;
+        Some(local_read(address.checked_add(0x68)?, 1).ok()?[0])
+    })();
+    format!(
+        "held={:?}/selection={combo:?}/queue={:?}:{:?}",
+        read_word(0xbb8 + usize::from(slot.number() + 19) * 4).map(|v| v & 1),
+        read_word(0x1120),
+        read_word(0x1124)
+    )
 }
 
 fn finish(

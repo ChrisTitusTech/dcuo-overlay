@@ -21,6 +21,8 @@ pub struct CombatView {
     status: Status,
     only_nearby: bool,
     last_processed: Option<(Binding, u64)>,
+    experimental: bool,
+    experimental_start: Option<Instant>,
 }
 impl CombatView {
     pub fn new(config: Config, runtime_enabled: bool) -> Self {
@@ -39,7 +41,24 @@ impl CombatView {
             status: Status::default(),
             only_nearby: true,
             last_processed: None,
+            experimental: false,
+            experimental_start: None,
         }
+    }
+    pub fn new_experimental(config: Config, runtime_enabled: bool) -> Self {
+        let mut view = Self::new(config, false);
+        view.runtime = runtime_enabled.then(|| Runtime::new_experimental(8));
+        view.experimental = true;
+        view
+    }
+    pub fn enable_experimental_session(&mut self) {
+        if !self.experimental {
+            return;
+        }
+        self.config.enabled = true;
+        self.config.auto_target = true;
+        self.config.intent_ttl_ms = 450;
+        self.experimental_start = Some(Instant::now() + Duration::from_secs(30));
     }
     pub fn config(&self) -> &Config {
         &self.config
@@ -47,6 +66,7 @@ impl CombatView {
     pub fn prepare_requested_abilities(&mut self) {
         self.stop();
         self.config.enabled = true;
+        self.config.auto_target = true;
         if self.config.rules.is_empty() {
             self.config.rules = Config::ability_test().rules;
         }
@@ -59,6 +79,7 @@ impl CombatView {
         self.save.take()
     }
     pub fn stop(&mut self) {
+        self.experimental_start = None;
         self.allow_inputs = false;
         self.evaluator.reset();
         self.execution_evaluator.reset();
@@ -82,6 +103,15 @@ impl CombatView {
             self.execution_evaluation = Evaluation::default();
         }
         self.was_armed = armed;
+        if armed
+            && self
+                .runtime
+                .as_ref()
+                .is_some_and(|runtime| runtime.status().state == State::Executing)
+        {
+            self.execution_evaluation = Evaluation::default();
+            return;
+        }
         if armed && let Some(snapshot) = snapshot {
             let identity = (snapshot.binding.clone(), snapshot.sequence);
             let previous = self
@@ -104,6 +134,19 @@ impl CombatView {
     }
     pub fn poll(&mut self, ctx: &egui::Context, snapshot: Option<&Snapshot>, inhibited: bool) {
         self.inhibited = inhibited;
+        if let Some(deadline) = self.experimental_start {
+            if Instant::now() >= deadline {
+                self.experimental_start = None;
+            } else if !inhibited
+                && self.config.enabled
+                && snapshot.is_some()
+                && let Some(runtime) = &self.runtime
+            {
+                self.experimental_start = None;
+                self.allow_inputs = true;
+                runtime.request_arm();
+            }
+        }
         if inhibited || !self.config.enabled {
             if self.allow_inputs || self.evaluation.intent.is_some() {
                 self.stop();
@@ -119,7 +162,7 @@ impl CombatView {
             self.status = Status {
                 state: State::Disarmed,
                 reason: if inhibited {
-                    "Combat suspended while another workflow owns input"
+                    "Combat requires a connected, unpaused game"
                 } else {
                     "Combat observation is off"
                 }
@@ -207,22 +250,44 @@ impl CombatView {
             ui.label(format!("{:?}: {}", self.status.state, self.status.reason));
         });
         ui.label("Distances are game units; world scale is unproven. Nearby NPCs are not proven hostile monsters.");
-        ui.colored_label(egui::Color32::GOLD, "Native ability events replace desktop key broadcasts. Automatic casts are blocked until the ability event lifetime and release contract is validated. Observation and rule evaluation remain available.");
+        ui.colored_label(egui::Color32::GOLD, if self.experimental {
+            "Experimental native combat: at most 8 cast attempts this session. One action at a time; stop if release or cooldown cannot be confirmed. The general release-lifetime contract remains unproven."
+        } else {
+            "Native ability events replace desktop key broadcasts. Automatic casts are blocked until the ability event lifetime and release contract is validated. Observation and rule evaluation remain available."
+        });
         let previous_allow = self.allow_inputs;
         ui.add_enabled(
             !self.inhibited
                 && self.config.enabled
                 && self.runtime.is_some()
-                && crate::native_game::PAIR_LIFETIME_PROVEN,
+                && (crate::native_game::PAIR_LIFETIME_PROVEN || self.experimental),
             egui::Checkbox::new(
                 &mut self.allow_inputs,
-                "Allow native ability events for this session",
+                "Allow native combat actions for this session",
             ),
         );
         if previous_allow && !self.allow_inputs {
             self.stop();
         }
-        ui.label("Permission starts off. Ctrl+Shift+F8 requests foreground arming when native activation is supported; Ctrl+Shift+F9 stops. Editing a rule does not arm it.");
+        ui.checkbox(
+            &mut self.config.auto_target,
+            "Select a hostile NPC in range when no target is selected",
+        );
+        if ui
+            .add_enabled(
+                self.allow_inputs,
+                egui::Button::new("Arm native combat when game is focused"),
+            )
+            .clicked()
+            && let Some(runtime) = &self.runtime
+        {
+            runtime.request_arm();
+        }
+        ui.label(if self.experimental {
+            "Experimental permission applies only to this session. Ctrl+Shift+F8 requests foreground arming within the remaining budget; Ctrl+Shift+F9 stops. Editing a rule does not arm it."
+        } else {
+            "Permission starts off. Ctrl+Shift+F8 requests foreground arming when native activation is supported; Ctrl+Shift+F9 stops. Editing a rule does not arm it."
+        });
         ui.horizontal(|ui| {
             ui.label("Display radius (game units)");
             ui.add(

@@ -14,9 +14,11 @@ const VM_DEPTH: usize = 0x2183138;
 const PROCESS_EVENT: usize = 0x1b5d50;
 const SCRIPT_EXEC: usize = 0x1b5b90;
 const LIMIT: Duration = Duration::from_millis(70);
-const MAX_READS: usize = 2048;
-const MAX_BYTES: usize = 256 * 1024;
+const MAX_READS: usize = 8192;
+const MAX_BYTES: usize = 1024 * 1024;
 pub const PAIR_LIFETIME_PROVEN: bool = false;
+#[path = "native_target.rs"]
+pub mod target;
 
 /// A thread-local observation, never a transferable permission to call later.
 pub struct Boundary {
@@ -174,6 +176,30 @@ impl Parameters {
     }
 }
 
+/// Postcondition for the user-authorized experimental pair. This is a fresh
+/// owner/function resolution and held-bit read, not a general lifetime proof.
+pub fn verify_released(
+    base: usize,
+    context: &GameContext,
+    slot: Slot,
+    mut read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    let mut plan = prepare_call(base, context, slot, &mut read)?;
+    released_bit(&mut plan, pointer(context.pawn)?, slot, read)
+}
+fn released_bit(
+    plan: &mut CallPlan,
+    pawn: usize,
+    slot: Slot,
+    mut read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
+) -> Result<(), String> {
+    let held = read(add(pawn, 0xbb8 + usize::from(slot.number() + 19) * 4)?, 4)?;
+    if held.len() != 4 || word(&held, 0) & 1 != 0 {
+        return Err("Ability held-input state did not clear".into());
+    }
+    plan.reread_validate(read)
+}
+
 fn add(base: usize, offset: usize) -> Result<usize, String> {
     base.checked_add(offset)
         .ok_or_else(|| "Native game address overflow".into())
@@ -219,7 +245,12 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Guard<F> {
             || self.bytes > MAX_BYTES.saturating_sub(size)
             || self.started.elapsed() > LIMIT
         {
-            return Err("Native game read budget exhausted".into());
+            return Err(format!(
+                "Native game read budget exhausted: calls={}, bytes={}, elapsed_ms={}",
+                self.calls,
+                self.bytes,
+                self.started.elapsed().as_millis()
+            ));
         }
         self.calls += 1;
         self.bytes += size;
@@ -846,6 +877,34 @@ mod tests {
         );
     }
     #[test]
+    fn experimental_release_postcondition_rejects_held_or_changed_owners() {
+        let mut f = Fixture::new();
+        let held = f.context.pawn as usize + 0xbb8 + 21 * 4;
+        f.memory.u32(held, 0);
+        let mut plan = f.plan().unwrap();
+        released_bit(&mut plan, f.context.pawn as usize, Slot::Two, |a, s| {
+            f.memory.read(a, s)
+        })
+        .unwrap();
+        f.memory.u32(held, 1);
+        let mut plan = f.plan().unwrap();
+        assert!(
+            released_bit(&mut plan, f.context.pawn as usize, Slot::Two, |a, s| f
+                .memory
+                .read(a, s))
+            .is_err()
+        );
+        f.memory.u32(held, 0);
+        let mut plan = f.plan().unwrap();
+        f.memory.u64(f.context.pawn as usize + 0x68, 99);
+        assert!(
+            released_bit(&mut plan, f.context.pawn as usize, Slot::Two, |a, s| f
+                .memory
+                .read(a, s))
+            .is_err()
+        );
+    }
+    #[test]
     fn synthetic_pair_is_resolved_and_reproved_without_calling_anything() {
         let mut f = Fixture::new();
         let old_boundary = boundary(&f.memory, 7, &[BASE + 0x23b36f, BASE + 0xa2035f]);
@@ -921,7 +980,7 @@ mod tests {
         assert!(inspect_boundary(BASE, 1, &[], |_, _| Ok(vec![0])).is_err());
         assert!(inspect_boundary(BASE, 1, &[0; MAX_FRAMES + 1], |_, _| panic!()).is_err());
         let mut guard = Guard::new(|_, size| Ok(vec![0; size]));
-        for _ in 0..64 {
+        for _ in 0..MAX_BYTES / 4096 {
             guard.get(0x10000, 4096).unwrap();
         }
         assert!(guard.get(0x10000, 1).is_err());
