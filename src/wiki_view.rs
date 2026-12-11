@@ -481,41 +481,55 @@ impl WikiView {
         view: &session::View,
         controller: &mut session::Controller,
     ) {
+        let p = crate::theme::Palette::of(ui);
         self.poll(view);
-        ui.heading("Wiki item details");
-        ui.checkbox(
-            &mut self.automatic.paused,
-            "Pause automatic missing-item uploads",
-        );
-        ui.label("With a wiki token and matching game character, loaded Census item IDs are checked automatically. Unknown item definitions and available icons are uploaded in bounded batches, even on other tabs.");
-        ui.label(&self.automatic.status);
-        ui.label("Sending publishes these item details directly to the shared wiki catalog for everyone. Your wiki account history records the contribution.");
-        ui.hyperlink_to(
-            "Open wiki token settings",
-            "https://dcuo-wiki.com/equipment-identification/#overlay-access",
-        );
-        ui.label("Paste your scoped wiki token. It is saved on this computer and restored next time. Clear token removes the saved copy.");
-        if ui
-            .add(
-                egui::TextEdit::singleline(&mut self.token)
-                    .password(true)
-                    .char_limit(256)
-                    .hint_text("Wiki token"),
-            )
-            .changed()
-        {
-            self.token_edited();
-        }
-        if ui.button("Clear token").clicked() {
-            self.token.clear();
-            self.token_edited();
-        }
-        if !self.token_storage_status.is_empty() {
-            ui.label(&self.token_storage_status);
-        }
-        if self.token_storage_error && ui.button("Retry token storage").clicked() {
-            self.persist_token();
-        }
+        crate::theme::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                crate::theme::section_title(ui, "Wiki Item Contributions");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.hyperlink_to(
+                        "Token settings",
+                        "https://dcuo-wiki.com/equipment-identification/#overlay-access",
+                    );
+                });
+            });
+            ui.checkbox(
+                &mut self.automatic.paused,
+                "Pause automatic missing-item uploads",
+            );
+            ui.label(
+                egui::RichText::new(&self.automatic.status)
+                    .size(11.0)
+                    .color(p.muted),
+            );
+            ui.small("With a wiki token and matching character, unknown Census item IDs and icons upload in bounded batches across tabs.");
+            ui.add_space(3.0);
+            ui.horizontal(|ui| {
+                if ui
+                    .add(
+                        egui::TextEdit::singleline(&mut self.token)
+                            .password(true)
+                            .desired_width(220.0)
+                            .char_limit(256)
+                            .hint_text("Scoped wiki token (saved locally)"),
+                    )
+                    .changed()
+                {
+                    self.token_edited();
+                }
+                if ui.button("Clear token").clicked() {
+                    self.token.clear();
+                    self.token_edited();
+                }
+                if self.token_storage_error && ui.button("Retry storage").clicked() {
+                    self.persist_token();
+                }
+            });
+            if !self.token_storage_status.is_empty() {
+                ui.small(&self.token_storage_status);
+            }
+        });
+        ui.add_space(5.0);
         let retry = ui
             .add_enabled(
                 wiki_items::is_hex64(&self.token)

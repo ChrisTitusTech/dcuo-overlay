@@ -558,7 +558,7 @@ fn validate_values(position: [f32; 3], values: [f32; 4]) -> Result<(), String> {
         .iter()
         .any(|v| !v.is_finite() || v.abs() > 10_000_000.0)
     {
-        return Err("Position outside experimental safety bounds".into());
+        return Err("Position outside safety bounds".into());
     }
     let [max_health, health, max_power, power] = values;
     for (current, maximum) in [(health, max_health), (power, max_power)] {
@@ -569,7 +569,7 @@ fn validate_values(position: [f32; 3], values: [f32; 4]) -> Result<(), String> {
             || current < 0.0
             || current > maximum
         {
-            return Err("Resource outside experimental safety bounds".into());
+            return Err("Resource outside safety bounds".into());
         }
     }
     Ok(())
@@ -667,7 +667,7 @@ impl Reader {
             || metadata.machine != 0x8664
             || metadata.optional_magic != 0x20b
         {
-            return Err("Unsupported executable for experimental physics reader".into());
+            return Err("Unsupported executable for native reader".into());
         }
         let header = memory::read_exact(&candidate.identity, candidate.mapping.start, 64)
             .map_err(|e| e.to_string())?;
@@ -2751,7 +2751,7 @@ impl Reader {
         let pawn = before.objects[3].0;
         let area = self.area_context(pawn);
         let area_status = match &area {
-            Ok(context) if context.key.is_some() => "Experimental streaming area detected".into(),
+            Ok(context) if context.key.is_some() => "Streaming area detected".into(),
             Ok(_) => "No unique supported streaming area".into(),
             Err(error) => error.clone(),
         };

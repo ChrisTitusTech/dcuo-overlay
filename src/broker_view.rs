@@ -154,74 +154,86 @@ impl BrokerView {
             .collect()
     }
     pub fn ui(&mut self, ui: &mut egui::Ui, status: &str) {
+        let p = crate::theme::Palette::of(ui);
         let now = Instant::now();
         self.prune(now);
-        ui.heading("Broker");
-        ui.label(status);
-        let items = self.search_items();
-        self.price_entry.ui(ui, &items);
-        ui.label("Partial coverage: Broker API unavailable. Visit My Wares, then Browse manually to observe listings.");
-        ui.small("Prices are total asking prices. Stack sizes and item variants are not verified. These are comparisons of observed offers, not confirmed sales.");
-        if let Some((_, name)) = &self.owner {
-            ui.label(format!("Observed character: {name}"));
-        }
-        ui.horizontal(|ui| {
-            ui.label(format!(
-                "{} last-observed listings / {} maximum",
-                self.rows.len(),
-                MAX_LISTINGS
-            ));
-            if ui.button("Clear observed listings").clicked() {
-                self.rows.clear(); // Keep consumed token so old snapshots stay cleared.
-                self.price_entry.reset();
+        crate::theme::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                crate::theme::section_title(ui, "Broker");
+                if let Some((_, name)) = &self.owner {
+                    crate::theme::pill(ui, name, p.accent, p.accent_bg);
+                }
+                crate::theme::pill(
+                    ui,
+                    &format!("{} / {} rows", self.rows.len(), MAX_LISTINGS),
+                    p.muted,
+                    p.track_bg,
+                );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui
+                        .button("Clear")
+                        .on_hover_text("Clear observed listings")
+                        .clicked()
+                    {
+                        self.rows.clear(); // Keep consumed token so old snapshots stay cleared.
+                        self.price_entry.reset();
+                    }
+                });
+            });
+            ui.label(egui::RichText::new(status).size(11.0).color(p.muted));
+            let items = self.search_items();
+            self.price_entry.ui(ui, &items);
+            ui.small("Partial coverage: visit My Wares, then Browse manually. Prices are asking totals (not confirmed sales) and expire after 15m.");
+        });
+        ui.add_space(5.0);
+        crate::theme::card(ui, |ui| {
+            crate::theme::section_title(ui, "Observed Own Listings");
+            egui::ScrollArea::both()
+                .id_salt("broker-own-scroll")
+                .max_height(340.0)
+                .show(ui, |ui| {
+                    egui::Grid::new("broker-own-listings")
+                        .striped(true)
+                        .show(ui, |ui| {
+                            for label in [
+                                "Item",
+                                "Your total",
+                                "Other observed total*",
+                                "Difference*",
+                                "Last observed",
+                            ] {
+                                ui.strong(label);
+                            }
+                            ui.end_row();
+                            for row in self.rows.values().filter(|row| self.own(&row.listing)) {
+                                ui.label(item_name(&row.listing));
+                                ui.label(money(row.listing.total_price));
+                                if let Some(other) = self.competitor(&row.listing) {
+                                    ui.label(money(other.listing.total_price)).on_hover_text(
+                                        format!(
+                                            "Other listing last observed {} ago",
+                                            age(now, other.at)
+                                        ),
+                                    );
+                                    ui.label(difference(
+                                        row.listing.total_price,
+                                        other.listing.total_price,
+                                    ));
+                                } else {
+                                    ui.label("Unknown");
+                                    ui.label("Unknown");
+                                }
+                                ui.label(format!("{} ago", age(now, row.at)));
+                                ui.end_row();
+                            }
+                        });
+                });
+            ui.small("* Same item type and matching client quantity value; confirm stack size and item details in game.");
+            if !self.rows.values().any(|row| self.own(&row.listing)) {
+                ui.label("No current own-listing observations. Visit My Wares in game.");
             }
         });
-        ui.small("Observations expire after 15 minutes and may already have changed in game.");
-        ui.separator();
-        ui.strong("Observed own listings");
-        egui::ScrollArea::both()
-            .id_salt("broker-own-scroll")
-            .max_height(340.0)
-            .show(ui, |ui| {
-                egui::Grid::new("broker-own-listings")
-                    .striped(true)
-                    .show(ui, |ui| {
-                        for label in [
-                            "Item",
-                            "Your total",
-                            "Other observed total*",
-                            "Difference*",
-                            "Last observed",
-                        ] {
-                            ui.strong(label);
-                        }
-                        ui.end_row();
-                        for row in self.rows.values().filter(|row| self.own(&row.listing)) {
-                            ui.label(item_name(&row.listing));
-                            ui.label(money(row.listing.total_price));
-                            if let Some(other) = self.competitor(&row.listing) {
-                                ui.label(money(other.listing.total_price))
-                                    .on_hover_text(format!(
-                                        "Other listing last observed {} ago",
-                                        age(now, other.at)
-                                    ));
-                                ui.label(difference(
-                                    row.listing.total_price,
-                                    other.listing.total_price,
-                                ));
-                            } else {
-                                ui.label("Unknown");
-                                ui.label("Unknown");
-                            }
-                            ui.label(format!("{} ago", age(now, row.at)));
-                            ui.end_row();
-                        }
-                    });
-            });
-        ui.small("* Same item type and matching client quantity value; confirm stack size and item details in game.");
-        if !self.rows.values().any(|row| self.own(&row.listing)) {
-            ui.label("No current own-listing observations. Visit My Wares in game.");
-        }
+        ui.add_space(4.0);
         ui.collapsing("All observed listings", |ui| {
             egui::ScrollArea::both()
                 .id_salt("broker-all-scroll")

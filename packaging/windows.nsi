@@ -2,7 +2,7 @@ Unicode True
 !include "MUI2.nsh"
 !include "x64.nsh"
 !ifndef VERSION
-!define VERSION "0.1.2"
+!define VERSION "0.2.0"
 !endif
 !ifndef BINARY
 !define BINARY "..\target\release\dcuo-companion.exe"
@@ -38,6 +38,7 @@ Section "DCUO Companion" SEC_MAIN
   File "..\docs\release-0.1.md"
   File "..\docs\release-0.1.1.md"
   File "..\docs\release-0.1.2.md"
+  File "..\docs\release-0.2.0.md"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\DCUO Companion"
   CreateShortcut "$SMPROGRAMS\DCUO Companion\DCUO Companion.lnk" "$INSTDIR\dcuo-companion.exe"
@@ -61,6 +62,7 @@ Section "Uninstall"
   Delete "$INSTDIR\release-0.1.md"
   Delete "$INSTDIR\release-0.1.1.md"
   Delete "$INSTDIR\release-0.1.2.md"
+  Delete "$INSTDIR\release-0.2.0.md"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DCUO Companion"

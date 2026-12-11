@@ -1,5 +1,8 @@
 //! Native desktop companion with explicitly sourced verification evidence.
 
+#[path = "panels.rs"]
+mod panels;
+
 use crate::{
     api::DEFAULT_BASE_URL,
     map_view::MapView,
@@ -53,10 +56,7 @@ fn evidence_line(ui: &mut egui::Ui, text: impl Into<String>, small: bool) {
 }
 
 fn map_evidence_header(ui: &mut egui::Ui, view: &crate::session::View) {
-    ui.add(
-        egui::Label::new(egui::RichText::new("Experimental location evidence").heading())
-            .truncate(),
-    );
+    ui.add(egui::Label::new(egui::RichText::new("Location evidence").heading()).truncate());
     evidence_line(ui, &view.native_status, false);
     let (age, position, area, area_status) = if let Some(sample) = &view.native {
         (
@@ -65,7 +65,7 @@ fn map_evidence_header(ui: &mut egui::Ui, view: &crate::session::View) {
                 sample.observed_at.elapsed().as_secs_f64()
             ),
             format!(
-                "Position (experimental): {:.1}, {:.1}, {:.1}",
+                "Position: {:.1}, {:.1}, {:.1}",
                 sample.position[0], sample.position[1], sample.position[2]
             ),
             format!(
@@ -80,20 +80,15 @@ fn map_evidence_header(ui: &mut egui::Ui, view: &crate::session::View) {
     } else {
         (
             "Memory sample age: unavailable (no fresh sample)".into(),
-            "Position (experimental): unavailable".into(),
+            "Position: unavailable".into(),
             "Streaming area evidence: unavailable".into(),
-            "No fresh experimental position sample available.".into(),
+            "No fresh position sample available.".into(),
         )
     };
     for text in [age, position, area] {
         evidence_line(ui, text, false);
     }
     evidence_line(ui, area_status, true);
-    evidence_line(
-        ui,
-        "Position and streaming evidence do not establish map calibration, floor or current-character identity. The experimental marker is a preview, not a fully validated profile.",
-        true,
-    );
 }
 
 fn repaint_delay(
@@ -368,9 +363,11 @@ struct Probe {
     settings: bool,
     about: bool,
     show_log: bool,
+    dock_open: bool,
     startup_scan: bool,
     preferences: Settings,
     preference_status: String,
+    preference_status_at: Option<Instant>,
     map: MapView,
     spawn_cache: SpawnCache,
     character: crate::character_view::CharacterView,
@@ -437,6 +434,7 @@ impl Probe {
         } else {
             crate::combat_view::CombatView::new(preferences.combat.clone(), options.smoke.is_none())
         };
+        combat.set_only_monsters(preferences.only_monsters);
         if options.combat {
             combat.prepare_requested_abilities();
         }
@@ -445,6 +443,8 @@ impl Probe {
         }
         let mut character = crate::character_view::CharacterView::default();
         character.faction = preferences.feat_faction.clone();
+        let dock_open = preferences.dock_open;
+        let preference_status_at = warning.as_ref().map(|_| Instant::now());
         Self {
             started: Instant::now(),
             smoke: options.smoke,
@@ -465,9 +465,11 @@ impl Probe {
             settings: false,
             about: false,
             show_log: false,
+            dock_open,
             startup_scan,
             preferences,
             preference_status: warning.unwrap_or_default(),
+            preference_status_at,
             map,
             spawn_cache: SpawnCache::default(),
             character,
@@ -481,19 +483,42 @@ impl Probe {
 }
 
 impl Probe {
+    fn set_preference_status(&mut self, msg: impl Into<String>) {
+        self.preference_status = msg.into();
+        self.preference_status_at = Some(Instant::now());
+    }
+    pub(super) fn active_preference_status(&self) -> Option<&str> {
+        if self.preference_status.is_empty() {
+            return None;
+        }
+        let expired = self
+            .preference_status_at
+            .is_some_and(|at| at.elapsed() > Duration::from_secs(4));
+        (!expired).then_some(self.preference_status.as_str())
+    }
+    fn save_ui_prefs(&mut self) {
+        self.preferences.dock_open = self.dock_open;
+        self.preferences.only_monsters = self.combat.only_monsters();
+        if self.smoke.is_none()
+            && let Err(error) = Settings::save_ui_prefs(self.dock_open, self.combat.only_monsters())
+        {
+            self.set_preference_status(error);
+        }
+    }
     fn save_feat_faction(&mut self) {
         self.preferences.feat_faction = self.character.faction.clone();
         if self.smoke.is_none() {
-            self.preference_status = match Settings::save_feat_faction(&self.character.faction) {
+            let msg = match Settings::save_feat_faction(&self.character.faction) {
                 Ok(()) => "Faction filter saved.".into(),
                 Err(error) => error,
             };
+            self.set_preference_status(msg);
         }
     }
     fn save_ground_spawn_toggle(&mut self) {
         self.controller
             .set_ground_spawns_enabled(self.preferences.show_ground_spawns);
-        self.preference_status = if self.smoke.is_some() {
+        let msg = if self.smoke.is_some() {
             "Smoke mode: preferences are not saved.".into()
         } else {
             match Settings::save_ground_spawns(self.preferences.show_ground_spawns) {
@@ -501,9 +526,12 @@ impl Probe {
                 Err(error) => error,
             }
         };
+        self.set_preference_status(msg);
     }
-    fn save_preferences(&mut self) {
+    pub(super) fn save_preferences(&mut self) {
         self.preferences.combat = self.combat.config().clone();
+        self.preferences.dock_open = self.dock_open;
+        self.preferences.only_monsters = self.combat.only_monsters();
         self.controller
             .set_ground_spawns_enabled(self.preferences.show_ground_spawns);
         self.preferences.api_base = self.base.clone();
@@ -518,7 +546,7 @@ impl Probe {
                     String::new()
                 });
         }
-        self.preference_status = if self.smoke.is_some() {
+        let msg = if self.smoke.is_some() {
             "Smoke mode: preferences are not saved.".into()
         } else {
             match self.preferences.save() {
@@ -526,6 +554,7 @@ impl Probe {
                 Err(error) => error,
             }
         };
+        self.set_preference_status(msg);
     }
 }
 impl Drop for Probe {
@@ -569,7 +598,7 @@ fn map_observation(view: &crate::session::View) -> (Option<LocationSample>, Mark
 
 fn sanitized_session_diagnostics(view: &crate::session::View) -> String {
     format!(
-        "DCUO Companion {}\nBackend: {} / OpenGL\nConnection: {}\nPaused: {}\nHeader evidence available: {}\nAPI reference available: {}\nNative profile: experimental physics/resource chain v1\nFresh native sample available: {}\nLive character identity: unverified\nTrusted live location: unavailable\n",
+        "DCUO Companion {}\nBackend: {} / OpenGL\nConnection: {}\nPaused: {}\nHeader evidence available: {}\nAPI reference available: {}\nNative profile: physics/resource chain v1\nFresh native sample available: {}\nLive character identity: unverified\nTrusted live location: unavailable\n",
         env!("CARGO_PKG_VERSION"),
         desktop_backend(),
         view.connected,
@@ -604,11 +633,7 @@ impl eframe::App for Probe {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if !self.initialized {
             ctx.set_zoom_factor(self.scale);
-            ctx.set_visuals(if self.preferences.dark_mode {
-                egui::Visuals::dark()
-            } else {
-                egui::Visuals::light()
-            });
+            crate::theme::apply_theme(ctx, self.preferences.dark_mode);
             self.initialized = true;
         }
         self.controller
@@ -748,223 +773,427 @@ impl eframe::App for Probe {
         ));
     }
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
-        let view = self.controller.view().clone();
+        let view = self.controller.shared_view();
         self.draw(ui, &view);
     }
 }
 
 impl Probe {
-    fn draw(&mut self, ui: &mut egui::Ui, view: &crate::session::View) {
-        egui::Frame::central_panel(ui.style()).show(ui, |ui| {
-            ui.set_min_size(ui.available_size());
-            egui::ScrollArea::vertical().id_salt(match self.tab { Tab::Combat => "combat-page", Tab::WikiItems => "wiki-items-page", Tab::Broker => "broker-page", Tab::Map => "map-page", Tab::Character => "character-page", Tab::Diagnostics => "diagnostics-page" }).show(ui, |ui| {
-                if self.tab == Tab::Diagnostics {
-                    ui.heading(TITLE);
-                    ui.label(egui::RichText::new("READ-ONLY VERIFICATION").color(egui::Color32::from_rgb(120, 195, 235)));
+    fn persist_combat_save(&mut self) {
+        if let Some(config) = self.combat.take_save() {
+            self.preferences.combat = config.clone();
+            self.controller.set_combat_enabled(config.enabled);
+            let msg = if self.smoke.is_some() {
+                "Smoke mode: combat preferences not saved".into()
+            } else {
+                match Settings::save_combat(&config) {
+                    Ok(()) => "Combat preferences saved".into(),
+                    Err(error) => error,
                 }
-                ui.horizontal_wrapped(|ui| {
-                    egui::ComboBox::from_id_salt("process").selected_text(self.selected.map(|(pid, _)| format!("DCGAME.EXE / {pid}")).unwrap_or("Select game process".into())).show_ui(ui, |ui| {
-                        for process in &view.candidates {
-                            ui.selectable_value(&mut self.selected, Some((process.pid, process.start_ticks)), format!("PID {} / start {}", process.pid, process.start_ticks));
+            };
+            self.set_preference_status(msg);
+        }
+    }
+
+    fn emergency_stop_all(&mut self) {
+        crate::combat_input::emergency_stop();
+        self.combat.stop();
+        self.broker.clear();
+    }
+
+    fn draw_dock(&mut self, ui: &mut egui::Ui, view: &crate::session::View) {
+        let p = crate::theme::Palette::of(ui);
+        let combat_snapshot = view
+            .native
+            .as_ref()
+            .and_then(|sample| sample.combat.as_deref());
+
+        egui::Panel::bottom("hud-dock-footer")
+            .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
+            .show_separator_line(false)
+            .show(ui, |ui| {
+                if crate::theme::stop_button(ui, "STOP GAME INPUTS", true)
+                    .on_hover_text("Immediately stop all combat and Broker inputs (Ctrl+Shift+F9).")
+                    .clicked()
+                {
+                    self.emergency_stop_all();
+                }
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    if ui
+                        .selectable_label(self.settings, egui::RichText::new("Settings").size(10.5))
+                        .clicked()
+                    {
+                        self.settings = !self.settings;
+                    }
+                    if ui
+                        .selectable_label(self.show_log, egui::RichText::new("Log").size(10.5))
+                        .clicked()
+                    {
+                        self.show_log = !self.show_log;
+                    }
+                    if ui
+                        .selectable_label(self.about, egui::RichText::new("?").size(10.5))
+                        .on_hover_text("About & help")
+                        .clicked()
+                    {
+                        self.about = !self.about;
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(egui::RichText::new("Quit").size(10.5)).clicked() {
+                            ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
-                    if ui.add_enabled(!view.busy, egui::Button::new("Refresh processes")).clicked() { self.controller.refresh_sessions(); }
-                    if ui.add_enabled(self.selected.is_some() && !view.busy, egui::Button::new("Connect")).clicked() { let (pid, start) = self.selected.unwrap(); self.controller.connect_selection(pid, start); }
-                    if ui.add_enabled(view.connected || view.busy || self.controller.is_recovering(), egui::Button::new("Disconnect")).clicked() { self.controller.disconnect(); self.startup_scan = false; }
-                    if view.connected && ui.button(if view.paused { "Resume" } else { "Pause" }).clicked() {
-                        if view.paused { self.controller.resume(); } else { self.controller.pause(); }
-                    }
                 });
-                if self.tab != Tab::Map {
-                    ui.label(&view.status);
-                    if view.busy { ui.spinner(); }
-                }
-                ui.separator();
-                ui.horizontal_wrapped(|ui| {
-                    for (tab, label) in [(Tab::Character, "Character"), (Tab::Map, "Map"), (Tab::Combat, "Combat"), (Tab::Broker, "Broker"), (Tab::WikiItems, "Wiki items"), (Tab::Diagnostics, "Diagnostics")] { ui.selectable_value(&mut self.tab, tab, label); }
-                    ui.toggle_value(&mut self.show_log, "Log");
-                    if ui.button("Settings").clicked() { self.settings = !self.settings; }
-                    if ui.button("About").clicked() { self.about = !self.about; }
-                    if ui.button("Quit").clicked() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
-                });
-                ui.add_space(4.0);
-                let combat_status = self.combat.status();
-                ui.horizontal_wrapped(|ui| {
-                    ui.label(format!("Combat: {:?}", combat_status.state)).on_hover_text(&combat_status.reason);
-                    if ui.button("Stop game inputs").clicked() { crate::combat_input::emergency_stop(); self.combat.stop(); self.broker.clear(); }
-                });
-                match self.tab {
-                    Tab::Combat => {
-                        ui.label(view.native.as_ref().map(|s| s.combat_status.as_str()).unwrap_or("Connect to the supported game build for NPC observations"));
-                        self.combat.show(ui, view.native.as_ref().and_then(|sample| sample.combat.as_deref()));
-                        if let Some(config) = self.combat.take_save() {
-                            self.preferences.combat = config.clone();
-                            self.controller.set_combat_enabled(config.enabled);
-                            self.preference_status = if self.smoke.is_some() { "Smoke mode: combat preferences not saved".into() } else {
-                                match Settings::save_combat(&config) { Ok(()) => "Combat preferences saved".into(), Err(error) => error }
-                            };
-                        }
-                        ui.small(&self.preference_status);
-                    },
-                    Tab::WikiItems => self.wiki.show(ui, view, &mut self.controller),
-                    Tab::Character => {
-                        ui.horizontal_wrapped(|ui| {
-                            ui.label("Character");
-                            ui.add(egui::TextEdit::singleline(&mut self.name).hint_text("Exact character name").char_limit(64).desired_width(200.0));
-                            ui.label("World ID");
-                            ui.add(egui::TextEdit::singleline(&mut self.world).desired_width(55.0).char_limit(10));
-                            if ui.add_enabled(!view.busy && !self.name.trim().is_empty(), egui::Button::new("Look up character")).clicked() {
-                                self.controller.lookup_reference(&self.base, &self.name, &self.world);
-                            }
-                        });
-                        evidence_line(ui, &view.api_status, true);
-                        let previous_faction = self.character.faction.clone();
-                        if self.character.ui(ui, view.api.as_ref(), self.feats.progress.as_ref(), &self.feats.status, view.feats.as_deref()) {
-                            self.feats.refresh();
-                        }
-                        if previous_faction != self.character.faction { self.save_feat_faction(); }
-                    }
-                    Tab::Broker => {
-                        let status = if view.paused { "Paused - showing previously observed listings" } else { view.native.as_ref().map(|s| s.broker_status.as_str()).unwrap_or("Connect to the game and open its Broker") };
-                        self.broker.ui(ui, status);
-                    }
-                    Tab::Map => {
-                        let (sample, gate) = map_observation(view);
-                        if ui.checkbox(&mut self.preferences.show_ground_spawns, "Ground spawns").on_hover_text("Keep last-seen ground spawn locations from this session until two complete scans miss them. Cached markers do not establish current availability.").changed() {
-                            self.save_ground_spawn_toggle();
-                        }
-                        let enabled = self.preferences.show_ground_spawns;
-                        self.map.ui(ui, sample.as_ref(), Some(gate), if enabled { self.spawn_cache.entries() } else { &[] });
-                    }
-                    Tab::Diagnostics => {
-                        ui.heading("Process and build evidence");
-                        egui::Grid::new("build").spacing([20.0, 8.0]).show(ui, |ui| {
-                            row(ui, "Connection", if view.connected { "Connected" } else { "Disconnected" });
-                            row(ui, "Selected PID", optional(&view.selected_pid));
-                            if let Some(build) = &view.build {
-                                row(ui, "Build PID", build.pid); row(ui, "Executable size", format!("{} bytes", build.executable_bytes));
-                                row(ui, "PE machine", format!("0x{:04x}", build.machine)); row(ui, "Read-only header access", build.header_access);
-                            }
-                        });
-                        if let Some(build) = &view.build { ui.label("Executable SHA-256"); ui.add(egui::Label::new(egui::RichText::new(&build.sha256).monospace()).wrap()); }
-                        ui.label("A fingerprint and readable header do not establish a supported character or map profile.");
-                        ui.separator(); ui.heading("Experimental native reader");
-                        ui.label("Profile: build-specific experimental physics/resource chain v1");
-                        ui.label(&view.native_status);
-                        ui.label("Identity, resource semantics, map calibration and floor remain unverified.");
-                        ui.separator(); ui.heading("Application");
-                        ui.label(format!("Version {} / {} / OpenGL", env!("CARGO_PKG_VERSION"), desktop_backend()));
-                        #[cfg(target_os = "linux")]
-                        ui.label("WM_CLASS: dcuo-companion / DcuoCompanion");
-                        #[cfg(target_os = "linux")]
-                        ui.label("Normal managed window; exact identity checked before mapping. DWM controls placement and focus.");
-                        #[cfg(target_os = "windows")]
-                        ui.label("Normal Windows window; use Windows controls to move, resize and switch focus.");
-                        ui.label(format!("Uptime: {:.0}s", self.started.elapsed().as_secs_f64()));
-                        ui.separator(); ui.heading("Sanitized diagnostic preview");
-                        let diagnostic = format!("{}{}", sanitized_session_diagnostics(view), self.map.sanitized_diagnostics(Some(crate::native::PROFILE_ID)));
-                        ui.monospace(&diagnostic);
-                        if ui.button("Copy sanitized diagnostics").clicked() { ui.ctx().copy_text(diagnostic); }
-                    }
-                }
-                if self.settings {
-                    ui.separator(); ui.heading("Settings");
-                    ui.label("Preferences contain no character names, process IDs or location observations.");
-                    if ui.add(egui::Slider::new(&mut self.scale, 0.75..=2.0).text("UI scale")).changed() { ui.ctx().set_zoom_factor(self.scale); }
-                    if ui.checkbox(&mut self.preferences.dark_mode, "Dark theme").changed() { ui.ctx().set_visuals(if self.preferences.dark_mode { egui::Visuals::dark() } else { egui::Visuals::light() }); }
-                    ui.label("API base URL"); ui.add(egui::TextEdit::singleline(&mut self.base).desired_width(f32::INFINITY).char_limit(2048));
-                    ui.label("Reference world ID"); ui.add(egui::TextEdit::singleline(&mut self.world).char_limit(10));
-                    ui.checkbox(&mut self.preferences.auto_import_maps, "Automatically load the current area's installed map");
-                    ui.label("Installed map source (CookedPC directory)");
-                    ui.add(egui::TextEdit::singleline(&mut self.preferences.map_source).desired_width(f32::INFINITY).char_limit(4096));
-                    ui.small("Detected from the connected game when available. Apply preferences to change automatic loading.");
-                    ui.label("Local map catalog"); ui.add(egui::TextEdit::singleline(&mut self.map.catalog_path).desired_width(f32::INFINITY).char_limit(4096));
-                    ui.add(egui::Slider::new(&mut self.preferences.poll_ms, 100..=2000).text("Idle UI refresh interval (ms)"));
-                    if ui.checkbox(&mut self.preferences.auto_reconnect, "Reconnect after the game restarts").changed() {
-                        self.controller.set_auto_reconnect(self.preferences.auto_reconnect);
-                    }
-                    ui.small("Startup automatically connects when one supported game session is running. Reconnect checks the previous build after a lost connection. Disconnect stops automatic connection.");
-                    if ui.button("Apply and save preferences").clicked() { self.save_preferences(); }
-                    if ui.button("Reset preferences to defaults").clicked() {
-                        self.preferences = Settings::default();
-                        self.combat.replace_config(self.preferences.combat.clone());
-                        self.character.faction = self.preferences.feat_faction.clone();
-                        self.base = self.preferences.api_base.clone();
-                        self.world = self.preferences.world.clone();
-                        self.scale = self.preferences.ui_scale;
-                        self.map = MapView::new(String::new());
-                        self.detected_map_source_for = None;
-                        self.controller.set_auto_reconnect(false);
-                        ui.ctx().set_zoom_factor(self.scale);
-                        ui.ctx().set_visuals(egui::Visuals::dark());
-                        self.save_preferences();
-                    }
-                    ui.small("Reset clears preferences; imported map files are kept.");
-                    ui.label(&self.preference_status);
-                }
-                if self.about {
-                    ui.separator(); ui.heading(format!("DCUO Companion {}", env!("CARGO_PKG_VERSION")));
-                    ui.label("Read-only Linux and Windows companion application. API reference and experimental memory evidence are independently labeled.");
-                    ui.label("Map help: prepare a schema-version 1 local catalog and PNG/JPEG assets with matching dimensions and SHA-256 checksums. Load the catalog in Map; select a map/floor, drag to pan, scroll to zoom and use Fit to reset.");
-                    ui.label("The build-specific experimental memory reader is available. Current-character identity, resource semantics, location context and map calibration remain unproven. Manual map browsing and calibration never establish a live location.");
-                    ui.label("Connection help: startup finds and connects to one supported game session automatically. If several sessions are running, choose the game and connect. API lookup uses an exact character name and world; it is separately labeled reference data.");
-                    ui.label("Use Tab and Shift+Tab to move between controls. Space or Enter activates focused controls.");
-                }
             });
-        });
-        egui::Window::new("Log")
-            .open(&mut self.show_log)
-            .default_width(560.0)
-            .vscroll(true)
-            .show(ui.ctx(), |ui| {
-                        ui.heading("Experimental memory resources");
-                        ui.label("Read-only controlled-pawn chain observations. Current-character identity, resource meaning and this build-specific profile still require independent validation; these values are not API comparisons.");
-                        ui.label(&view.native_status);
-                        if let Some(sample) = &view.native {
-                            ui.label(format!("Memory sample age: {:.2}s", sample.observed_at.elapsed().as_secs_f64()));
-                            egui::Grid::new("experimental_resources").spacing([20.0, 8.0]).show(ui, |ui| {
-                                row(ui, "Health (experimental)", format!("{:.0} / {:.0}", sample.health, sample.max_health));
-                                row(ui, "Power (experimental)", format!("{:.0} / {:.0}", sample.power, sample.max_power));
+
+        egui::ScrollArea::vertical()
+            .id_salt("hud-dock-scroll")
+            .show(ui, |ui| {
+                crate::theme::card(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        crate::theme::section_title(ui, "Session");
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if view.busy {
+                                ui.spinner();
+                            } else {
+                                let dot_color = if view.connected && !view.paused {
+                                    p.green
+                                } else if view.connected {
+                                    p.amber
+                                } else {
+                                    p.muted
+                                };
+                                crate::theme::status_dot(ui, dot_color);
+                            }
+                        });
+                    });
+
+                    ui.horizontal(|ui| {
+                        let label = self
+                            .selected
+                            .map(|(pid, _)| format!("PID {pid}"))
+                            .unwrap_or_else(|| "Select game".into());
+                        egui::ComboBox::from_id_salt("process")
+                            .width((ui.available_width() - 28.0).max(80.0))
+                            .selected_text(label)
+                            .show_ui(ui, |ui| {
+                                for process in &view.candidates {
+                                    ui.selectable_value(
+                                        &mut self.selected,
+                                        Some((process.pid, process.start_ticks)),
+                                        format!(
+                                            "PID {} / start {}",
+                                            process.pid, process.start_ticks
+                                        ),
+                                    );
+                                }
                             });
-                            let health = if sample.max_health > 0.0 { (sample.health / sample.max_health).clamp(0.0, 1.0) } else { 0.0 };
-                            let power = if sample.max_power > 0.0 { (sample.power / sample.max_power).clamp(0.0, 1.0) } else { 0.0 };
-                            ui.add(egui::ProgressBar::new(health).text("Experimental health"));
-                            ui.add(egui::ProgressBar::new(power).text("Experimental power"));
-                        } else { ui.label("No fresh experimental resource sample available."); }
-                        ui.add_space(16.0); ui.separator(); ui.heading("Experimental name-byte evidence");
-                        ui.label("A matching string can be cached or unrelated. It does not prove the current character.");
-                        if ui.add_enabled(view.connected && !view.busy && !view.paused && !self.name.trim().is_empty(), egui::Button::new("Scan next bounded step")).clicked() { self.controller.scan_name(&self.name); }
-                        if let Some(scan) = &view.scan {
-                            ui.label(&scan.status);
-                            let fraction = if scan.total_bytes > 0 { scan.bytes_scanned as f32 / scan.total_bytes as f32 } else { 0.0 };
-                            ui.add(egui::ProgressBar::new(fraction.clamp(0.0, 1.0)).text(format!("{} / {} bytes", scan.bytes_scanned, scan.total_bytes)));
-                            ui.label(format!("UTF-8 hits: {} / UTF-16 hits: {} / candidates: {}", scan.utf8_hits, scan.utf16_hits, scan.candidate_count));
-                            if let Some(name) = &scan.observed_name { ui.label(format!("Observed string: {name} (unverified)")); }
-                            if scan.done { ui.small("Bounded search complete. A supported character profile is still required."); }
+                        if ui
+                            .add_enabled(!view.busy, egui::Button::new("↻").small())
+                            .on_hover_text("Refresh processes")
+                            .clicked()
+                        {
+                            self.controller.refresh_sessions();
                         }
-                ui.label("Current reader status and experimental evidence");
-                evidence_line(ui, &view.status, false);
-                map_evidence_header(ui, view);
-                ui.separator();
-                let reader_status = view
-                    .native
-                    .as_ref()
-                    .map(|n| n.ground_spawns_status.as_str())
-                    .unwrap_or("Waiting for a fresh ground spawn sample");
-                evidence_line(
-                    ui,
-                    format!(
-                        "{} / 1024 cached last-seen locations / {}",
-                        self.spawn_cache.entries().len(),
-                        if self.preferences.show_ground_spawns {
-                            reader_status
+                    });
+
+                    ui.horizontal(|ui| {
+                        if view.connected {
+                            if ui
+                                .button(if view.paused { "Resume" } else { "Pause" })
+                                .clicked()
+                            {
+                                if view.paused {
+                                    self.controller.resume();
+                                } else {
+                                    self.controller.pause();
+                                }
+                            }
+                            if ui.button("Disconn").on_hover_text("Disconnect").clicked() {
+                                self.controller.disconnect();
+                                self.startup_scan = false;
+                            }
                         } else {
-                            "Ground spawns off"
+                            if ui
+                                .add_enabled(
+                                    self.selected.is_some() && !view.busy,
+                                    egui::Button::new("Connect"),
+                                )
+                                .clicked()
+                            {
+                                let (pid, start) = self.selected.unwrap();
+                                self.controller.connect_selection(pid, start);
+                            }
+                            if (view.busy || self.controller.is_recovering())
+                                && ui.button("Cancel").clicked()
+                            {
+                                self.controller.disconnect();
+                                self.startup_scan = false;
+                            }
                         }
-                    ),
-                    false,
-                );
+                    });
+
+                    if !view.status.is_empty() {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&view.status).size(10.5).color(p.muted),
+                            )
+                            .wrap(),
+                        );
+                    }
+                });
+
+                ui.add_space(6.0);
+                self.combat.dock_ui(ui, combat_snapshot);
+                self.persist_combat_save();
             });
+    }
+
+    fn draw(&mut self, ui: &mut egui::Ui, view: &crate::session::View) {
+        let p = crate::theme::Palette::of(ui);
+        let can_show_dock = ui.available_width() >= 440.0;
+        let show_dock = self.dock_open && can_show_dock;
+
+        if show_dock {
+            egui::Panel::left("hud-dock")
+                .exact_size(168.0)
+                .resizable(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.dock_bg)
+                        .stroke(egui::Stroke::new(1.0, p.card_stroke))
+                        .inner_margin(egui::Margin::same(5)),
+                )
+                .show(ui, |ui| {
+                    self.draw_dock(ui, view);
+                });
+        }
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(p.bg).inner_margin(egui::Margin::ZERO))
+            .show(ui, |ui| {
+                egui::Panel::top("hud-nav-bar")
+                    .frame(
+                        egui::Frame::new()
+                            .fill(p.nav_bg)
+                            .stroke(egui::Stroke::new(1.0, p.card_stroke))
+                            .inner_margin(egui::Margin::symmetric(8, 4)),
+                    )
+                    .show(ui, |ui| {
+                        ui.horizontal_wrapped(|ui| {
+                            for (tab, label) in [
+                                (Tab::Character, "Character"),
+                                (Tab::Map, "Map"),
+                                (Tab::Combat, "Combat"),
+                                (Tab::Broker, "Broker"),
+                                (Tab::WikiItems, "Wiki"),
+                                (Tab::Diagnostics, "Diag"),
+                            ] {
+                                ui.selectable_value(&mut self.tab, tab, label);
+                            }
+
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    if can_show_dock {
+                                        let label = if self.dock_open {
+                                            "◂ Dock"
+                                        } else {
+                                            "▸ Dock"
+                                        };
+                                        if ui
+                                            .button(egui::RichText::new(label).size(10.5))
+                                            .on_hover_text("Show or hide the Session & Combat dock")
+                                            .clicked()
+                                        {
+                                            self.dock_open = !self.dock_open;
+                                            self.save_ui_prefs();
+                                        }
+                                    }
+                                    if self.tab == Tab::Map
+                                        && ui
+                                            .checkbox(
+                                                &mut self.preferences.show_ground_spawns,
+                                                "Ground spawns",
+                                            )
+                                            .on_hover_text("Keep last-seen ground spawn locations from this session until two complete scans miss them. Cached markers do not establish current availability.")
+                                            .changed()
+                                    {
+                                        self.save_ground_spawn_toggle();
+                                    }
+                                    if !show_dock {
+                                        if crate::theme::stop_button(ui, "STOP", false)
+                                            .on_hover_text("Stop all game inputs (Ctrl+Shift+F9)")
+                                            .clicked()
+                                        {
+                                            self.emergency_stop_all();
+                                        }
+                                        if ui
+                                            .selectable_label(self.settings, "Pref")
+                                            .on_hover_text("Settings")
+                                            .clicked()
+                                        {
+                                            self.settings = !self.settings;
+                                        }
+                                        if ui
+                                            .selectable_label(self.show_log, "Log")
+                                            .clicked()
+                                        {
+                                            self.show_log = !self.show_log;
+                                        }
+                                        let dot = if view.connected && !view.paused {
+                                            p.green
+                                        } else if view.connected {
+                                            p.amber
+                                        } else {
+                                            p.muted
+                                        };
+                                        crate::theme::status_dot(ui, dot);
+                                    }
+                                },
+                            );
+                        });
+                    });
+
+                let body_margin = if self.tab == Tab::Map {
+                    egui::Margin::symmetric(4, 2)
+                } else {
+                    egui::Margin::same(8)
+                };
+                egui::Frame::new().inner_margin(body_margin).show(ui, |ui| {
+                    if self.tab == Tab::Map {
+                        let (sample, gate) = map_observation(view);
+                        let enabled = self.preferences.show_ground_spawns;
+                        self.map.ui(
+                            ui,
+                            sample.as_ref(),
+                            Some(gate),
+                            if enabled {
+                                self.spawn_cache.entries()
+                            } else {
+                                &[]
+                            },
+                        );
+                        return;
+                    }
+
+                    egui::ScrollArea::vertical()
+                        .id_salt(match self.tab {
+                            Tab::Combat => "combat-page",
+                            Tab::WikiItems => "wiki-items-page",
+                            Tab::Broker => "broker-page",
+                            Tab::Map => "map-page",
+                            Tab::Character => "character-page",
+                            Tab::Diagnostics => "diagnostics-page",
+                        })
+                        .show(ui, |ui| {
+                            if !show_dock && !view.status.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(&view.status).size(11.0).color(p.muted),
+                                );
+                                ui.add_space(4.0);
+                            }
+                            match self.tab {
+                                Tab::Combat => {
+                                    let prev_only_monsters = self.combat.only_monsters();
+                                    self.combat.show_with_dock(
+                                        ui,
+                                        view.native
+                                            .as_ref()
+                                            .and_then(|sample| sample.combat.as_deref()),
+                                        show_dock,
+                                    );
+                                    if self.combat.only_monsters() != prev_only_monsters {
+                                        self.save_ui_prefs();
+                                    }
+                                    self.persist_combat_save();
+                                    if let Some(status) = self.active_preference_status() {
+                                        ui.small(status);
+                                    }
+                                }
+                                Tab::WikiItems => self.wiki.show(ui, view, &mut self.controller),
+                                Tab::Character => {
+                                    crate::theme::card(ui, |ui| {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut self.name)
+                                                    .hint_text("Exact character name")
+                                                    .char_limit(64)
+                                                    .desired_width(180.0),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new("World")
+                                                    .size(11.0)
+                                                    .color(p.muted),
+                                            );
+                                            ui.add(
+                                                egui::TextEdit::singleline(&mut self.world)
+                                                    .desired_width(42.0)
+                                                    .char_limit(10),
+                                            );
+                                            if ui
+                                                .add_enabled(
+                                                    !view.busy && !self.name.trim().is_empty(),
+                                                    egui::Button::new("Lookup"),
+                                                )
+                                                .clicked()
+                                            {
+                                                if self.world != self.preferences.world
+                                                    && self.smoke.is_none()
+                                                {
+                                                    self.preferences.world = self.world.clone();
+                                                    let _ = Settings::save_world(&self.world);
+                                                }
+                                                self.controller.lookup_reference(
+                                                    &self.base,
+                                                    &self.name,
+                                                    &self.world,
+                                                );
+                                            }
+                                        });
+                                        if !view.api_status.is_empty() {
+                                            evidence_line(ui, &view.api_status, true);
+                                        }
+                                    });
+                                    ui.add_space(6.0);
+                                    let previous_faction = self.character.faction.clone();
+                                    if self.character.ui(
+                                        ui,
+                                        view.api.as_ref(),
+                                        self.feats.progress.as_ref(),
+                                        &self.feats.status,
+                                        view.feats.as_deref(),
+                                    ) {
+                                        self.feats.refresh();
+                                    }
+                                    if previous_faction != self.character.faction {
+                                        self.save_feat_faction();
+                                    }
+                                }
+                                Tab::Broker => {
+                                    let status = if view.paused {
+                                        "Paused - showing previously observed listings"
+                                    } else {
+                                        view.native
+                                            .as_ref()
+                                            .map(|s| s.broker_status.as_str())
+                                            .unwrap_or("Connect to the game and open its Broker")
+                                    };
+                                    self.broker.ui(ui, status);
+                                }
+                                Tab::Map => {}
+                                Tab::Diagnostics => {
+                                    self.draw_diagnostics_tab(ui, view);
+                                }
+                            }
+                        });
+                });
+            });
+
+        self.draw_settings_window(ui.ctx());
+        self.draw_about_window(ui.ctx());
+        self.draw_log_window(ui.ctx());
     }
 }
 
@@ -1031,7 +1260,7 @@ pub fn run() -> eframe::Result {
             prepare_x11_window(cc, options.position)?;
             #[cfg(target_os = "windows")]
             prepare_windows_window(cc, options.position)?;
-            cc.egui_ctx.set_visuals(egui::Visuals::dark());
+            crate::theme::apply_theme(&cc.egui_ctx, true);
             Ok(Box::new(Probe::new(options, reference_name)))
         }),
     )
@@ -1092,6 +1321,49 @@ mod tests {
                 baseline = Some(canvas);
             }
         }
+    }
+
+    #[test]
+    fn hud_dock_collapses_to_expand_map_canvas() {
+        let mut app = Probe::with_preferences(
+            Options {
+                smoke: Some(Duration::from_secs(1)),
+                ..Options::default()
+            },
+            String::new(),
+            Settings::default(),
+            None,
+        );
+        app.tab = Tab::Map;
+        let size = egui::vec2(900.0, 720.0);
+        let ctx = egui::Context::default();
+        let canvas_width = |app: &mut Probe| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ui| app.draw(ui, &crate::session::View::default()),
+            );
+            output.textures_delta.clear();
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Rect(rect) if rect.fill == egui::Color32::from_rgb(20, 25, 32) => {
+                        Some(rect.rect.width())
+                    }
+                    _ => None,
+                })
+                .expect("map canvas drawn")
+        };
+        let with_dock = canvas_width(&mut app);
+        app.dock_open = false;
+        let without_dock = canvas_width(&mut app);
+        assert!(
+            without_dock > with_dock + 140.0,
+            "Expected collapsed dock to expand canvas: with={with_dock}, without={without_dock}"
+        );
     }
 
     #[test]

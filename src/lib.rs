@@ -8,6 +8,7 @@ pub mod combat_abilities;
 pub mod combat_dispatch;
 #[cfg(feature = "window")]
 pub mod combat_input;
+pub mod combat_log;
 pub mod combat_memory;
 pub mod combat_relationship;
 pub mod combat_scan;
@@ -43,6 +44,8 @@ pub mod map_import;
 
 #[cfg(feature = "window")]
 pub mod application;
+#[cfg(feature = "window")]
+pub mod theme;
 
 pub mod spawn_cache;
 

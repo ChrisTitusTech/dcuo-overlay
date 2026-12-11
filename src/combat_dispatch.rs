@@ -245,7 +245,13 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Guard<F> {
         }
         Ok(())
     }
-    fn range(&mut self, c: Chain, rule: &combat::Rule, ability_range: f32) -> Result<(), String> {
+    fn range(
+        &mut self,
+        c: Chain,
+        rule: &combat::Rule,
+        ability_range: f32,
+        max_vertical_delta: Option<f64>,
+    ) -> Result<(), String> {
         let mut xyz = [[0f64; 3]; 2];
         for (result, actor) in xyz.iter_mut().zip([c.pawn, c.target]) {
             let b = self.get(add(actor, 0xd0)?, 12)?;
@@ -267,6 +273,12 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Guard<F> {
             || distance + rule.uncertainty > rule.hard_range.min(ability_range as f64)
         {
             return Err("Dispatch target outside declared range".into());
+        }
+        if let Some(max_dz) = max_vertical_delta {
+            let dz = (xyz[0][2] - xyz[1][2]).abs();
+            if !dz.is_finite() || dz > max_dz {
+                return Err("Dispatch target vertical height exceeds limit".into());
+            }
         }
         Ok(())
     }
@@ -536,7 +548,7 @@ fn validate_fields(
     if ability.cooldown_ms != Some(0) || ability.power_enough != Some(true) {
         return Err("Dispatch ability not ready".into());
     }
-    guard.range(chain, rule, ability.range_units)?;
+    guard.range(chain, rule, ability.range_units, config.max_vertical_delta)?;
     guard.bindings(base, chain.input)?;
     guard.stable()?;
     let current = guard.chain_mode(base, intent, selecting)?;
@@ -546,7 +558,12 @@ fn validate_fields(
     {
         return Err("Dispatch controlled context changed".into());
     }
-    guard.range(current, rule, ability.range_units)?;
+    guard.range(
+        current,
+        rule,
+        ability.range_units,
+        config.max_vertical_delta,
+    )?;
     let combo = guard.ptr(add(current.pawn, 0xb7c)?)?;
     if guard.ptr(add(combo, 0x5c)?)? != current.pawn {
         return Err("Dispatch combo owner changed".into());

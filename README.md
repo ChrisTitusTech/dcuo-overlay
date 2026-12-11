@@ -195,3 +195,8 @@ automatic uploads. See [0.1.1 release notes](docs/release-0.1.1.md).
 
 Version 0.1.2 fixes external links, including **Open wiki token settings**, on
 Linux and Windows. See [0.1.2 release notes](docs/release-0.1.2.md).
+
+Version 0.2.0 introduces the compact HUD Split Deck interface, native combat
+targeting safety limits (range cap and vertical delta filter), Monsters-only
+NPC roster filtering, persistent combat trace logging, and layout/performance
+improvements. See [0.2.0 release notes](docs/release-0.2.0.md).

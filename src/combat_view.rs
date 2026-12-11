@@ -6,6 +6,15 @@ use crate::{
 use eframe::egui;
 use std::time::{Duration, Instant};
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct RuntimeUpdateKey {
+    config_version: u64,
+    effective_enabled: bool,
+    snapshot_sequence: Option<u64>,
+    allow_inputs: bool,
+    intent: Option<(u64, u64)>,
+}
+
 pub struct CombatView {
     config: Config,
     runtime: Option<Runtime>,
@@ -21,6 +30,7 @@ pub struct CombatView {
     save: Option<Config>,
     status: Status,
     only_nearby: bool,
+    only_monsters: bool,
     last_processed: Option<(Binding, u64)>,
     experimental: bool,
     experimental_start: Option<Instant>,
@@ -29,11 +39,27 @@ pub struct CombatView {
     resume_at: Option<Instant>,
     recovery_capture_after: Option<Instant>,
     recovery_sequence: Option<(Binding, u64)>,
+    last_runtime_update: Option<RuntimeUpdateKey>,
 }
 impl CombatView {
     pub fn new(mut config: Config, runtime_enabled: bool) -> Self {
         if config.rules.is_empty() {
             config.auto_target = true;
+        }
+        for rule in config
+            .rules
+            .iter_mut()
+            .filter(|r| matches!(r.action.kind, ActionKind::Ability(2 | 3)))
+        {
+            if rule.enter_range > 2000.0 {
+                rule.enter_range = 2000.0;
+            }
+            if rule.hard_range > 2000.0 {
+                rule.hard_range = 2000.0;
+            }
+            if rule.exit_range > 2050.0 {
+                rule.exit_range = 2050.0;
+            }
         }
         Self {
             config,
@@ -50,6 +76,7 @@ impl CombatView {
             save: None,
             status: Status::default(),
             only_nearby: true,
+            only_monsters: false,
             last_processed: None,
             experimental: false,
             experimental_start: None,
@@ -58,6 +85,7 @@ impl CombatView {
             resume_at: None,
             recovery_capture_after: None,
             recovery_sequence: None,
+            last_runtime_update: None,
         }
     }
     pub fn new_experimental(config: Config, runtime_enabled: bool) -> Self {
@@ -65,6 +93,7 @@ impl CombatView {
         view.runtime = runtime_enabled.then(Runtime::new_experimental);
         view.runtime_enabled = runtime_enabled;
         view.experimental = true;
+        view.only_monsters = true;
         view
     }
     pub fn enable_experimental_session(&mut self) {
@@ -154,6 +183,12 @@ impl CombatView {
     pub fn config(&self) -> &Config {
         &self.config
     }
+    pub fn only_monsters(&self) -> bool {
+        self.only_monsters
+    }
+    pub fn set_only_monsters(&mut self, enabled: bool) {
+        self.only_monsters = enabled;
+    }
     pub fn prepare_requested_abilities(&mut self) {
         self.stop();
         self.config.enabled = true;
@@ -176,6 +211,7 @@ impl CombatView {
         self.recovery_capture_after = None;
         self.recovery_sequence = None;
         self.allow_inputs = false;
+        self.last_runtime_update = None;
         self.evaluator.reset();
         self.execution_evaluator.reset();
         self.execution_evaluation = Evaluation::default();
@@ -386,11 +422,12 @@ impl CombatView {
             });
         self.evaluate_execution(snapshot, now, armed);
         if let Some(runtime) = &self.runtime {
-            let mut config = self.config.clone();
-            if !self.allow_inputs && arm_deadline.is_none() {
-                config.enabled = false;
-            }
+            let effective_enabled =
+                self.config.enabled && (self.allow_inputs || arm_deadline.is_some());
             if let Some(deadline) = arm_deadline {
+                let mut config = self.config.clone();
+                config.enabled = effective_enabled;
+                self.last_runtime_update = None;
                 if runtime.arm_at_generation(
                     config,
                     snapshot.cloned(),
@@ -402,15 +439,35 @@ impl CombatView {
                     self.resume_at = None;
                 }
             } else {
-                runtime.update(
-                    config,
-                    snapshot.cloned(),
-                    if self.allow_inputs {
-                        self.execution_evaluation.intent.clone()
-                    } else {
-                        None
-                    },
-                );
+                let intent_key = if self.allow_inputs {
+                    self.execution_evaluation
+                        .intent
+                        .as_ref()
+                        .map(|intent| (intent.rule_id, intent.sequence))
+                } else {
+                    None
+                };
+                let update_key = RuntimeUpdateKey {
+                    config_version: self.config.version,
+                    effective_enabled,
+                    snapshot_sequence: snapshot.map(|s| s.sequence),
+                    allow_inputs: self.allow_inputs,
+                    intent: intent_key,
+                };
+                if self.last_runtime_update != Some(update_key) {
+                    let mut config = self.config.clone();
+                    config.enabled = effective_enabled;
+                    runtime.update(
+                        config,
+                        snapshot.cloned(),
+                        if self.allow_inputs {
+                            self.execution_evaluation.intent.clone()
+                        } else {
+                            None
+                        },
+                    );
+                    self.last_runtime_update = Some(update_key);
+                }
             }
             self.status = runtime
                 .fault()
@@ -428,112 +485,416 @@ impl CombatView {
                 reason: "Preview mode; input worker is disabled".into(),
             };
         }
-        ctx.request_repaint_after(Duration::from_millis(50));
+        if self.requested_on
+            || self.allow_inputs
+            || matches!(self.status.state, State::Executing | State::Armed)
+        {
+            ctx.request_repaint_after(Duration::from_millis(80));
+        } else if self.config.enabled && !self.inhibited && snapshot.is_some() {
+            ctx.request_repaint_after(Duration::from_millis(150));
+        }
     }
-    pub fn show(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
+    fn slot_readiness(&self, snapshot: Option<&Snapshot>, slot: u8) -> (String, String, f32, bool) {
+        let fallback_name = match slot {
+            2 => "Birds' Blitz",
+            3 => "Gravity Well",
+            _ => "Ability",
+        };
+        let rule_name = self
+            .config
+            .rules
+            .iter()
+            .find(|r| r.action.kind == ActionKind::Ability(slot))
+            .map(|r| r.name.as_str())
+            .unwrap_or(fallback_name);
+        let Some(snapshot) = snapshot else {
+            return (rule_name.into(), "--".into(), 0.0, false);
+        };
+        let Some(ability) = snapshot.player.abilities.iter().find(|a| a.slot == slot) else {
+            return (rule_name.into(), "--".into(), 0.0, false);
+        };
+        let now = Instant::now();
+        let res_ok = ability
+            .resources_ready
+            .as_ref()
+            .filter(|f| fresh(f, snapshot, now, self.config.freshness_ms))
+            .map(|f| f.value);
+        match ability
+            .cooldown_ms
+            .as_ref()
+            .filter(|f| fresh(f, snapshot, now, self.config.freshness_ms))
+        {
+            Some(field) if field.value == 0 => {
+                let text = if res_ok == Some(false) {
+                    "Low pwr".into()
+                } else {
+                    "Ready".into()
+                };
+                (ability.name.clone(), text, 1.0, res_ok != Some(false))
+            }
+            Some(field) => {
+                let secs = f64::from(field.value) / 1000.0;
+                // Visual bar scaled against a 12s window so short cooldowns animate smoothly.
+                let frac = (1.0 - (secs as f32 / 12.0)).clamp(0.08, 0.95);
+                (ability.name.clone(), format!("{secs:.1}s"), frac, false)
+            }
+            None => (ability.name.clone(), "?".into(), 0.0, false),
+        }
+    }
+
+    pub fn dock_ui(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
+        let p = crate::theme::Palette::of(ui);
         let before = self.config.clone();
-        ui.heading("Combat");
-        ui.label(format!("{:?}: {}", self.status.state, self.status.reason));
-        ui.colored_label(egui::Color32::GOLD,
-            "Experimental combat stays on through temporary guards. After a stalled action it waits for the old executor to exit, released inputs, an empty queue and ready abilities before restarting. Release lifetime is not fully proven.");
         let ready = self.config.rules.is_empty() || experimental_rules_ready(&self.config).is_ok();
         let mut enabled = self.automatic_combat_on();
         let mut start_requested = false;
-        ui.horizontal_wrapped(|ui| {
-            let response = ui.add_enabled(
-                enabled || (self.runtime_enabled && ready),
-                egui::Checkbox::new(&mut enabled, "Automatic combat (this session)"),
-            );
-            if response.changed() {
-                if enabled {
-                    start_requested = true;
-                } else {
-                    self.stop();
+
+        crate::theme::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                crate::theme::section_title(ui, "Auto Combat");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let can_toggle = enabled || (self.runtime_enabled && ready);
+                    let resp = crate::theme::toggle_switch(ui, &mut enabled, can_toggle)
+                        .on_hover_text(
+                            "Session-only native combat (Ctrl+Shift+F9 stops immediately).",
+                        );
+                    if resp.changed() {
+                        if enabled {
+                            start_requested = true;
+                        } else {
+                            self.stop();
+                        }
+                    }
+                });
+            });
+
+            let (state_fg, state_bg) = match self.status.state {
+                State::Armed | State::Executing => (p.green, p.green_bg),
+                State::Blocked => (p.amber, p.amber_bg),
+                _ => (p.muted, p.track_bg),
+            };
+            ui.horizontal(|ui| {
+                crate::theme::pill(ui, &format!("{:?}", self.status.state), state_fg, state_bg)
+                    .on_hover_text(&self.status.reason);
+                if self.requested_on && self.inhibited {
+                    ui.label(egui::RichText::new("Paused").size(10.0).color(p.amber))
+                        .on_hover_text("Waiting for connected, unpaused game.");
                 }
+            });
+
+            ui.add_space(3.0);
+            for slot in [2u8, 3u8] {
+                let (name, cd_text, frac, is_ready) = self.slot_readiness(snapshot, slot);
+                let color = if is_ready {
+                    p.green
+                } else if frac > 0.0 {
+                    p.amber
+                } else {
+                    p.muted
+                };
+                ui.horizontal(|ui| {
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{slot} · {name}")).size(10.5),
+                        )
+                        .truncate(),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(
+                            egui::RichText::new(&cd_text)
+                                .size(10.5)
+                                .strong()
+                                .color(color),
+                        );
+                    });
+                });
+                crate::theme::cooldown_bar(ui, frac, color);
+                ui.add_space(2.0);
             }
-            if ui.button("Stop combat").clicked() {
-                self.stop();
-                start_requested = false;
-            }
+
+            ui.add_space(2.0);
+            ui.horizontal(|ui| {
+                ui.checkbox(
+                    &mut self.config.auto_target,
+                    egui::RichText::new("Auto-target").size(10.5),
+                );
+            });
         });
-        ui.small("Runs in the background without a cast-count or duration limit. Chat, menus and other temporary guards still pause actions. Ctrl+Shift+F9 turns combat off immediately.");
-        ui.small("While enabled, small native camera activity keeps the character active every 30 seconds. Stop also disables this activity.");
-        if self.requested_on && self.status.state == State::Blocked {
-            ui.label("Combat is held. Resolve the reported issue, then toggle off and on to explicitly reset it.");
-        }
-        if self.inhibited {
-            ui.label("Waiting for a connected, unpaused game; the enabled toggle is retained.");
-        }
-        ui.horizontal_wrapped(|ui| {
-            if self.config.rules.is_empty() {
-                ui.label("Turning on loads Birds' Blitz (2) and Gravity Well (3).");
+
+        self.finish_configuration(before, start_requested);
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
+        self.show_with_dock(ui, snapshot, false);
+    }
+
+    pub fn show_with_dock(
+        &mut self,
+        ui: &mut egui::Ui,
+        snapshot: Option<&Snapshot>,
+        dock_visible: bool,
+    ) {
+        let p = crate::theme::Palette::of(ui);
+        let before = self.config.clone();
+        let ready = self.config.rules.is_empty() || experimental_rules_ready(&self.config).is_ok();
+        let mut enabled = self.automatic_combat_on();
+        let mut start_requested = false;
+
+        crate::theme::card(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.strong("Combat");
+                let (state_fg, state_bg) = match self.status.state {
+                    State::Armed | State::Executing => (p.green, p.green_bg),
+                    State::Blocked => (p.amber, p.amber_bg),
+                    _ => (p.muted, p.track_bg),
+                };
+                crate::theme::pill(ui, &format!("{:?}", self.status.state), state_fg, state_bg);
+                if dock_visible {
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.small_button("Load slot 2/3 preset").clicked() {
+                            self.load_ability_preset();
+                        }
+                    });
+                }
+            });
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(&self.status.reason)
+                        .size(11.0)
+                        .color(p.muted),
+                )
+                .truncate(),
+            )
+            .on_hover_text(&self.status.reason);
+            if !dock_visible {
+                ui.add_space(3.0);
+                ui.horizontal_wrapped(|ui| {
+                    let response = ui.add_enabled(
+                        enabled || (self.runtime_enabled && ready),
+                        egui::Checkbox::new(&mut enabled, "Automatic combat (this session)"),
+                    );
+                    if response.changed() {
+                        if enabled {
+                            start_requested = true;
+                        } else {
+                            self.stop();
+                        }
+                    }
+                    if ui.button("Stop combat").clicked() {
+                        self.stop();
+                        start_requested = false;
+                    }
+                    if ui.button("Load slot 2/3 preset").clicked() {
+                        self.load_ability_preset();
+                    }
+                });
+            }
+            ui.add(
+                egui::Label::new(
+                    egui::RichText::new(
+                        "Runs in the background without a cast-count or duration limit · 30s camera keep-alive · Ctrl+Shift+F9 stops immediately.",
+                    )
+                    .size(10.5)
+                    .color(p.muted),
+                )
+                .truncate(),
+            );
+            let notice = if self.requested_on && self.status.state == State::Blocked {
+                Some("Combat is held. Resolve the reported issue, then toggle off and on to explicitly reset it.".to_owned())
+            } else if self.inhibited {
+                Some(
+                    "Waiting for a connected, unpaused game; the enabled toggle is retained."
+                        .to_owned(),
+                )
+            } else if !ready {
+                experimental_rules_ready(&self.config).err()
             } else {
-                for slot in [2, 3] {
-                    if let Some(rule) = self
-                        .config
-                        .rules
-                        .iter_mut()
-                        .find(|r| r.action.kind == ActionKind::Ability(slot))
-                    {
-                        ui.checkbox(&mut rule.enabled, format!("{} ({slot})", rule.name));
+                None
+            };
+            // Reserve a fixed single-line slot so transient notices never shift cards below.
+            ui.allocate_ui_with_layout(
+                egui::vec2(ui.available_width(), 16.0),
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    if let Some(msg) = notice {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&msg).size(11.0).color(p.amber))
+                                .truncate(),
+                        )
+                        .on_hover_text(&msg);
+                    }
+                },
+            );
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                if self.config.rules.is_empty() {
+                    ui.small("Turning on loads Birds' Blitz (2) and Gravity Well (3).");
+                } else {
+                    for slot in [2, 3] {
+                        if let Some(rule) = self
+                            .config
+                            .rules
+                            .iter_mut()
+                            .find(|r| r.action.kind == ActionKind::Ability(slot))
+                        {
+                            ui.checkbox(&mut rule.enabled, format!("{} ({slot})", rule.name));
+                        }
                     }
                 }
-            }
-            if ui.button("Load slot 2/3 preset").clicked() {
-                self.load_ability_preset();
-            }
-        });
-        if !ready && let Err(reason) = experimental_rules_ready(&self.config) {
-            ui.colored_label(egui::Color32::GOLD, reason);
-        }
-        ui.checkbox(
-            &mut self.config.auto_target,
-            "Automatically select a hostile NPC in range",
-        );
-        ui.checkbox(&mut self.config.enabled, "Observe nearby NPCs");
-        if let Some(snapshot) = snapshot {
-            ui.label(&snapshot.player.ability_status);
-            for ability in &snapshot.player.abilities {
-                let now = Instant::now();
-                let cooldown = ability
-                    .cooldown_ms
-                    .as_ref()
-                    .filter(|field| fresh(field, snapshot, now, self.config.freshness_ms))
-                    .map(|field| {
-                        if field.value == 0 {
-                            "ready".into()
-                        } else {
-                            format!("{:.1}s", f64::from(field.value) / 1000.0)
+                ui.checkbox(&mut self.config.auto_target, "Auto-target hostile in range");
+                ui.checkbox(&mut self.config.enabled, "Observe nearby NPCs");
+            });
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                let current_max_range = self
+                    .config
+                    .rules
+                    .iter()
+                    .filter(|r| matches!(r.action.kind, ActionKind::Ability(2 | 3)))
+                    .map(|r| r.hard_range.min(r.enter_range))
+                    .fold(None, |acc: Option<f64>, v| {
+                        Some(acc.map_or(v, |prev| prev.max(v)))
+                    });
+                if let Some(mut max_range) = current_max_range {
+                    ui.label(egui::RichText::new("Max range").size(11.0).color(p.muted));
+                    let changed = ui
+                        .add(
+                            egui::DragValue::new(&mut max_range)
+                                .speed(25.0)
+                                .range(100.0..=2000.0)
+                                .fixed_decimals(0),
+                        )
+                        .on_hover_text(
+                            "Caps enter_range and hard_range for slot 2/3 rules to avoid long-range or out-of-sight targets.",
+                        )
+                        .changed();
+                    if changed {
+                        for rule in self
+                            .config
+                            .rules
+                            .iter_mut()
+                            .filter(|r| matches!(r.action.kind, ActionKind::Ability(2 | 3)))
+                        {
+                            rule.enter_range = max_range;
+                            rule.hard_range = max_range;
+                            rule.exit_range = max_range + 50.0;
                         }
-                    })
-                    .unwrap_or("unknown".into());
-                ui.label(format!(
-                    "Slot {} - {}: cooldown {}, resources {}",
-                    ability.slot,
-                    ability.name,
-                    cooldown,
-                    bool_text(
-                        &ability.resources_ready,
-                        snapshot,
-                        now,
-                        self.config.freshness_ms
+                    }
+                    ui.separator();
+                }
+                let mut dz_enabled = self.config.max_vertical_delta.is_some();
+                if ui
+                    .checkbox(&mut dz_enabled, "Max |ΔZ|")
+                    .on_hover_text(
+                        "Rejects targets more than this vertical distance above or below your character (helps avoid targeting across floors or roofs).",
                     )
-                ));
-            }
-        }
-        ui.separator();
-        ui.heading("Nearby NPCs");
-        ui.horizontal(|ui| {
-            ui.label("Display radius (game units)");
-            ui.add(
-                egui::DragValue::new(&mut self.config.display_radius)
-                    .range(1.0..=1_000_000.0)
-                    .speed(10.),
-            );
-            ui.checkbox(&mut self.only_nearby, "Within radius only");
+                    .changed()
+                {
+                    self.config.max_vertical_delta = dz_enabled.then_some(350.0);
+                }
+                if let Some(max_dz) = &mut self.config.max_vertical_delta {
+                    ui.add(
+                        egui::DragValue::new(max_dz)
+                            .speed(10.0)
+                            .range(50.0..=2000.0)
+                            .fixed_decimals(0),
+                    );
+                }
+            });
         });
-        self.roster(ui, snapshot);
-        ui.small("Distances use game units. Unknown relationships are never treated as hostile.");
+
+        if !dock_visible {
+            ui.add_space(4.0);
+            crate::theme::card(ui, |ui| {
+                let status_text = snapshot
+                    .map(|s| s.player.ability_status.as_str())
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or("Waiting for ability observation");
+                ui.horizontal(|ui| {
+                    crate::theme::section_title(ui, "Ability Readiness");
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(status_text).size(10.5).color(p.muted),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(status_text);
+                    });
+                });
+                let now = Instant::now();
+                ui.columns(2, |cols| {
+                    for (idx, slot) in [2u8, 3u8].into_iter().enumerate() {
+                        let col = &mut cols[idx];
+                        let (name, cd_text, frac, is_ready) = self.slot_readiness(snapshot, slot);
+                        let color = if is_ready {
+                            p.green
+                        } else if frac > 0.0 {
+                            p.amber
+                        } else {
+                            p.muted
+                        };
+                        col.horizontal(|ui| {
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(format!("Slot {slot} · {name}")).strong(),
+                                )
+                                .truncate(),
+                            );
+                            ui.with_layout(
+                                egui::Layout::right_to_left(egui::Align::Center),
+                                |ui| {
+                                    ui.label(
+                                        egui::RichText::new(&cd_text)
+                                            .monospace()
+                                            .strong()
+                                            .color(color),
+                                    );
+                                },
+                            );
+                        });
+                        let res_text = snapshot
+                            .and_then(|s| {
+                                s.player.abilities.iter().find(|a| a.slot == slot).map(|a| {
+                                    bool_text(&a.resources_ready, s, now, self.config.freshness_ms)
+                                })
+                            })
+                            .unwrap_or("Unknown");
+                        col.label(
+                            egui::RichText::new(format!("Resources: {res_text}"))
+                                .size(10.5)
+                                .color(p.muted),
+                        );
+                        crate::theme::cooldown_bar(col, frac, color);
+                    }
+                });
+            });
+        }
+
+        ui.add_space(4.0);
+        crate::theme::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                crate::theme::section_title(ui, "Nearby NPCs");
+                ui.add_space(6.0);
+                ui.label(egui::RichText::new("Radius").size(11.0).color(p.muted));
+                ui.add(
+                    egui::DragValue::new(&mut self.config.display_radius)
+                        .range(1.0..=1_000_000.0)
+                        .speed(10.),
+                );
+                ui.checkbox(&mut self.only_nearby, "Within radius only");
+                ui.checkbox(&mut self.only_monsters, "Monsters only");
+            });
+            self.roster(ui, snapshot);
+            ui.label(
+                egui::RichText::new(
+                    "Distances use game units. Unknown relationships are never treated as hostile.",
+                )
+                .size(10.5)
+                .color(p.muted),
+            );
+        });
+        ui.add_space(4.0);
         egui::CollapsingHeader::new("Advanced rules and diagnostics").show(ui, |ui| {
         if let Some(intent) = &self.evaluation.intent {
             ui.label(format!(
@@ -644,29 +1005,56 @@ impl CombatView {
         self.finish_configuration(before, start_requested);
     }
     fn roster(&self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
+        let p = crate::theme::Palette::of(ui);
         if self.inhibited {
-            ui.label("Observations suspended.");
+            ui.allocate_ui(egui::vec2(ui.available_width(), 240.0), |ui| {
+                ui.label("Observations suspended.");
+            });
             return;
         }
         let Some(snapshot) = snapshot.filter(|_| self.config.enabled) else {
-            ui.label("No combat observation available.");
+            ui.allocate_ui(egui::vec2(ui.available_width(), 240.0), |ui| {
+                ui.label("No combat observation available.");
+            });
             return;
         };
         let now = Instant::now();
         let age = now.saturating_duration_since(snapshot.capture_start);
         let stale =
             now >= snapshot.expires_at || age > Duration::from_millis(self.config.freshness_ms);
-        ui.label(format!("Observation {}: {} ms old{}; {:?} coverage; {} candidate sightings (partial counts are lower bounds)",snapshot.sequence,age.as_millis(),if stale {" - STALE"} else {""},snapshot.coverage,snapshot.entities.len()));
+        let obs_summary = format!(
+            "Obs #{} · {:>4} ms{} · {:?} · {} sightings",
+            snapshot.sequence,
+            age.as_millis(),
+            if stale { " STALE" } else { "" },
+            snapshot.coverage,
+            snapshot.entities.len()
+        );
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(&obs_summary)
+                    .monospace()
+                    .size(10.5)
+                    .color(p.muted),
+            )
+            .truncate(),
+        );
         let target = snapshot
             .player
             .current_target
             .as_ref()
             .filter(|f| fresh(f, snapshot, now, self.config.freshness_ms))
             .map(|f| f.value);
-        ui.label(match target {
-            Some(_) => "Current game target: observed (marked in the roster when present)",
-            None => "Current game target: unknown",
-        });
+        ui.add(
+            egui::Label::new(
+                egui::RichText::new(match target {
+                    Some(_) => "Current game target: observed (marked in the roster when present)",
+                    None => "Current game target: unknown",
+                })
+                .size(11.0),
+            )
+            .truncate(),
+        );
         let mut rows: Vec<_> = snapshot
             .entities
             .iter()
@@ -684,31 +1072,171 @@ impl CombatView {
             (None, Some(_)) => std::cmp::Ordering::Greater,
             _ => a.0.key.cmp(&b.0.key),
         });
-        egui::ScrollArea::both().id_salt("combat-roster-scroll").max_height(260.).show(ui,|ui| {
-            egui::Grid::new("combat-roster").striped(true).show(ui,|ui| {
-                for label in ["NPC / entity","Classification","Distance (game units)","Hostile","Targetable","Alive","Health","Attacking","Age"] {ui.strong(label);}ui.end_row();
-                let mut shown=0;
-                for (entity,distance) in rows {
-                    if self.only_nearby && distance.is_some_and(|d|d>self.config.display_radius) {continue;}
-                    shown+=1;
-                    let npc=entity.npc.as_ref().filter(|f|fresh(f,snapshot,now,self.config.freshness_ms)).map(|f|f.value);
-                    let fallback=match npc {Some(true)=>"NPC candidate",Some(false)=>"Player candidate",None=>"Unknown entity"};
-                    let name=entity.name.as_ref().filter(|f|fresh(f,snapshot,now,self.config.freshness_ms)).map(|f|f.value.as_str()).unwrap_or(fallback);
-                    ui.label(format!("{}{}",if target==Some(entity.key) {"[target] "}else{""},name));
-                    let class=entity.classification.as_ref().filter(|f|fresh(f,snapshot,now,self.config.freshness_ms)).map(|f|format!("{:?}",f.value)).unwrap_or_else(||if npc==Some(true) {"NPC; relationship unknown".into()}else{"Unknown".into()});
-                    ui.label(class);
-                    ui.label(distance.map(|d|format!("{d:.1}{}",if stale {" (stale)"} else {""})).unwrap_or_else(||"Unknown".into()));
-                    ui.label(bool_text(&entity.hostile,snapshot,now,self.config.freshness_ms));
-                    ui.label(bool_text(&entity.targetable,snapshot,now,self.config.freshness_ms));
-                    ui.label(bool_text(&entity.alive,snapshot,now,self.config.freshness_ms));
-                    ui.label(entity.health.as_ref().filter(|f|fresh(f,snapshot,now,self.config.freshness_ms)&&f.value.is_finite()&&(0.0..=1.0).contains(&f.value)).map(|f|format!("{:.0}%",f.value*100.)).unwrap_or_else(||"Unknown".into()));
-                    ui.label(bool_text(&entity.attacking,snapshot,now,self.config.freshness_ms));
-                    ui.label(entity.position.as_ref().map(|f|format!("{} ms{}",now.saturating_duration_since(f.observed_at).as_millis(),if fresh(f,snapshot,now,self.config.freshness_ms)&&!stale {""}else{" (stale)"})).unwrap_or_else(||"Unknown".into()));
-                    ui.end_row();
-                }
-                if shown==0 {ui.label("No candidates in the selected proximity filter; incomplete coverage does not prove absence.");ui.end_row();}
+        egui::ScrollArea::both()
+            .id_salt("combat-roster-scroll")
+            .auto_shrink([false, false])
+            .min_scrolled_height(220.0)
+            .max_height(220.0)
+            .show(ui, |ui| {
+                egui::Grid::new("combat-roster")
+                    .striped(true)
+                    .min_col_width(52.0)
+                    .show(ui, |ui| {
+                        for label in [
+                            "NPC / entity",
+                            "Class",
+                            "Dist",
+                            "Hostile",
+                            "Targetable",
+                            "Alive",
+                            "HP",
+                            "Atk",
+                            "Age",
+                        ] {
+                            ui.strong(label);
+                        }
+                        ui.end_row();
+                        let mut shown = 0;
+                        for (entity, distance) in rows {
+                            if self.only_nearby
+                                && distance.is_some_and(|d| d > self.config.display_radius)
+                            {
+                                continue;
+                            }
+                            let class_val = entity
+                                .classification
+                                .as_ref()
+                                .filter(|f| fresh(f, snapshot, now, self.config.freshness_ms))
+                                .map(|f| f.value);
+                            if self.only_monsters && class_val != Some(Classification::Monster) {
+                                continue;
+                            }
+                            shown += 1;
+                            let npc = entity
+                                .npc
+                                .as_ref()
+                                .filter(|f| fresh(f, snapshot, now, self.config.freshness_ms))
+                                .map(|f| f.value);
+                            let fallback = match npc {
+                                Some(true) => "NPC candidate",
+                                Some(false) => "Player candidate",
+                                None => "Unknown entity",
+                            };
+                            let name = entity
+                                .name
+                                .as_ref()
+                                .filter(|f| fresh(f, snapshot, now, self.config.freshness_ms))
+                                .map(|f| f.value.as_str())
+                                .unwrap_or(fallback);
+                            let display_name = format!(
+                                "{}{}",
+                                if target == Some(entity.key) {
+                                    "[T] "
+                                } else {
+                                    ""
+                                },
+                                name
+                            );
+                            ui.add_sized(
+                                [150.0, 16.0],
+                                egui::Label::new(display_name).truncate(),
+                            );
+                            let class = class_val.map(|v| format!("{v:?}")).unwrap_or_else(|| {
+                                if npc == Some(true) {
+                                    "NPC; relationship unknown".into()
+                                } else {
+                                    "Unknown".into()
+                                }
+                            });
+                            ui.label(class);
+                            ui.label(
+                                egui::RichText::new(
+                                    distance
+                                        .map(|d| {
+                                            format!("{d:>6.1}{}", if stale { "*" } else { "" })
+                                        })
+                                        .unwrap_or_else(|| "   -- ".into()),
+                                )
+                                .monospace(),
+                            );
+                            ui.label(bool_text(
+                                &entity.hostile,
+                                snapshot,
+                                now,
+                                self.config.freshness_ms,
+                            ));
+                            ui.label(bool_text(
+                                &entity.targetable,
+                                snapshot,
+                                now,
+                                self.config.freshness_ms,
+                            ));
+                            ui.label(bool_text(
+                                &entity.alive,
+                                snapshot,
+                                now,
+                                self.config.freshness_ms,
+                            ));
+                            ui.label(
+                                egui::RichText::new(
+                                    entity
+                                        .health
+                                        .as_ref()
+                                        .filter(|f| {
+                                            fresh(f, snapshot, now, self.config.freshness_ms)
+                                                && f.value.is_finite()
+                                                && (0.0..=1.0).contains(&f.value)
+                                        })
+                                        .map(|f| format!("{:>3.0}%", f.value * 100.))
+                                        .unwrap_or_else(|| " -- ".into()),
+                                )
+                                .monospace(),
+                            );
+                            ui.label(bool_text(
+                                &entity.attacking,
+                                snapshot,
+                                now,
+                                self.config.freshness_ms,
+                            ));
+                            ui.label(
+                                egui::RichText::new(
+                                    entity
+                                        .position
+                                        .as_ref()
+                                        .map(|f| {
+                                            format!(
+                                                "{:>4}ms{}",
+                                                now.saturating_duration_since(f.observed_at)
+                                                    .as_millis(),
+                                                if fresh(
+                                                    f,
+                                                    snapshot,
+                                                    now,
+                                                    self.config.freshness_ms
+                                                ) && !stale
+                                                {
+                                                    ""
+                                                } else {
+                                                    "*"
+                                                }
+                                            )
+                                        })
+                                        .unwrap_or_else(|| "  --  ".into()),
+                                )
+                                .monospace(),
+                            );
+                            ui.end_row();
+                        }
+                        if shown == 0 {
+                            ui.label(if self.only_monsters {
+                                "No monsters in the selected proximity filter."
+                            } else {
+                                "No candidates in the selected proximity filter; incomplete coverage does not prove absence."
+                            });
+                            ui.end_row();
+                        }
+                    });
             });
-        });
     }
 }
 fn experimental_rules_ready(config: &Config) -> Result<(), String> {
@@ -950,8 +1478,11 @@ fn rule_editor(ui: &mut egui::Ui, r: &mut Rule) {
     );
     ui.small("The current native profile supports the exact slot 2/3 ability bindings only. Holds/chords and other actions remain unavailable.");
     radius(ui, "Enter radius (game units)", &mut r.enter_range);
+    r.enter_range = r.enter_range.min(2000.0);
     radius(ui, "Exit radius (game units)", &mut r.exit_range);
+    r.exit_range = r.exit_range.min(2050.0);
     radius(ui, "Hard action limit (game units)", &mut r.hard_range);
+    r.hard_range = r.hard_range.min(2000.0);
     radius(
         ui,
         "Position uncertainty margin (game units)",

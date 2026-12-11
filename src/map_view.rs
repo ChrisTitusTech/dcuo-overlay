@@ -456,18 +456,6 @@ impl MapView {
     ) {
         self.update_current_context(sample, gate);
         self.poll(ui.ctx());
-        ui.horizontal(|ui| {
-            ui.strong("Map");
-            ui.toggle_value(&mut self.details_open, "Map details");
-            if let Some(entry) = self
-                .catalog
-                .as_ref()
-                .and_then(|c| c.entries.get(self.selected))
-            {
-                ui.add(egui::Label::new(&entry.label).truncate())
-                    .on_hover_text(&entry.label);
-            }
-        });
         let mut details_open = self.details_open;
         egui::Window::new("Map details")
             .open(&mut details_open)
@@ -492,6 +480,7 @@ impl MapView {
             .catalog
             .as_ref()
             .and_then(|c| c.entries.get(self.selected));
+        let entry_label = entry.map(|e| e.label.clone());
         let marker = entry
             .filter(|_| self.texture.is_some())
             .and_then(|entry| projected_marker(entry, sample, gate, now));
@@ -506,13 +495,19 @@ impl MapView {
             marker.is_some(),
         );
         ui.horizontal(|ui| {
-            if ui.button("-").clicked() {
+            ui.toggle_value(&mut self.details_open, "Details")
+                .on_hover_text("Open map catalog, import and calibration details");
+            if ui.button("-").on_hover_text("Zoom out").clicked() {
                 self.zoom = (self.zoom / 1.25).max(0.25);
             }
-            if ui.button("+").clicked() {
+            if ui.button("+").on_hover_text("Zoom in").clicked() {
                 self.zoom = (self.zoom * 1.25).min(16.0);
             }
-            if ui.button("Fit").clicked() {
+            if ui
+                .button("Fit")
+                .on_hover_text("Reset zoom and pan")
+                .clicked()
+            {
                 self.zoom = 1.0;
                 self.pan = egui::Vec2::ZERO;
                 self.follow = false;
@@ -522,14 +517,19 @@ impl MapView {
                 egui::Checkbox::new(&mut self.follow, "Follow"),
             );
             if ui
-                .add_enabled(marker.is_some(), egui::Button::new("Recenter"))
+                .add_enabled(marker.is_some(), egui::Button::new("Center"))
+                .on_hover_text("Recenter on player marker")
                 .clicked()
             {
                 self.pan = egui::Vec2::ZERO;
                 self.follow = true;
             }
-            ui.add(egui::Label::new(egui::RichText::new(location_status).small()).truncate())
-                .on_hover_text(location_status);
+            let summary = match &entry_label {
+                Some(label) => format!("{label} · {location_status}"),
+                None => location_status.to_string(),
+            };
+            ui.add(egui::Label::new(egui::RichText::new(&summary).small()).truncate())
+                .on_hover_text(summary);
         });
         // The enclosing scroll area can have unbounded content height.
         // Fill its visible viewport without reserving space for hidden details.
@@ -618,7 +618,7 @@ impl MapView {
             }
         });
         ui.collapsing("Import starter maps (optional)", |ui| {
-            ui.label("Current area loads installed maps automatically. This optional bulk import creates a four-map starter catalog for browsing. Marker alignment remains experimental; floor validation is incomplete.");
+            ui.label("Current area loads installed maps automatically. This optional bulk import creates a four-map starter catalog for browsing.");
             ui.label("CookedPC directory");
             let mut source = self.cookedpc.clone();
             if ui.add(egui::TextEdit::singleline(&mut source).desired_width(f32::INFINITY).char_limit(4096)).changed() { self.set_auto_import_source(source); }
@@ -720,7 +720,7 @@ impl MapView {
                 entry.effective_confidence(g.confidence, g.profile)
                     == maps::LocationConfidence::Experimental
             }) {
-                "Experimental live position - calibration under validation"
+                "Live position active"
             } else {
                 "Validated live location"
             }

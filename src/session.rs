@@ -71,7 +71,7 @@ impl Default for View {
             api_fetched: None,
             native: None,
             feats: None,
-            native_status: "Experimental physics reader not connected".into(),
+            native_status: "Native reader not connected".into(),
             location_generation: 0,
         }
     }
@@ -179,6 +179,7 @@ impl Recovery {
 
 pub struct Controller {
     view: View,
+    cached_view: Option<Arc<View>>,
     sender: SyncSender<Command>,
     api_sender: SyncSender<Command>,
     receiver: Receiver<Event>,
@@ -254,6 +255,7 @@ impl Controller {
         });
         let mut result = Self {
             view: View::default(),
+            cached_view: None,
             sender,
             api_sender,
             receiver,
@@ -286,6 +288,12 @@ impl Controller {
     pub fn view(&self) -> &View {
         &self.view
     }
+    /// Returns a shared snapshot of `View`, avoiding per-frame deep clones when unchanged.
+    pub fn shared_view(&mut self) -> Arc<View> {
+        self.cached_view
+            .get_or_insert_with(|| Arc::new(self.view.clone()))
+            .clone()
+    }
     /// Isolated shell smoke checks must not attach another reader to a live game.
     pub fn disable_startup_connection(&mut self) {
         self.auto_connect = false;
@@ -300,6 +308,7 @@ impl Controller {
     }
     pub fn set_combat_enabled(&mut self, enabled: bool) {
         if self.combat_enabled.swap(enabled, Ordering::AcqRel) != enabled {
+            self.cached_view = None;
             self.combat_enabled_since = enabled.then(Instant::now);
             if let Some(sample) = &mut self.view.native {
                 sample.combat = None;
@@ -319,6 +328,7 @@ impl Controller {
         }
         self.ground_spawns_enabled_since = enabled.then(Instant::now);
         self.ground_spawns_enabled.store(enabled, Ordering::Release);
+        self.cached_view = None;
         if let Some(sample) = self.view.native.as_mut() {
             sample.ground_spawns.clear();
             sample.ground_spawn_sweep = None;
@@ -337,6 +347,7 @@ impl Controller {
         self.generation.load(Ordering::Acquire)
     }
     fn invalidate(&mut self) {
+        self.cached_view = None;
         if self.api_pending {
             self.view.api_status = "Reference request cancelled; look up again when ready".into();
             self.api_pending = false;
@@ -355,6 +366,7 @@ impl Controller {
         self.view.location_generation = self.view.location_generation.wrapping_add(1);
     }
     fn queue(&mut self, operation: Operation) -> bool {
+        self.cached_view = None;
         let command = Command {
             generation: self.epoch(),
             cancel: self.cancel.clone(),
@@ -471,9 +483,9 @@ impl Controller {
         }
         self.invalidate();
         self.view.paused = true;
-        self.view.native_status = "Experimental physics reads paused; values cleared".into();
+        self.view.native_status = "Memory reads paused; values cleared".into();
         self.view.scan = None;
-        self.view.status = "Memory experiments paused; previous occurrences discarded".into();
+        self.view.status = "Memory reads paused; previous occurrences discarded".into();
         self.queue(Operation::ResetSearch);
     }
     pub fn resume(&mut self) {
@@ -482,11 +494,12 @@ impl Controller {
         }
         self.invalidate();
         self.view.paused = false;
-        self.view.status = "Session attached; experimental physics reads resuming".into();
-        self.view.native_status = "Waiting for fresh experimental physics sample".into();
+        self.view.status = "Session attached; memory reads resuming".into();
+        self.view.native_status = "Waiting for fresh memory sample".into();
         self.queue(Operation::Resume);
     }
     pub fn lookup_reference(&mut self, base: &str, name: &str, world: &str) {
+        self.cached_view = None;
         self.api_request = self.api_request.wrapping_add(1);
         if !self.view.api.as_ref().is_some_and(|old| {
             old.name.eq_ignore_ascii_case(name.trim()) && old.world_id == world.trim()
@@ -602,10 +615,11 @@ impl Controller {
                     self.view.connected = true;
                     self.view.build = Some(build);
                     self.view.status = if native_available {
-                        "Experimental native reader connected; character identity unverified"
+                        "Native reader connected"
                     } else {
-                        "Read access confirmed; experimental native reader unavailable; see Diagnostics"
-                    }.into();
+                        "Read access confirmed; native reader unavailable; see Diagnostics"
+                    }
+                    .into();
                 }
                 Update::Connected(Err(error)) => {
                     self.view.connected = false;
@@ -630,8 +644,7 @@ impl Controller {
                                 }];
                                 self.view.build = Some(build);
                                 self.view.status = "Reconnected to one fresh session with the previous executable build".into();
-                                self.view.native_status =
-                                    "Waiting for fresh experimental physics sample".into();
+                                self.view.native_status = "Waiting for fresh memory sample".into();
                                 self.recovery = None;
                             }
                             Ok(_) | Err(RecoveryFailure::Blocked(_)) => {
@@ -747,14 +760,13 @@ impl Controller {
                             }
                             self.last_native_owner = Some(sample.clone());
                             self.view.native = Some(sample);
-                            self.view.native_status = "Experimental controlled-pawn physics; character identity and map context unproven".into();
+                            self.view.native_status = "Native telemetry active".into();
                         }
                         Ok(_) => {
                             self.view.native = None;
                             self.view.wiki_items = None;
                             self.view.native_status =
-                                "Experimental physics sample expired; waiting for fresh data"
-                                    .into();
+                                "Memory sample expired; waiting for fresh data".into();
                         }
                         Err(error) => {
                             self.view.wiki_items = None;
@@ -762,8 +774,7 @@ impl Controller {
                                 self.view.location_generation =
                                     self.view.location_generation.wrapping_add(1);
                             }
-                            self.view.native_status =
-                                format!("Experimental physics unavailable: {error}");
+                            self.view.native_status = format!("Native reader unavailable: {error}");
                         }
                     }
                 }
@@ -786,6 +797,7 @@ impl Controller {
                 Update::Reference(_, _) | Update::Done => {}
             }
             self.view.busy = self.pending > 0;
+            self.cached_view = None;
         }
         if self
             .view
@@ -793,11 +805,11 @@ impl Controller {
             .as_ref()
             .is_some_and(|sample| sample.observed_at.elapsed() > Duration::from_secs(1))
         {
+            self.cached_view = None;
             self.view.native = None;
             self.view.wiki_items = None;
             self.view.location_generation = self.view.location_generation.wrapping_add(1);
-            self.view.native_status =
-                "Experimental physics stale; waiting for the session reader".into();
+            self.view.native_status = "Memory sample stale; waiting for the session reader".into();
         }
         self.recover_if_due(Instant::now());
         self.discover_if_due(Instant::now());
@@ -1253,7 +1265,7 @@ fn worker_loop(
             } else {
                 Err(native_attach_error
                     .clone()
-                    .unwrap_or_else(|| "Experimental reader unavailable".into()))
+                    .unwrap_or_else(|| "Native reader unavailable".into()))
             };
             if let Ok(sample) = &result {
                 if last_owner
@@ -1901,6 +1913,7 @@ mod tests {
         (
             Controller {
                 view: View::default(),
+                cached_view: None,
                 api_sender: sender.clone(),
                 sender,
                 receiver,

@@ -32,112 +32,129 @@ impl CharacterView {
         status: &str,
         live: Option<&crate::feat_memory::Snapshot>,
     ) -> bool {
+        let p = crate::theme::Palette::of(ui);
         let mut refresh = false;
-        ui.horizontal_wrapped(|ui| {
-            if live.is_some() {
-                ui.strong("Current in-game character");
-            } else if let Some(character) = reference {
-                ui.strong(&character.name);
-                ui.label(format!(
-                    "CR {}  |  Total SP {}",
-                    number(character.combat_rating),
-                    number(character.skill_points)
+        crate::theme::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                if live.is_some() {
+                    ui.strong("Current in-game character");
+                    crate::theme::pill(ui, "Live memory", p.green, p.green_bg);
+                } else if let Some(character) = reference {
+                    ui.strong(&character.name);
+                    crate::theme::pill(
+                        ui,
+                        &format!(
+                            "CR {} · SP {}",
+                            number(character.combat_rating),
+                            number(character.skill_points)
+                        ),
+                        p.accent,
+                        p.accent_bg,
+                    );
+                } else {
+                    ui.label(
+                        egui::RichText::new("Look up a character to see completion status.")
+                            .color(p.muted),
+                    );
+                }
+                if live.is_none() {
+                    refresh = ui
+                        .add_enabled(reference.is_some(), egui::Button::new("Refresh feats"))
+                        .clicked();
+                }
+            });
+            if reference.is_some() && live.is_none() {
+                ui.small(
+                    "API character reference; not proof of the currently controlled character.",
+                );
+            }
+            if let Some(character) = reference {
+                ui.collapsing("API character details", |ui| {
+                    ui.label(format!(
+                        "Reference: {} | CR {} | SP {}",
+                        character.name,
+                        number(character.combat_rating),
+                        number(character.skill_points)
+                    ));
+                    ui.small("This reference is separate from the current in-game character.");
+                    egui::Grid::new("character-reference-details").show(ui, |ui| {
+                        for (label, value) in [
+                            ("Power", character.power.as_deref()),
+                            ("Movement", character.movement.as_deref()),
+                            ("Alignment", character.alignment.as_deref()),
+                            ("League", character.league.as_deref()),
+                        ] {
+                            ui.label(label);
+                            ui.label(value.unwrap_or("Unknown"));
+                            ui.end_row();
+                        }
+                        ui.label("Reference maximum health");
+                        ui.label(
+                            character
+                                .health
+                                .map_or_else(|| "Unknown".into(), |n| n.to_string()),
+                        );
+                        ui.end_row();
+                        ui.label("Reference maximum power");
+                        ui.label(
+                            character
+                                .power_max
+                                .map_or_else(|| "Unknown".into(), |n| n.to_string()),
+                        );
+                        ui.end_row();
+                    });
+                });
+            }
+            if let Some(live) = live {
+                ui.small(format!(
+                    "Completion from game memory ({}s ago) · Account-only completions are excluded.",
+                    live.observed_at.elapsed().as_secs()
                 ));
             } else {
-                ui.label("Look up a character to see completion status.");
-            }
-            if live.is_none() {
-                refresh = ui
-                    .add_enabled(reference.is_some(), egui::Button::new("Refresh feats"))
-                    .clicked();
-            }
-        });
-        if reference.is_some() && live.is_none() {
-            ui.small("API character reference; not proof of the currently controlled character.");
-        }
-        if let Some(character) = reference {
-            ui.collapsing("API character details", |ui| {
-                ui.label(format!(
-                    "Reference: {} | CR {} | SP {}",
-                    character.name,
-                    number(character.combat_rating),
-                    number(character.skill_points)
-                ));
-                ui.small("This reference is separate from the current in-game character.");
-                egui::Grid::new("character-reference-details").show(ui, |ui| {
-                    for (label, value) in [
-                        ("Power", character.power.as_deref()),
-                        ("Movement", character.movement.as_deref()),
-                        ("Alignment", character.alignment.as_deref()),
-                        ("League", character.league.as_deref()),
-                    ] {
-                        ui.label(label);
-                        ui.label(value.unwrap_or("Unknown"));
-                        ui.end_row();
+                match (reference, progress) {
+                    (Some(character), Some(progress)) if progress.character_id == character.id => {
+                        ui.small(format!(
+                            "Completion received {}s ago. Source freshness unknown.",
+                            progress.received_at.elapsed().as_secs()
+                        ));
                     }
-                    ui.label("Reference maximum health");
-                    ui.label(
-                        character
-                            .health
-                            .map_or_else(|| "Unknown".into(), |n| n.to_string()),
-                    );
-                    ui.end_row();
-                    ui.label("Reference maximum power");
-                    ui.label(
-                        character
-                            .power_max
-                            .map_or_else(|| "Unknown".into(), |n| n.to_string()),
-                    );
-                    ui.end_row();
-                });
-            });
-        }
-        if let Some(live) = live {
-            ui.label("Completion from game memory for the current character.");
-            ui.small("New findings update this list; previously read feats stay visible.");
-            ui.small(format!(
-                "Last successful read {}s ago. Account-only completions do not count as completed here.",
-                live.observed_at.elapsed().as_secs()
-            ));
-        } else {
-            match (reference, progress) {
-                (Some(character), Some(progress)) if progress.character_id == character.id => {
-                    ui.small(format!(
-                        "Completion received {}s ago. Source freshness unknown.",
-                        progress.received_at.elapsed().as_secs()
-                    ));
+                    _ => {
+                        ui.small("Completion unavailable. Source freshness unknown.");
+                    }
                 }
-                _ => {
-                    ui.small("Completion unavailable. Source freshness unknown.");
+                if !status.is_empty() {
+                    ui.label(status);
                 }
             }
-            if !status.is_empty() {
-                ui.label(status);
-            }
-        }
-        ui.separator();
-        ui.heading("Solo On Duty feats");
-        ui.horizontal(|ui| {
-            ui.checkbox(&mut self.show_completed, "Show completed");
-            ui.label("Faction");
-            egui::ComboBox::from_id_salt("character-feat-faction")
-                .selected_text(if self.faction.eq_ignore_ascii_case("Hero") {
-                    "Hero"
-                } else if self.faction.eq_ignore_ascii_case("Villain") {
-                    "Villain"
-                } else {
-                    "All"
-                })
-                .show_ui(ui, |ui| {
-                    ui.selectable_value(&mut self.faction, String::new(), "All");
-                    ui.selectable_value(&mut self.faction, "Hero".into(), "Hero");
-                    ui.selectable_value(&mut self.faction, "Villain".into(), "Villain");
-                });
-            ui.add(
-                egui::TextEdit::singleline(&mut self.search).hint_text("Search missions and feats"),
-            );
         });
-        ui.small("Faction is a saved filter selection, not proof from live memory.");
+        ui.add_space(5.0);
+        crate::theme::card(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                crate::theme::section_title(ui, "Solo On Duty Feats");
+                ui.add_space(6.0);
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.search)
+                        .desired_width(170.0)
+                        .hint_text("Search missions & feats"),
+                );
+                egui::ComboBox::from_id_salt("character-feat-faction")
+                    .width(72.0)
+                    .selected_text(if self.faction.eq_ignore_ascii_case("Hero") {
+                        "Hero"
+                    } else if self.faction.eq_ignore_ascii_case("Villain") {
+                        "Villain"
+                    } else {
+                        "All"
+                    })
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(&mut self.faction, String::new(), "All");
+                        ui.selectable_value(&mut self.faction, "Hero".into(), "Hero");
+                        ui.selectable_value(&mut self.faction, "Villain".into(), "Villain");
+                    });
+                ui.checkbox(&mut self.show_completed, "Show done");
+            });
+            ui.small("Faction is a saved filter selection, not proof from live memory.");
+        });
         let catalog = match &self.catalog {
             Ok(catalog) => catalog,
             Err(error) => {

@@ -169,6 +169,9 @@ pub struct Rule {
     pub dwell_ms: u64,
     pub minimum_interval_ms: u64,
 }
+fn default_max_vertical_delta() -> Option<f64> {
+    Some(350.0)
+}
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct Config {
@@ -176,6 +179,8 @@ pub struct Config {
     pub enabled: bool,
     pub auto_target: bool,
     pub display_radius: f64,
+    #[serde(default = "default_max_vertical_delta")]
+    pub max_vertical_delta: Option<f64>,
     pub freshness_ms: u64,
     pub maximum_skew_ms: u64,
     pub intent_ttl_ms: u64,
@@ -188,6 +193,7 @@ impl Default for Config {
             enabled: false,
             auto_target: false,
             display_radius: 5000.,
+            max_vertical_delta: default_max_vertical_delta(),
             freshness_ms: 500,
             maximum_skew_ms: 200,
             intent_ttl_ms: 100,
@@ -200,6 +206,7 @@ impl Config {
         let mut config = Self {
             enabled: true,
             auto_target: true,
+            max_vertical_delta: Some(350.0),
             ..Default::default()
         };
         for (id, slot, name) in [(1, 2, "Birds' Blitz"), (2, 3, "Gravity Well")] {
@@ -218,9 +225,9 @@ impl Config {
                     targeted: true,
                 },
                 trigger: Trigger::OncePerEntry,
-                enter_range: 2400.0,
-                exit_range: 2450.0,
-                hard_range: 2400.0,
+                enter_range: 1500.0,
+                exit_range: 1550.0,
+                hard_range: 1500.0,
                 uncertainty: 25.0,
                 dwell_ms: 0,
                 minimum_interval_ms: 500,
@@ -232,6 +239,9 @@ impl Config {
         if self.version == 0
             || !self.display_radius.is_finite()
             || self.display_radius <= 0.
+            || self
+                .max_vertical_delta
+                .is_some_and(|dz| !dz.is_finite() || !(10.0..=50_000.0).contains(&dz))
             || self.rules.len() > MAX_RULES
             || !(1..=2000).contains(&self.freshness_ms)
             || self.maximum_skew_ms > self.freshness_ms
@@ -607,6 +617,14 @@ fn dependencies(
             || d > if latched { r.exit_range } else { r.enter_range }
         {
             return Err("action range not satisfied".into());
+        }
+        if let Some(max_dz) = c.max_vertical_delta {
+            let p = field(c, s, &s.player.position, now)?;
+            let ep = field(c, s, &e.position, now)?;
+            let dz = (p.xyz[2] - ep.xyz[2]).abs();
+            if !dz.is_finite() || dz > max_dz {
+                return Err("target vertical height exceeds limit".into());
+            }
         }
         Some(key)
     } else {

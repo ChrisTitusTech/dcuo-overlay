@@ -26,6 +26,8 @@ pub struct Settings {
     pub auto_import_maps: bool,
     pub auto_reconnect: bool,
     pub show_ground_spawns: bool,
+    pub dock_open: bool,
+    pub only_monsters: bool,
     pub poll_ms: u64,
     pub combat: crate::combat::Config,
 }
@@ -43,6 +45,8 @@ impl Default for Settings {
             auto_import_maps: true,
             auto_reconnect: false,
             show_ground_spawns: false,
+            dock_open: true,
+            only_monsters: true,
             poll_ms: 250,
             combat: crate::combat::Config::default(),
         }
@@ -144,6 +148,29 @@ impl Settings {
         }
         saved.feat_faction = faction.into();
         saved.save_path(path)
+    }
+
+    /// Persist dock visibility and monster-roster filter immediately.
+    pub fn save_ui_prefs(dock_open: bool, only_monsters: bool) -> Result<(), String> {
+        let path = config_path().ok_or("The configuration directory is unavailable.")?;
+        let (mut saved, warning) = load_path(&path);
+        if let Some(warning) = warning {
+            return Err(warning);
+        }
+        saved.dock_open = dock_open;
+        saved.only_monsters = only_monsters;
+        saved.save_path(&path)
+    }
+
+    /// Persist the reference world ID when edited from the Character lookup bar.
+    pub fn save_world(world: &str) -> Result<(), String> {
+        let path = config_path().ok_or("The configuration directory is unavailable.")?;
+        let (mut saved, warning) = load_path(&path);
+        if let Some(warning) = warning {
+            return Err(warning);
+        }
+        saved.world = world.into();
+        saved.save_path(&path)
     }
 
     fn save_path(&self, path: &Path) -> Result<(), String> {

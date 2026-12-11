@@ -104,6 +104,12 @@ pub fn candidate(
             {
                 continue;
             }
+            if let Some(max_dz) = config.max_vertical_delta {
+                let dz = (origin.xyz[2] - position.xyz[2]).abs();
+                if !dz.is_finite() || dz > max_dz {
+                    continue;
+                }
+            }
             let replace = best.as_ref().is_none_or(|old| {
                 distance
                     .total_cmp(&old.0)
@@ -237,6 +243,30 @@ mod tests {
         snapshot.player.target_state = f(Some(snapshot.entities[0].key), now);
         assert!(candidate(&config, &snapshot, now).unwrap().is_none());
         snapshot.player.target_state = f(None, now);
+        assert!(candidate(&config, &snapshot, now).unwrap().is_some());
+    }
+    #[test]
+    fn vertical_height_limit_rejects_targets_on_different_elevations() {
+        let now = Instant::now();
+        let (mut config, mut snapshot) = fixture(now);
+        config.max_vertical_delta = Some(300.0);
+        snapshot.entities[0].position = f(
+            Position {
+                xyz: [100., 0., 450.],
+                frame: 1,
+                world: 1,
+            },
+            now,
+        );
+        assert!(candidate(&config, &snapshot, now).unwrap().is_none());
+        snapshot.entities[0].position = f(
+            Position {
+                xyz: [100., 0., 250.],
+                frame: 1,
+                world: 1,
+            },
+            now,
+        );
         assert!(candidate(&config, &snapshot, now).unwrap().is_some());
     }
     #[test]

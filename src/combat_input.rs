@@ -352,6 +352,12 @@ fn publish(shared: &Shared, state: State, reason: impl Into<String>) {
             if std::env::var_os("DCUO_COMBAT_TRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
                 eprintln!("combat input: {:?}: {}", status.state, status.reason);
             }
+            if !is_transient_wait_status(&status) {
+                crate::combat_log::record(
+                    "state",
+                    format!("{:?}: {}", status.state, status.reason),
+                );
+            }
             m.status = status.clone();
             if m.events.len() == 32 {
                 m.events.pop_front();
@@ -359,6 +365,44 @@ fn publish(shared: &Shared, state: State, reason: impl Into<String>) {
             m.events.push_back(status);
         }
     }
+}
+
+fn is_transient_wait_status(status: &Status) -> bool {
+    matches!(status.state, State::Armed | State::Executing)
+        && matches!(
+            status.reason.as_str(),
+            "Waiting for a fresh capture; inputs inhibited"
+                | "Waiting for a fresh ability cooldown confirmation"
+                | "Waiting for fresh selected-target state; no new game actions"
+                | "Waiting for a ready ability and hostile NPC in range"
+                | "Waiting for ability readiness and target eligibility"
+                | "Waiting for an observed empty target slot; automatic selection inhibited"
+        )
+}
+fn describe_target(snapshot: &Snapshot, target: Option<crate::combat::EntityKey>) -> String {
+    let Some(key) = target else {
+        return "target=none".into();
+    };
+    let Some(entity) = snapshot.entities.iter().find(|e| e.key == key) else {
+        return format!("target=#{}", key.object_index);
+    };
+    let name = entity
+        .name
+        .as_ref()
+        .map(|f| f.value.as_str())
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or("unknown");
+    let coords = match (&snapshot.player.position, &entity.position) {
+        (Some(p), Some(e)) => {
+            let d = (p.value.xyz[0] - e.value.xyz[0])
+                .hypot(p.value.xyz[1] - e.value.xyz[1])
+                .hypot(p.value.xyz[2] - e.value.xyz[2]);
+            let dz = (p.value.xyz[2] - e.value.xyz[2]).abs();
+            format!("dist={d:.0} dz={dz:.0}")
+        }
+        _ => "dist=? dz=?".into(),
+    };
+    format!("target='{name}' (#{}) {coords}", key.object_index)
 }
 fn trace_authorization_change(previous: Option<&Binding>, next: Option<&Binding>, config: bool) {
     if std::env::var_os("DCUO_COMBAT_TRACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
@@ -664,7 +708,7 @@ impl Confirmation {
     }
     fn check_deadline(&self, now: Instant) -> Result<(), String> {
         if self.requires_hold() && now >= self.deadline {
-            return Err("Native postcondition timeout; experimental execution stopped".into());
+            return Err("Native postcondition timeout; execution stopped".into());
         }
         Ok(())
     }
@@ -1104,7 +1148,7 @@ fn run(shared: Arc<Shared>) {
                         if shared.experimental && !matches!(action.kind, ActionKind::Ability(2 | 3))
                         {
                             pending_arm = None;
-                            return Err("Experimental session allows only ability slots 2/3".into());
+                            return Err("Native combat currently supports ability slots 2/3".into());
                         }
                         if recovery_fresh_after.is_some_and(|after| s.capture_start <= after) {
                             return Err("Waiting for a newer capture after native recovery".into());
@@ -1428,6 +1472,14 @@ fn run(shared: Arc<Shared>) {
                                     Some(entity.key) == candidate.target);
                                 eprintln!("combat target plan: capture_candidate_rank={rank:?}; fresh native relationship required");
                             }
+                            crate::combat_log::record(
+                                "target",
+                                format!(
+                                    "select {:?} {}",
+                                    candidate.action.kind,
+                                    describe_target(s, candidate.target)
+                                ),
+                            );
                             publish(
                                 &shared,
                                 State::Executing,
@@ -1483,6 +1535,15 @@ fn run(shared: Arc<Shared>) {
                         .is_none_or(|seq| intent.sequence > *seq)
                     {
                         consumed.insert(intent.rule_id, intent.sequence); // Failed/unknown delivery is consumed too; never retry.
+                        crate::combat_log::record(
+                            "cast",
+                            format!(
+                                "dispatch {:?} rule={} {}",
+                                intent.action.kind,
+                                intent.rule_id,
+                                describe_target(s, intent.target)
+                            ),
+                        );
                         publish(
                             &shared,
                             State::Executing,
@@ -1509,7 +1570,7 @@ fn run(shared: Arc<Shared>) {
                         if shared.experimental
                             && !matches!(intent.action.kind, ActionKind::Ability(2 | 3))
                         {
-                            return Err("Experimental session allows only ability slots 2/3".into());
+                            return Err("Native combat currently supports ability slots 2/3".into());
                         }
                         let client = native.as_mut().ok_or("Native ability bridge unavailable")?;
                         dispatch_started = true;
@@ -1578,7 +1639,17 @@ fn run(shared: Arc<Shared>) {
         let Ok(m) = shared.mailbox.lock() else {
             break;
         };
-        let _ = shared.wake.wait_timeout(m, Duration::from_millis(10));
+        let wait_ms = if armed
+            || pending_arm.is_some()
+            || pending.is_some()
+            || retired_host.is_some()
+            || recovery_after.is_some()
+        {
+            10
+        } else {
+            100
+        };
+        let _ = shared.wake.wait_timeout(m, Duration::from_millis(wait_ms));
     }
     drop(lease);
 }
@@ -1597,7 +1668,7 @@ fn wait_shutdown(shared: &Shared) {
                 reason: "Stopped; desktop backend unavailable".into(),
             };
         }
-        let _ = shared.wake.wait_timeout(m, Duration::from_millis(10));
+        let _ = shared.wake.wait_timeout(m, Duration::from_millis(100));
     }
 }
 

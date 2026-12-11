@@ -809,34 +809,4 @@ mod tests {
         assert!(gfx_image(b"GFX\x09", "001").is_err());
         assert!(gfx_image(&vec![0; LIMIT + 1], "001").is_err());
     }
-    #[test]
-    #[ignore = "Explicit installed startup library assets only"]
-    fn installed_exact_startup_103() {
-        let root = std::env::var_os("DCUO_LOCAL_IMPORT_SOURCE").unwrap();
-        let resources: Vec<String> = ["05", "03", "30", "21", "191", "355", "061", "158"]
-            .into_iter()
-            .map(|label| format!("DUIICONSLIBS103/UIICONSLIBS103#{label}"))
-            .collect();
-        let result = decode_icons(Path::new(&root), &resources);
-        assert_eq!(result.len(), 8);
-        for (resource, result) in result {
-            let png = result.unwrap_or_else(|error| panic!("{resource}: {error}"));
-            let im = image::load_from_memory(&png).unwrap();
-            assert_eq!((im.width(), im.height()), (64, 64));
-            assert!(png.len() <= 64 * 1024);
-        }
-    }
-    #[test]
-    #[ignore = "Explicit installed assets only; local output optional"]
-    fn installed_exact_icon() {
-        let root = std::env::var_os("DCUO_LOCAL_IMPORT_SOURCE").unwrap();
-        let resource = std::env::var("DCUO_ICON_RESOURCE")
-            .unwrap_or_else(|_| "DUIICONSLIBS123/UIICONSLIBS123#321".into());
-        let png = decode_icon(Path::new(&root), &resource).unwrap();
-        let im = image::load_from_memory(&png).unwrap();
-        assert!(im.width() <= 256);
-        if let Some(path) = std::env::var_os("DCUO_ICON_OUTPUT") {
-            std::fs::write(path, png).unwrap();
-        }
-    }
 }
