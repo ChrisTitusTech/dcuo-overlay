@@ -81,7 +81,10 @@ There is no cast-count or duration limit while enabled.
 Keep one pending action and require release plus an exact-slot positive cooldown
 confirmation before another action. Unknown delivery/release or interrupted /
 expired postconditions latch a visible hold; neither fresh configuration nor
-automatic recovery clears it. Only a deliberate user reset may clear that hold.
+automatic recovery clears it. Only a deliberate user reset may clear that hold. A structured native
+acknowledgement that proves no original event was invoked is a recoverable guard;
+never infer that certainty from an error's human-readable text. ABI3 separates
+those preflight acknowledgements from replay, panic, partial and unknown results.
 Off, Stop and emergency Stop cancel all future retries and revoke armed intent.
 Production acceptance remains closed. Session permission is never saved, and
 ordinary startup never arms automatically. Do not infer general combat or

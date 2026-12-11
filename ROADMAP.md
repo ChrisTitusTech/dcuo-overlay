@@ -287,7 +287,10 @@ exposes an explicit session-only automatic-combat toggle, Stop, ability and
 auto-target controls without requiring a special launcher. Startup stays off;
 per-action deadlines, release/cooldown checks and uncertain-result holds remain.
 Requested-on intent survives temporary interruptions within the running session;
-no intent is restored automatically at application startup.
+no intent is restored automatically at application startup. ABI3 now distinguishes
+proven no-invocation native preflight guards from uncertain results; local live
+validation confirmed both slots, automatic acquisition and preflight recovery.
+Complete lifetime, long-session and native Windows acceptance remain open.
 
 ### C0: Field feasibility and evidence contracts
 

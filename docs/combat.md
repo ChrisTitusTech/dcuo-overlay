@@ -56,6 +56,8 @@ plus the normal exact-build/context/target/readiness guards. The app never moves
 focus back to the game. Changing settings invalidates execution before recovery;
 resetting preferences turns combat off.
 
+A native preflight rejection that explicitly confirms no original event was
+invoked enters the normal cooldown and re-plans from fresh state (ABI3).
 An unconfirmed native invocation, release or interrupted/expired confirmation is
 held with the toggle still on. Automatic retries and healthy later samples do
 not erase that uncertainty. Resolve the reported issue, then explicitly toggle
@@ -115,6 +117,14 @@ five automatic hostile-target acquisitions, then stopped at its former budget
 limit. The game remained running. That evidence does not establish long-session
 acceptance for the later continuous toggle. Existing read-only readers were
 unchanged; execution used original game events without desktop ability broadcasts.
+
+A later local check reproduced an out-of-range preflight being held despite no
+original event having run. The repaired ABI3 loop observed 14 confirmed pairs
+(11 Birds' Blitz, three Gravity Well), ten automatic target acquisitions, and a
+native preflight guard followed by successful recovery/casting without a hard
+hold. The current loop remained enabled and waited normally when focus left the
+game. Earlier slot 3 mismatch observations had cleared by the live test; both
+slots then passed their original name/binding checks.
 
 Passive line of sight, server damage and the complete object lifetime/release
 contract remain unproven. The exact-build production lifetime gate remains

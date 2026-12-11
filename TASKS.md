@@ -306,6 +306,46 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
+### Live auto-fire diagnosis and native preflight acknowledgement (2026-12-11)
+
+User reports no auto-firing. Inspected the full recorded session (idle, unarmed),
+then found the active user-launched second instance of the same updated binary.
+Its visible toggle was on. Read-only samples showed the current range/loadout
+conditions; a 25-second observation reproduced the actual failure: native
+`Dispatch target outside declared range` latched as Blocked even though it was
+raised before any original event. Initial slot 3 mismatched Gravity Well; it
+later passed the unchanged loadout gate during the user-readied live test.
+
+Lead owns protocol/client/hook/runtime, docs, integration, commits and live/local
+installation. Worker native_guard_fixture (gpt-6.1-sol) owns fixture/build export
+and isolated harness; native_guard_ack_review (gpt-6.1-sol) performs read-only
+certainty review. Workers perform no game/desktop operations or nested work.
+ABI3 adds Guarded only for a valid fresh activation with no original invocation;
+each actual call site marks uncertainty first. Replay/invalid requests, panic,
+partial calls and transport ambiguity remain held. Client pre-send failures are
+known no-invocation. Runtime cools down only on the structured Guarded result,
+never reason text. Code commit: 6befd73.
+
+Validation: 437 workspace tests passed (12 explicit opt-ins ignored), focused
+acknowledgement/runtime regression tests passed, 273 headless tests passed,
+strict Linux/Windows GNU Clippy and formatting/diff checks passed. Twelve private
+Wine fixture cases passed, including guarded cast/selection with zero events,
+partial Down with mandatory single cleanup Up for each slot and no retry,
+replay, expiry, cancellation, independent permissions and Stop. Windows GNU debug
+and optimized helpers plus optimized companion build passed. A temporary unused
+variable warning in an ignored live test was fixed and strict lint passed.
+
+Closed the stale idle companion and the user's held instance normally, installed
+one immutable ABI3 helper pair through native/current and upgraded the companion
+byte-for-byte. Old ABI2 files remain for rollback; mixed versions fail closed.
+With the user ready, one traced companion resumed the already requested-on test.
+Observed 14 release/cooldown-confirmed native pairs (11 slot 2, three slot 3), ten
+confirmed automatic hostile acquisitions, one native preflight guard that cooled
+down and subsequently resumed casting, and zero hard holds. The loop continued
+beyond eight casts and remained enabled; lost focus then inhibited inputs normally.
+No desktop combat keys, game-memory patches or raw snapshots were committed.
+General lifetime/server-damage/long-session and native Windows gates stay open.
+
 ### Recoverable guard cooldowns (2026-12-11)
 
 User requests keeping the toggle on and treating safety guards as cooldowns.

@@ -91,6 +91,27 @@ code and thread proof; external readers retain their existing identity checks.
 Windows mapping comparison accounts for the verified image path annotation while
 requiring identical address ranges, permissions and other region metadata.
 
+## Proven preflight rejection versus uncertain invocation
+
+ABI3 adds a structured `Guarded` acknowledgement for a fresh validated Cast or
+SelectTarget request that invoked no original event. The callback checks request
+validity and replay state before marking it fresh, then marks invocation before
+crossing each original event boundary. A normal preflight error can therefore
+cool down and re-plan from fresh observations without being mistaken for a cast.
+Replay/invalid requests, callback panic, partial Down/Up and transport uncertainty
+remain rejected/unknown; the companion keeps those held. Human-readable error
+text is never used to decide invocation certainty. Local client failures before
+sending a request are likewise known no-invocation results.
+
+The December 11 live failure was an out-of-range native preflight rejection
+incorrectly latched as an uncertain cast. After installing ABI3, a later native
+pointer preflight guard entered cooldown, rearmed, selected a fresh hostile and
+completed another release/cooldown-confirmed cast. The observed run included 14
+pairs (11 slot 2, three slot 3), ten confirmed target acquisitions and zero hard
+holds. The initially mismatched slot 3 later passed its loadout gate; no name or
+range validation was relaxed. These are client activation observations, not
+server-damage or general lifetime acceptance.
+
 ## Session-only experimental acceptance
 
 The Combat screen's **Automatic combat (this session)** toggle (or the optional
@@ -198,20 +219,22 @@ DCUO_NATIVE_ISOLATED=1 xvfb-run -a python3 scripts/check_native_bridge.py
 cargo build --release -p dcuo-native-bridge --target x86_64-pc-windows-gnu
 ```
 
-Eight fixture cases passed, including target-only permission and selection,
+Twelve fixture cases passed, including target-only permission and selection,
 selection cancellation/expiry, paired slot 2/3 events, nested-boundary cancellation,
 deferred absolute-deadline expiry, and disabled casting. Replay and expired
 requests reject; fresh casts after Stop reject for both slots without changing
-event counts. Fixture and host exit cleanly. The script creates and removes a
+event counts. Guarded cast and selection cases prove zero events; partial Down cases for both
+slots prove one mandatory cleanup Up and no retry. Fixture and host exit cleanly.
+The script creates and removes a
 private Wine prefix and never selects a game process.
 
 For a local development installation, copy only `dcuo-native-host.exe` and the
-optimized Windows DLL (renamed `dcuo_native_bridge_v2.dll`) into a new immutable
+optimized Windows DLL (renamed `dcuo_native_bridge_v3.dll`) into a new immutable
 subdirectory of `~/.local/libexec/dcuo-companion/native/`. Point `current` there
 using a symlink. Do not overwrite a DLL already loaded by Wine. The client
 resolves the directory once so the host and DLL come from the same installation.
 The fixture is not installed. An explicit `DCUO_NATIVE_BRIDGE_DIR` overrides the
-base directory for development. ABI2 helpers reject mismatched protocol versions.
+base directory for development. ABI3 helpers reject mismatched protocol versions.
 
 The installed companion uses the tested helper pair through `current`. Normal
 launcher startup stays disarmed. Open Combat, choose abilities and auto-targeting,
