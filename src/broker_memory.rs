@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, HashMap, HashSet},
     time::Instant,
 };
-const ITEM_TYPE_RVA: usize = 0x2175450;
+const ITEM_TYPE_RVA: usize = 0x2184400;
 const BROKER_OFFSET: usize = 0x1e74;
 const MAX_ROWS: usize = 100;
 const MAX_SELLER: usize = 128;

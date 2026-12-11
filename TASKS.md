@@ -1887,3 +1887,21 @@ headless tests, strict Clippy on Rust 1.95.0, workspace and release builds,
 GNU all-target compilation passed. Upgraded the owned Linux installation and
 verified it byte-for-byte against the release build. The installed binary also
 passed an isolated X11 smoke launch with the live game PID.
+
+## December 10 client executable update
+
+Steam replaced DCGAME.EXE with build `51381214` (file mtime Dec 1, 2026).
+Updated the exact-build fingerprint and read-only RVAs for the core reader,
+feat archive, Broker response, and item catalog; client-manager subobject
+offsets (`0x1e74`, `0x21f0`, `0x6ea0`) remained unchanged.
+
+Live Linux validation covered attachment, streaming area (`MMET101`), finite
+position and regenerating resources, 4,796 feat definitions, bounded
+ground-spawn progress, item catalog capture, and local equipment capture
+(35 equipped items, 26 with stat labels). Movement and a matching Broker
+response were unavailable during sampling. Windows live attachment is pending.
+
+Linux workspace tests passed (323 passed, 6 opt-in ignored), along with 206
+headless tests, `cargo fmt --check`, strict Clippy, release build, 12 installer
+tests, and Windows GNU all-target compilation. Upgraded the owned Linux
+installation and verified it byte-for-byte against the release build.

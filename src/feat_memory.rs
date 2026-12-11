@@ -10,8 +10,8 @@ use std::{
     time::Instant,
 };
 
-const FEAT_TYPE_RVA: usize = 0x2175480;
-const ARCHIVE_VTABLE_RVA: usize = 0x1db5908;
+const FEAT_TYPE_RVA: usize = 0x2184430;
+const ARCHIVE_VTABLE_RVA: usize = 0x1dc3cd8;
 const MAX_NODES: usize = 20_000;
 const MAX_ROWS: usize = 8192;
 const MAX_ARCHIVE: usize = 2 * 1024 * 1024;

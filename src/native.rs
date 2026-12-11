@@ -11,12 +11,12 @@ use std::{
     time::Instant,
 };
 
-// November 24 client observed through Steam. Unknown executable builds stay closed.
-pub const PROFILE_ID: &str = "7551aac347d5863e3006bcbec8594f0c4d71da22be9b9348daae29f0f7056537";
-const NAMES_RVA: usize = 0x2168c80;
-const OBJECTS_RVA: usize = 0x2168d08;
-const ENGINE_RVA: usize = 0x2152f40;
-pub(crate) const MANAGER_RVA: usize = 0x21561c0;
+// December 1 client observed through Steam. Unknown executable builds stay closed.
+pub const PROFILE_ID: &str = "5138121473841e2edd43e68e71030e9e04044e814499a0c374b7a7480810642d";
+const NAMES_RVA: usize = 0x2177c50;
+const OBJECTS_RVA: usize = 0x2177cd8;
+const ENGINE_RVA: usize = 0x2161f00;
+pub(crate) const MANAGER_RVA: usize = 0x2165190;
 pub(crate) const DEFINITION_CACHE_OFFSET: usize = 0x21f0;
 
 fn object_table_bounds(count: usize, capacity: usize) -> Result<(), String> {
@@ -606,8 +606,8 @@ impl Reader {
         // Fingerprint before interpreting any build-specific pointers.
         let metadata = process::executable_metadata(&candidate).map_err(|e| e.to_string())?;
         if metadata.sha256 != PROFILE_ID
-            || metadata.size != 35_215_360
-            || metadata.timestamp != 1_794_339_578
+            || metadata.size != 35_275_264
+            || metadata.timestamp != 1_796_186_672
             || metadata.machine != 0x8664
             || metadata.optional_magic != 0x20b
         {

@@ -330,3 +330,24 @@ Static analysis identified the relocated Broker response cache and corroborated
 the existing token and list layout. Live reads reached the response-token
 check, but no matching response was available. Live listings, movement tracking,
 and Windows live attachment remain unverified for this build.
+
+## December 10 client update
+
+The running Steam client matched SHA-256
+`5138121473841e2edd43e68e71030e9e04044e814499a0c374b7a7480810642d`,
+size 35,275,264 bytes, and PE timestamp 1,796,186,672. The Linux reader
+verified the mapped DOS header against that file. This fingerprint replaces the
+November 24 profile. Static references and read-only observations identified the
+relocated name and object tables, engine, client manager, item/feat definition
+type tokens, and feat archive vtable, while confirming unchanged client-manager
+offsets for the Broker cache, definition cache, and stat label tree. The
+exact-build gate and read bounds still apply.
+
+Five consecutive samples from the optimized Linux reader resolved `MMET101`,
+finite positions, and positive resource maxima with regenerating power. The
+reader decoded 4,796 feat definitions and advanced the bounded ground-spawn
+scan. Local item catalog capture returned 20 items, and equipment capture
+returned 35 equipped items (26 with stat labels) and 31 named items. Live reads
+reached the Broker response-token check, but no matching response was
+available. Live listings, movement tracking, and Windows live attachment remain
+unverified for this build.
