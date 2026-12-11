@@ -306,6 +306,46 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
+### Companion combat integration (2026-12-11)
+
+User requests streamlining and installing the accepted bounded native workflow
+inside the normal companion. Lead owns combat_view.rs, combat_input.rs,
+application.rs, integration, documentation, verification, installation and commits.
+Read-only workers combat_ui_review and combat_ui_final_review (gpt-6.1-sol)
+review the startup/configuration/budget contracts without live operations or edits.
+Existing native dispatch, target selection, lifetime gate and immutable helper
+pair remain unchanged; generic combat acceptance is not expanded.
+
+Normal launch stays disarmed. Combat offers Start/Stop, slot 2/3 preset and ability
+toggles, optional hostile auto-targeting, remaining attempts and nearby roster;
+generic editors and diagnostics are collapsed. First explicit Start creates one
+experimental runtime; later Stop/Start, preset edits and preference Reset reuse
+that budget. Unsupported or duplicate enabled action contracts prevent Start.
+A single mailbox operation publishes enabled permission/config/snapshot together
+with the original start deadline, avoiding both a startup race and deadline
+renewal. Pending UI starts are cancelled by pause/disconnect; resuming does not
+rearm. The explicit CLI convenience can wait only for its first connection.
+Inert tests exercise these paths without game events. Review caught and lead
+fixed pause/disconnect preserving a pending UI Start; its regression also proves
+that the explicit CLI request waits only for its initial connection. The previous
+user-test instance had expired its arm request without invoking any ability.
+
+Validation: 431 workspace tests passed (12 explicit opt-ins ignored), 273 headless
+tests passed, strict all-targets Clippy passed for Linux and Windows GNU, and
+formatting/diff checks passed. Optimized companion build passed. An isolated
+four-second Combat UI smoke opened a normal managed X11 window, requested no
+native execution and exited cleanly. Earlier native live-cast/fixture evidence is
+reused for unchanged dispatch/helper code; no additional live cast is claimed.
+
+Implementation committed as a10de59. The ownership-aware local upgrader installed
+the optimized companion byte-for-byte; both existing ABI2 helpers still match
+the tested immutable build. The desktop launcher contains no experimental-start
+flag. The previous task-owned test companion was closed normally and the updated
+companion opened to Combat without experimental permission or arming. Its normal
+X11 managed-window properties passed, and startup requested no execution. User
+can now click Start experimental combat directly; no special launcher is needed.
+Native lifetime/general-combat and Windows live-game gates remain open.
+
 ### Conditional auto-fire and native target acquisition (2026-12-11, bounded acceptance)
 
 The user requests slot 2/3 firing when ready/off cooldown and a hostile target is

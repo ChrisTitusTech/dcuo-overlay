@@ -277,7 +277,10 @@ optional combat analytics, without asserting that existing release/live gates
 are complete. The initial specification-only stop was superseded by the user's
 full-workflow/local-deployment request and explicit 2/3 ability test. C0-C4 retain
 their evidence gates. Local test installation does not complete C4 or authorize
-publication; unsupported actions remain disabled.
+publication; unsupported actions remain disabled. The normal Combat surface now
+exposes explicit bounded experimental Start/Stop, ability and auto-target toggles,
+and remaining attempts without requiring a special launcher. Per-session budget
+and permission rules remain unchanged.
 
 ### C0: Field feasibility and evidence contracts
 

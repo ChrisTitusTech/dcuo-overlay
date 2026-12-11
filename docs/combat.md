@@ -1,10 +1,10 @@
 # Local combat test
 
-The user has requested replacing desktop key broadcasting. Key-based live tests
-are stopped; no automatic cast cycle was accepted. The
-[native activation investigation](combat-native-activation.md) identifies the
-game's original ability event path and the bridge contracts still required.
-The desktop controls below document the previous experimental transport.
+Open the normal DCUO Companion and select **Combat**. The supported native
+experiment is available there; no command-line flag or start hotkey is required.
+Ordinary startup stays disarmed. The release-lifetime guarantee is still
+unresolved, so execution remains an explicit session-only experiment limited to
+eight attempts. See [native activation evidence and limits](combat-native-activation.md).
 
 The experimental Combat tab reads the selected game's loaded NPCs, positions,
 health and independently available native hostility/targetability. Relationship
@@ -26,32 +26,48 @@ affected action. The existing exact-build gate remains mandatory.
 
 ## Run the local test
 
+1. Open **Combat** in the installed companion. Check the loaded ability names,
+   cooldowns and resource states against the game.
+2. Choose Birds' Blitz (2), Gravity Well (3), or both. With no saved rules,
+   **Start experimental combat** loads the tested preset. **Load slot 2/3 preset**
+   explicitly replaces existing rules when needed. Advanced rules and diagnostics
+   remain available in a collapsed section.
+3. Choose whether to **Automatically select a hostile NPC in range**. Existing
+   game targets are preserved. A selected hostile target is required before each
+   ability; the companion confirms any automatic selection with a fresh read.
+4. Click **Start experimental combat**, then return to normal gameplay with chat
+   and menus closed within 30 seconds. This grants transient permission for that
+   start. Missing observations never authorize input or extend the deadline.
+5. Click **Stop combat**, **Stop game inputs**, or press **Ctrl+Shift+F9** to stop.
+   Changing focus, pausing, disconnecting or editing configuration also stops
+   execution. Click Start again deliberately after correcting the context.
+
+The remaining-attempt counter is shared by both abilities. Stop, configuration
+edits, preset changes and resetting preferences never replenish the budget.
+At zero attempts the app stays stopped until an explicit restart. Permission and
+arming are never saved; restarting the ordinary launcher never starts combat.
+Unknown release or no confirmed cooldown change stops the loop without retry.
+Do not blindly restart after an unknown result.
+
+The existing command remains an optional shortcut to open Combat with observations
+and the preset prepared, while staying disarmed:
+
 ```sh
 dcuo-companion --combat
 ```
 
-This opens Combat, enables observations and prepares the requested two rules
-when no rules are saved. It starts disarmed. Existing rules are preserved.
+For loop diagnostics, `DCUO_COMBAT_TRACE=1 dcuo-companion --combat` logs state
+transitions. The developer-only `--experimental-combat --pid PID` convenience
+retains its explicit initial 30-second start request. Ctrl+Shift+F8 remains an
+optional arming shortcut while session permission is enabled. Ctrl+Alt application
+shortcuts are never registered.
 
-1. Check that both ability names, cooldowns and resource states match the game.
-   The nearby list marks the current game target; the companion never selects a
-   target for you. Distances are game units, not a claimed meter calibration.
-2. Enable **Allow automatic inputs for this session** in Combat.
-3. Return to the game, target a living hostile NPC and press/release
-   **Ctrl+Shift+F8**. The shortcut must be released before input begins.
-4. Use **Ctrl+Shift+F9** or **Stop game inputs** to stop. Changing focus, pausing,
-   disconnecting, changing configuration or losing required player/input context
-   suspends execution and requires another deliberate arm.
-
-These shortcuts replace the original Ctrl+Alt function-key bindings, which
-conflicted with Linux virtual-console switching. For loop diagnostics, launch
-`DCUO_COMBAT_TRACE=1 dcuo-companion --combat` to log input state transitions.
-
-Arming may wait for a valid target; it does not request a cast by itself. Target
-and cooldown gaps inhibit actions while observation continues. A failed capture
-can wait only until the previous capture's existing freshness deadline, with no
-input during the gap. Missing data never extends that deadline. An arm request
-waits at most two seconds for release and fresh binding/context proof.
+Target and cooldown gaps inhibit actions while observation continues. Missing or
+stale baseline readings inhibit every new action for at most two seconds from the
+last complete baseline; incomplete readings never renew that deadline. Known
+unsafe gameplay, death or ownership changes stop immediately. After an original
+Down/Up pair, a fresh held-bit read must confirm release and a newer positive
+exact-slot cooldown must arrive within two seconds before any further action.
 
 The prepared rules request a cast once on each observed ready cycle. A confirmed
 cooldown/resource-unavailable interval rearms the next cycle; unknown data does
@@ -60,7 +76,7 @@ observed readiness transition is not retried continuously. The native declared
 range is 2500 game units; the prepared rules use a smaller 2400-unit limit with
 an additional uncertainty margin.
 
-Per-press checks reread the current process/pawn/target, native relationships,
+Per-dispatch checks reread the current process/pawn/target, native relationships,
 cooldown, resources, actual key bindings, chat/menu context and 3D range. Pressing
 an action key yourself or holding keyboard modifiers prevents conflicting input;
 unrelated movement keys remain yours. Ordinary Num Lock is allowed for the
@@ -78,19 +94,17 @@ manual test, and Gravity Well's cooldown was observed returning to ready.
 Birds' Blitz's short cooldown finished before the sampling window; its complete
 countdown was not observed in that run.
 
-These are ordinary cast requests against the current target. Passive line of
-sight, final game acceptance and damage/hits are not established by the geometric
-range check or OS delivery. The UI reports unknown outcomes instead of claiming
-a successful cast. Automatic attack, held block, dodge chords, arbitrary loadouts
-and reactive combat cues remain unsupported. There is no automatic aiming,
-target acquisition, movement or transaction automation.
+The bounded native follow-up confirmed both ability releases and cooldowns. Its
+final live loop completed eight pairs (seven Birds' Blitz, one Gravity Well) and
+five automatic hostile-target acquisitions, then stopped at its budget limit.
+The game remained running. Existing read-only readers were unchanged; execution
+used original game events without desktop ability broadcasts.
 
-The polling/capture budgets target cooldown-driven abilities. They do not
-establish timing for reactive defensive moves. Linux input pairs have isolated
-Xvfb evidence; Windows pairs have isolated Wine evidence and cross-compilation.
-Native Windows live-game acceptance remains pending. Blocking OS/display calls
-and abrupt process failure are not proven held-input cleanup contracts, so held
-inputs remain disabled.
+Passive line of sight, server damage and the complete object lifetime/release
+contract remain unproven. The exact-build production lifetime gate remains
+closed. Automatic attack, held block, dodge chords, arbitrary loadouts, reactive
+combat cues, movement and transactions remain unsupported. Native Windows
+live-game acceptance remains pending; GNU cross-compilation is not that evidence.
 
 Read-only diagnostics, with an explicitly selected supported PID:
 

@@ -16,8 +16,10 @@ profiles and full release acceptance remain incomplete. See
 [live map evidence](docs/live-map-preview.md).
 
 The local experimental Combat tab adds nearby NPC observations and a guarded
-key 2 Birds' Blitz / key 3 Gravity Well cooldown profile. Start with
-`dcuo-companion --combat`; automatic input starts disarmed. See
+slot 2 Birds' Blitz / slot 3 Gravity Well cooldown profile. Open **Combat** in the
+normal app, choose abilities and auto-targeting, then click **Start experimental
+combat** and return to the game. Startup stays disarmed; the session stops after
+eight attempts or an unconfirmed release/cooldown. See
 [combat test controls, evidence and limits](docs/combat.md).
 
 The Broker tab compares your observed listings with other sellers' asking prices.

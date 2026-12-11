@@ -93,7 +93,9 @@ requiring identical address ranges, permissions and other region metadata.
 
 ## Session-only experimental acceptance
 
-`--experimental-combat` is an explicit, nonpersistent exception. It permits only
+The Combat screen's **Start experimental combat** button (or the optional
+`--experimental-combat` developer flag) is an explicit, nonpersistent exception.
+It permits only
 slots 2/3, at most eight attempts per runtime, one pending action at a time. A
 fresh exact-build baseline and focused game are required to arm. Each dispatch
 rechecks gameplay/chat/menu state, owner, hostile target, range, cooldown,
@@ -203,7 +205,11 @@ resolves the directory once so the host and DLL come from the same installation.
 The fixture is not installed. An explicit `DCUO_NATIVE_BRIDGE_DIR` overrides the
 base directory for development. ABI2 helpers reject mismatched protocol versions.
 
-The installed companion uses the tested helper pair through `current`. To start
+The installed companion uses the tested helper pair through `current`. Normal
+launcher startup stays disarmed. Open Combat, choose abilities and auto-targeting,
+then click **Start experimental combat** and return to the game within 30 seconds.
+Stop, edits and preference resets retain the same remaining-attempt budget.
+Permission is not saved. The advanced developer command remains available for
 another explicitly bounded test with the current game process:
 
 ```sh
@@ -211,8 +217,8 @@ another explicitly bounded test with the current game process:
 ```
 
 Return focus to normal gameplay within the initial 30-second arm request. The
-Combat surface shows the session-only permission, auto-target control, arm button
-and current stop reason. Ctrl+Shift+F9 is emergency Stop; Ctrl+Shift+F8 can arm
+Combat surface shows ability toggles, auto-target control, Start/Stop buttons,
+remaining attempts and the current stop reason. Ctrl+Shift+F9 is emergency Stop; Ctrl+Shift+F8 can arm
 within the remaining budget. No Ctrl+Alt shortcuts are registered. The application
 does not restore focus or rearm itself after interruption. Ordinary launcher
 startup keeps production activation disabled; permission and budget are not saved.

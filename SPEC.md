@@ -75,6 +75,11 @@ held-state release verification and positive native cooldown confirmation before
 continuing. Stop on unknown release, no cooldown change, focus/context loss or
 Stop. Ordinary startup retains the closed production gate; experimental permission
 and cast budget are never saved. Do not infer general combat acceptance.
+The normal companion exposes the bounded experiment through an explicit Combat
+Start button, ability toggles, auto-target selection, Stop and remaining attempts.
+Start grants only transient permission and one original 30-second focus/context
+request; no command-line flag is required. Stop, edits and resetting preferences
+reuse the same runtime/budget. Ordinary launcher startup never arms automatically.
 
 ## Architecture
 
