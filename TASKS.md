@@ -34,6 +34,155 @@ not started. Existing releases and phase acceptance status remain unchanged.
 
 ## Worker coordination
 
+### Full combat implementation and local test deployment (2026-12-10, active)
+
+The user now requests implementing the full monster-reading and automatic-combat
+workflow before local deployment. This supersedes the specification-only stop
+below. Local build/install/launch is authorized; publication remains separate.
+Readers remain read-only; do not send experimental game inputs without the
+required proven field/input contracts. Incomplete capability must stay visible.
+
+Shared architecture: one session reader publishes generation-bound combat
+snapshots; pure evaluation returns expiring intents; one guarded input owner
+arbitrates combat and Broker. Lead owns native/session/application integration,
+shared wiring/settings, live observation, final checks, documentation and Git.
+
+- `combat_fields` (gpt-6.1-sol): offline read-only research of native reflection,
+  installed build metadata and existing bounded reader interfaces. No owned files.
+  Return candidate actor/lifetime/target/hostility/context fields with provenance,
+  concrete bounded discovery steps and unresolved contracts. No live game reads,
+  inputs, asset copies in Git, edits, Git operations or nested delegation. Stop
+  at report; lead is the only live operator.
+- `combat_rules` (gpt-6.1-sol): owns new src/combat.rs only, no manifests/wiring.
+  Implement bounded pure observation/range/config/rule/intent types and evaluator
+  against the SPEC contract, with synthetic tests and supplied-clock semantics.
+  Mandatory shared names: Snapshot, Entity, EntityKey, Config, Rule, Action,
+  ActionKind, Intent, Evaluation and Evaluator. Optional/unproven evidence must
+  suppress dependent actions. Snapshot binds process/build/session/world/owner,
+  capture interval and per-field validity; intent retains dependencies/expiry.
+  Send public interface sketch to lead before filling implementation. No desktop,
+  live reads, settings/application/native edits, Git or nested delegation. Stop
+  at tested module and report; lead reviews interfaces before integration.
+- `combat_input` (gpt-6.1-sol): owns new src/combat_input.rs and new
+  src/combat_input_linux.rs / src/combat_input_windows.rs only. Prerequisite:
+  approved src/combat.rs public contracts. Implement exclusive RAII input leases
+  (Broker/Combat), foreground process guards, bounded input primitives and a
+  watchdog runtime receiving fresh configuration/snapshot/intent updates, explicit
+  foreground hotkey arming, Stop and fault cleanup. No live-game inputs; use
+  synthetic/isolated receiver tests only. Lead owns Broker integration, module
+  wiring and UI. Stop at tested backend with honest capability limitations; no
+  Git operations or nested delegation.
+
+Follow-up `combat_fields` owns new src/combat_memory.rs only after its offline
+research report. Implement a bounded pure current-world PawnList snapshot parser
+against lead-proven reflection layout and class/schema callbacks; return raw
+NPC/health/position/target-candidate observations with explicit unknown hostility
+and eligibility. Synthetic corrupt/partial/mutation tests required. No native,
+session, module wiring, live operations, Git or nested workers. Lead supplies
+read-only callbacks and validates every reflected class before decoding it.
+
+Further `combat_fields` follow-up owns new src/combat_relationship.rs: implement
+the exact-build restricted native hostility branch established by offline
+disassembly, with bounded indexed-tree reads and revalidation of every dependency.
+Reject unsupported components/contexts rather than approximating relationships.
+Use synthetic fixtures; lead alone performs paired live reads and integration.
+
+Follow-up `combat_rules` owns new src/combat_view.rs plus its existing combat.rs
+only: responsive Combat Observe/Dry-run/configuration/status surface against the
+approved Config/Snapshot/Evaluator and input Runtime APIs. No application/settings
+or module wiring edits. Lead integrates saving, reader enabling and Broker input
+ownership. Synthetic UI tests only; no live operations, Git or nested workers.
+
+`combat_spec_review` (gpt-6.1-sol) returns for read-only integration review of
+the current combat modules, native/session bridge, settings and Broker ownership.
+No owned files or live operations. Report concrete correctness/acceptance gaps;
+lead fixes findings and retains all unresolved live/action gates. No Git or
+nested delegation; stop at review report.
+
+Additional read-only `combat_spec_review` research examines native input-context
+gates (chat/menu/gameplay) and player-input/ability readiness expressions in the
+installed exact build. No live reads, inputs or owned files. Return bounded
+read-only decoder contracts only when established from metadata/code evidence.
+
+`combat_input` follow-up owns new src/combat_abilities.rs only: bounded pure
+read-only capture of the two user-confirmed tray abilities, loaded definitions,
+cooldown/resource/range facts and input-context observations. Shared output is
+raw proven facts, never permission to dispatch. Reject alternate/shared/unknown
+contexts. Lead supplies reflected schema checks, configuration/action proof wiring
+and paired live validation. Synthetic mutation/bounds/cooldown tests required;
+no live reads, game inputs, Git, shared wiring edits or nested workers.
+
+`combat_fields` follow-up owns new src/combat_dispatch.rs only: bounded per-press
+revalidation of selected process/pawn/target identity, chat/menu context, native
+hostility/targetability, exact 2/3 bindings, cooldown/resources and geometric range
+through the shared read-only memory interface. No second background sampler.
+Lead owns Binding/EntityKey lifetime fields and backend wiring. Synthetic guard
+tests; no live reads/inputs, Git, existing-file edits or nested workers.
+
+User supplied Paradox Reaper and requested ability key 2 Birds' Blitz and key 3
+Gravity Well whenever off cooldown. Paired user chat observations established
+the native chat gate changes 0 -> 1 -> 0 while uiMode remains GAME; both gates
+are required. Live loaded definitions independently matched both exact slot
+names and 2500 game-unit declared range. No cast acceptance is claimed yet.
+
+Provisional C0 limits for this cooldown-driven ability slice, before acceptance:
+capture deadline/skew 200 ms, field/snapshot age 500 ms, intent TTL 100 ms, one
+pending/active action, Stop reaction target 100 ms for supported tap primitives.
+These do not establish suitability for reactive block/dodge cues or holds.
+
+Implemented the selected two-ability workflow: one bounded NPC sampler,
+independently decoded native hostility/targetability, exact loaded tray names,
+normal cooldown/resource facts, typed rules, separate dry-run/execution epochs,
+guarded paired taps and Combat UI. Binding includes pawn and context generation;
+target keys include native 64-bit ID, object-table index and actor address.
+Addresses remain internal. The `--combat` local test starts observation with the
+requested rules prepared and all input disarmed. Generic attack, block, dodge,
+other loadouts and passive line of sight remain unsupported.
+
+The per-press guard rereads actual bindings, player/target identity and positive
+health, relationships, costs/cooldowns, chat/menu/locks and 3D distance. A mailbox
+authorization epoch cancels a dispatch when selection/configuration changes
+during revalidation. Local Combat stop leaves Broker work alone; Emergency Stop
+cancels both. Per-press read-only validation passed against an eligible live
+hostile target in 29 ms without input. The user's manual test changed both native
+activation timestamps; Gravity Well was observed cooling and returning to ready.
+Birds' Blitz's shorter countdown ended before the capture window, so a complete
+countdown is not claimed. No automated live casts have been sent during development.
+
+Independent review found dry-run trigger consumption, tap-duration ambiguity,
+in-flight authorization invalidation, fresh-health and unsupported-predicate
+gaps. Lead corrected these with separate execution state, explicit instantaneous
+taps, an atomic epoch checked before pressing, fresh health and a TargetHostile
+restriction for this profile. Relevant regression checks pass.
+
+Validation before installation: workspace and headless Rust checks, strict Linux
+and Windows all-target Clippy, isolated Xvfb keyboard/mouse pairs, 58 combat tests
+under a fresh private Wine desktop, release build and all 12 installer tests.
+Managed X11 startup/relaunch passed. Final counts/install evidence are recorded
+after the local deployment below. Windows native game and full combat C4
+acceptance remain open; no publication is authorized by this task.
+
+Local test deployment completed. Core commit: 28bfd1c. The release binary was
+installed with the ownership-aware local upgrader and verified byte-for-byte
+(SHA-256 71c52027c3009dc4f09ad49c799cb5aa5ec46c741b6735c9b4c6662e0d253745).
+The old companion closed through its WM_DELETE_WINDOW protocol; DWM did not
+honor the generic close request. Existing preferences were preserved, a private
+pre-combat backup was created, and imported maps/token storage were untouched.
+The installed app is running with --combat, the two requested rules prepared,
+and input initially disarmed. Its visible window has the exact stable class,
+normal type and override_redirect=false after startup. The first attribute
+query raced initialization; the settled properties passed validation.
+
+Final validation: 378 workspace tests passed / 7 opt-in ignored, 249 headless
+tests passed, strict all-target Clippy passed on Linux and Windows GNU, formatting
+and diff checks passed, debug/workspace and release builds passed, isolated Linux
+tap tests passed (8), and 58 combat tests passed in isolated Wine including the
+Windows keyboard/mouse receiver. All 12 installer tests and two managed X11
+startup/relaunch checks passed. The final read-only dispatch check passed in
+29 ms. No automated gameplay input was sent by the lead. Actual armed cast/hit
+acceptance is the user's local test; held/generic combat and native Windows
+live-game acceptance remain incomplete. Published releases are unchanged.
+
 ### Combat specification redesign (2026-12-10)
 
 Authorized phase: specification/planning only. The user clarified that actions

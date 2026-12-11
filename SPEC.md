@@ -10,9 +10,10 @@ remain incomplete. See
 [live map evidence](docs/live-map-preview.md).
 Requirements below remain acceptance targets; no phase is fully complete.
 
-December 10 redesign: nearby-monster observation and configurable automatic
-combat inputs are specified below. Neither capability is implemented or live
-validated. This revision changes planning only; existing releases are unchanged.
+December 10 work now includes experimental NPC observations, native relationships,
+ability cooldown/resource observations and a guarded combat executor. The local
+test profile targets key 2 Birds' Blitz and key 3 Gravity Well. Full combat and
+cross-platform live acceptance remain open; released packages are unchanged.
 
 ## Objective
 
@@ -46,8 +47,9 @@ earlier blanket exclusion of gameplay automation only for the combat inputs
 defined below. Combat does not use injection or game-memory writes. The existing
 Broker search investigation retains its separate constraints. Purchases, sales,
 cancellations, unrelated automation and automatic system security changes remain
-outside scope. This redesign authorizes specification work, not implementation,
-installation, live input experiments or publication.
+outside scope. The user's follow-up authorizes implementing the workflow and
+local deployment for testing, including the specified 2/3 ability profile.
+Publication remains separate.
 
 ## Architecture
 
@@ -426,6 +428,14 @@ Give range-entry/exit thresholds hysteresis and configurable dwell time to avoid
 boundary chatter. A wider exit threshold may retain a display/rule latch; it
 must never authorize input beyond the action's hard range limit. Apply a measured
 position uncertainty margin and recheck range immediately before dispatch.
+
+The user-scoped local ability test requests ordinary key 2/3 casts against the
+current native hostile/targetable NPC within each loaded definition's declared
+range. It rechecks 3D geometry, cooldowns, costs, bindings and input context before
+every press. Passive line of sight and final client/server cast acceptance are
+not established by that geometric check. Label these as cast attempts, keep
+outcome unknown without corroborating game evidence, and do not extend this
+limited test to reactive defense, automatic targeting or general combat support.
 
 ### Rules and action contracts
 

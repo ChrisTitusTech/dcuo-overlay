@@ -21,10 +21,11 @@ The resumed live slice adds automatic on-demand imports for installed areas
 map/marker movement; other indoor routes, quantitative accuracy and floors remain
 open. See the updated [live map evidence](docs/live-map-preview.md).
 
-The December 10 redesign adds the nearby-monster and automatic-combat track
-below as the next proposed feature direction. This is a planning-only revision;
-monster readers, combat rules and combat execution are not implemented. Existing
-phase acceptance gaps remain open and released packages are unchanged.
+The December 10 redesign adds the nearby-monster and automatic-combat track.
+The user subsequently authorized implementation and local test deployment.
+Experimental observations, rules and guarded input infrastructure now exist;
+the selected first live profile is key 2 Birds' Blitz and key 3 Gravity Well.
+Existing phase acceptance gaps remain open and released packages are unchanged.
 
 ## Development worker execution
 
@@ -259,9 +260,10 @@ The user selected automatic attack, block, dodge and ability inputs driven by
 nearby monsters and game state. SPEC.md defines the observation, range, rules,
 intent and execution contracts. This track takes priority over selecting other
 optional combat analytics, without asserting that existing release/live gates
-are complete. Stop this request after the reviewed specification and local
-planning commit. C0-C4 are future execution stages, not authorization to start
-implementation, game experiments, installation or publication now.
+are complete. The initial specification-only stop was superseded by the user's
+full-workflow/local-deployment request and explicit 2/3 ability test. C0-C4 retain
+their evidence gates. Local test installation does not complete C4 or authorize
+publication; unsupported actions remain disabled.
 
 ### C0: Field feasibility and evidence contracts
 

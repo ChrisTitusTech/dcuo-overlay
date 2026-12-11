@@ -27,6 +27,7 @@ pub struct Settings {
     pub auto_reconnect: bool,
     pub show_ground_spawns: bool,
     pub poll_ms: u64,
+    pub combat: crate::combat::Config,
 }
 
 impl Default for Settings {
@@ -43,12 +44,14 @@ impl Default for Settings {
             auto_reconnect: false,
             show_ground_spawns: false,
             poll_ms: 250,
+            combat: crate::combat::Config::default(),
         }
     }
 }
 
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
+        self.combat.validate()?;
         if !matches!(self.feat_faction.as_str(), "" | "Hero" | "Villain") {
             return Err("Choose All, Hero or Villain for the feat faction filter.".into());
         }
@@ -97,6 +100,21 @@ impl Settings {
     pub fn save(&self) -> Result<(), String> {
         let path = config_path().ok_or("The configuration directory is unavailable.")?;
         self.save_path(&path)
+    }
+
+    /// Persist only the Combat editor, preserving unapplied preferences.
+    pub fn save_combat(config: &crate::combat::Config) -> Result<(), String> {
+        let path = config_path().ok_or("The configuration directory is unavailable.")?;
+        Self::save_combat_path(&path, config)
+    }
+    fn save_combat_path(path: &Path, config: &crate::combat::Config) -> Result<(), String> {
+        config.validate()?;
+        let (mut saved, warning) = load_path(path);
+        if let Some(warning) = warning {
+            return Err(warning);
+        }
+        saved.combat = config.clone();
+        saved.save_path(path)
     }
 
     /// Persist only this immediate Map control, leaving unapplied settings alone.
@@ -337,6 +355,31 @@ mod tests {
         );
     }
 
+    #[test]
+    fn combat_preferences_preserve_other_values_and_reject_invalid_edits() {
+        let dir = TempDir::new();
+        let saved = Settings {
+            show_ground_spawns: true,
+            world: "4".into(),
+            ..Settings::default()
+        };
+        saved.save_path(&dir.path()).unwrap();
+        let mut combat = crate::combat::Config {
+            enabled: true,
+            display_radius: 1234.0,
+            ..Default::default()
+        };
+        Settings::save_combat_path(&dir.path(), &combat).unwrap();
+        let (loaded, warning) = load_path(&dir.path());
+        assert!(warning.is_none());
+        assert_eq!(loaded.combat, combat);
+        assert_eq!(loaded.world, saved.world);
+        assert!(loaded.show_ground_spawns);
+        let before = fs::read(dir.path()).unwrap();
+        combat.freshness_ms = 0;
+        assert!(Settings::save_combat_path(&dir.path(), &combat).is_err());
+        assert_eq!(fs::read(dir.path()).unwrap(), before);
+    }
     #[test]
     fn faction_filter_round_trip_preserves_unrelated_settings_and_rejects_invalid() {
         let dir = TempDir::new();

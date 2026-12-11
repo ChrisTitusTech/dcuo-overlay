@@ -29,6 +29,7 @@ type SetupError = Box<dyn std::error::Error + Send + Sync>;
 const HELP: &str = "DCUO Companion - native companion window
 Usage: dcuo-companion [--smoke-seconds SECONDS] [--position X Y]
        [--pid PID] [--reference-stdin] [--world ID] [--api-base URL]
+       [--combat]
 
   --smoke-seconds SECONDS  Close after 1..3600 seconds.
   --position X Y          Initial physical-pixel window placement hint.
@@ -36,6 +37,7 @@ Usage: dcuo-companion [--smoke-seconds SECONDS] [--position X Y]
   --reference-stdin       Read an exact reference name from stdin (64 characters).
   --world ID              Reference world ID (saved preference, otherwise 2).
   --api-base URL          Reference service (saved preference, otherwise https://dcuo.bot/api).
+  --combat                Open the 2/3 ability test profile; input starts disarmed.
   --help                  Show help.
 ";
 
@@ -114,6 +116,7 @@ fn repaint_delay(
 }
 
 struct Options {
+    combat: bool,
     smoke: Option<Duration>,
     position: Option<(i32, i32)>,
     pid: Option<i32>,
@@ -126,6 +129,7 @@ struct Options {
 impl Default for Options {
     fn default() -> Self {
         Self {
+            combat: false,
             smoke: None,
             position: None,
             pid: None,
@@ -145,6 +149,7 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Option<Option
     let mut base_seen = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--combat" if !options.combat => options.combat = true,
             "--help" | "-h" => return Ok(None),
             "--smoke-seconds" if options.smoke.is_none() => {
                 let seconds = args
@@ -333,6 +338,7 @@ fn prepare_windows_window(
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
+    Combat,
     WikiItems,
     Character,
     Broker,
@@ -363,6 +369,7 @@ struct Probe {
     faction_reference_id: Option<String>,
     feats: crate::feat_loader::Loader,
     broker: crate::broker_view::BrokerView,
+    combat: crate::combat_view::CombatView,
     broker_owner: Option<(i32, u64, usize, u64)>,
     initialized: bool,
     detected_map_source_for: Option<(i32, u64)>,
@@ -401,6 +408,9 @@ impl Probe {
             map.load_saved_catalog();
         }
         let mut controller = Controller::new();
+        if options.smoke.is_some() && options.pid.is_none() {
+            controller.disable_startup_connection();
+        }
         controller.set_auto_reconnect(preferences.auto_reconnect);
         controller.set_ground_spawns_enabled(preferences.show_ground_spawns);
         if let Some(pid) = options.pid {
@@ -410,6 +420,13 @@ impl Probe {
             controller.lookup_reference(&preferences.api_base, &name, &preferences.world);
         }
         let startup_scan = !name.is_empty() && options.pid.is_some();
+        let mut combat = crate::combat_view::CombatView::new(
+            preferences.combat.clone(),
+            options.smoke.is_none(),
+        );
+        if options.combat {
+            combat.prepare_requested_abilities();
+        }
         let mut character = crate::character_view::CharacterView::default();
         character.faction = preferences.feat_faction.clone();
         Self {
@@ -421,8 +438,13 @@ impl Probe {
             world: preferences.world.clone(),
             base: preferences.api_base.clone(),
             scale: preferences.ui_scale,
-            tab: Tab::Character,
+            tab: if options.combat {
+                Tab::Combat
+            } else {
+                Tab::Character
+            },
             broker: crate::broker_view::BrokerView::default(),
+            combat,
             broker_owner: None,
             settings: false,
             about: false,
@@ -465,6 +487,7 @@ impl Probe {
         };
     }
     fn save_preferences(&mut self) {
+        self.preferences.combat = self.combat.config().clone();
         self.controller
             .set_ground_spawns_enabled(self.preferences.show_ground_spawns);
         self.preferences.api_base = self.base.clone();
@@ -574,10 +597,23 @@ impl eframe::App for Probe {
         }
         self.controller
             .set_feats_enabled(matches!(self.tab, Tab::Character));
+        self.controller
+            .set_combat_enabled(self.combat.config().enabled);
         // One Broker reader and input lifecycle serve every companion tab.
         self.controller
             .set_broker_enabled(self.broker.needs_reads(self.tab == Tab::Broker));
         self.controller.poll();
+        let combat_snapshot = self
+            .controller
+            .view()
+            .native
+            .as_ref()
+            .and_then(|sample| sample.combat.clone());
+        self.combat.poll(
+            ctx,
+            combat_snapshot.as_deref(),
+            !self.controller.view().connected || self.controller.view().paused,
+        );
         let view = self.controller.view();
         // Broker has its own observation age. Brief physics gaps must not
         // tear down its OCR/key listener; a changed session still clears it.
@@ -705,7 +741,7 @@ impl Probe {
     fn draw(&mut self, ui: &mut egui::Ui, view: &crate::session::View) {
         egui::Frame::central_panel(ui.style()).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
-            egui::ScrollArea::vertical().id_salt(match self.tab { Tab::WikiItems => "wiki-items-page", Tab::Broker => "broker-page", Tab::Map => "map-page", Tab::Character => "character-page", Tab::Diagnostics => "diagnostics-page" }).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt(match self.tab { Tab::Combat => "combat-page", Tab::WikiItems => "wiki-items-page", Tab::Broker => "broker-page", Tab::Map => "map-page", Tab::Character => "character-page", Tab::Diagnostics => "diagnostics-page" }).show(ui, |ui| {
                 if self.tab == Tab::Diagnostics {
                     ui.heading(TITLE);
                     ui.label(egui::RichText::new("READ-ONLY VERIFICATION").color(egui::Color32::from_rgb(120, 195, 235)));
@@ -729,14 +765,31 @@ impl Probe {
                 }
                 ui.separator();
                 ui.horizontal_wrapped(|ui| {
-                    for (tab, label) in [(Tab::Character, "Character"), (Tab::Map, "Map"), (Tab::Broker, "Broker"), (Tab::WikiItems, "Wiki items"), (Tab::Diagnostics, "Diagnostics")] { ui.selectable_value(&mut self.tab, tab, label); }
+                    for (tab, label) in [(Tab::Character, "Character"), (Tab::Map, "Map"), (Tab::Combat, "Combat"), (Tab::Broker, "Broker"), (Tab::WikiItems, "Wiki items"), (Tab::Diagnostics, "Diagnostics")] { ui.selectable_value(&mut self.tab, tab, label); }
                     ui.toggle_value(&mut self.show_log, "Log");
                     if ui.button("Settings").clicked() { self.settings = !self.settings; }
                     if ui.button("About").clicked() { self.about = !self.about; }
                     if ui.button("Quit").clicked() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close); }
                 });
                 ui.add_space(4.0);
+                let combat_status = self.combat.status();
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(format!("Combat: {:?}", combat_status.state)).on_hover_text(&combat_status.reason);
+                    if ui.button("Stop game inputs").clicked() { crate::combat_input::emergency_stop(); self.combat.stop(); self.broker.clear(); }
+                });
                 match self.tab {
+                    Tab::Combat => {
+                        ui.label(view.native.as_ref().map(|s| s.combat_status.as_str()).unwrap_or("Connect to the supported game build for NPC observations"));
+                        self.combat.show(ui, view.native.as_ref().and_then(|sample| sample.combat.as_deref()));
+                        if let Some(config) = self.combat.take_save() {
+                            self.preferences.combat = config.clone();
+                            self.controller.set_combat_enabled(config.enabled);
+                            self.preference_status = if self.smoke.is_some() { "Smoke mode: combat preferences not saved".into() } else {
+                                match Settings::save_combat(&config) { Ok(()) => "Combat preferences saved".into(), Err(error) => error }
+                            };
+                        }
+                        ui.small(&self.preference_status);
+                    },
                     Tab::WikiItems => self.wiki.show(ui, view, &mut self.controller),
                     Tab::Character => {
                         ui.horizontal_wrapped(|ui| {
@@ -818,6 +871,7 @@ impl Probe {
                     if ui.button("Apply and save preferences").clicked() { self.save_preferences(); }
                     if ui.button("Reset preferences to defaults").clicked() {
                         self.preferences = Settings::default();
+                        self.combat = crate::combat_view::CombatView::new(self.preferences.combat.clone(), self.smoke.is_none());
                         self.character.faction = self.preferences.feat_faction.clone();
                         self.base = self.preferences.api_base.clone();
                         self.world = self.preferences.world.clone();
@@ -1128,7 +1182,13 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.set_zoom_factor(scale);
             for view in &states {
-                for tab in [Tab::Character, Tab::Map, Tab::Broker, Tab::Diagnostics] {
+                for tab in [
+                    Tab::Character,
+                    Tab::Map,
+                    Tab::Combat,
+                    Tab::Broker,
+                    Tab::Diagnostics,
+                ] {
                     app.tab = tab;
                     let mut output = ctx.run_ui(
                         egui::RawInput {

@@ -15,6 +15,11 @@ MHDT0107 indoor area. Current-character identity, quantitative indoor accuracy, 
 profiles and full release acceptance remain incomplete. See
 [live map evidence](docs/live-map-preview.md).
 
+The local experimental Combat tab adds nearby NPC observations and a guarded
+key 2 Birds' Blitz / key 3 Gravity Well cooldown profile. Start with
+`dcuo-companion --combat`; automatic input starts disarmed. See
+[combat test controls, evidence and limits](docs/combat.md).
+
 The Broker tab compares your observed listings with other sellers' asking prices.
 Keep the companion's Broker tab selected, open My Wares in game, then browse or
 search for competing items. Observations remain visible for 15 minutes, with ages
