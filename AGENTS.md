@@ -9,7 +9,11 @@
   testable interfaces. The user explicitly authorized an in-process Broker search
   extension on 2026-10-16; implementation requires proven build, call arguments,
   object lifetime and execution-thread contracts. All existing readers remain
-  read-only. Purchases, sales, cancellations and other automation remain out of scope.
+  read-only. The December 10 combat specification adds configurable automatic
+  attack, block, dodge and ability inputs through a separate guarded desktop
+  executor as a design target; it does not establish implementation or live
+  acceptance. Purchases, sales, cancellations and unrelated automation remain
+  out of scope.
 - Reject unsupported game builds and ambiguous profiles rather than guessing.
 - Track validity and API comparison per field. Never label all memory verified
   because character identity matched.

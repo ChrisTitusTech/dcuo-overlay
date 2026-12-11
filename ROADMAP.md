@@ -21,6 +21,11 @@ The resumed live slice adds automatic on-demand imports for installed areas
 map/marker movement; other indoor routes, quantitative accuracy and floors remain
 open. See the updated [live map evidence](docs/live-map-preview.md).
 
+The December 10 redesign adds the nearby-monster and automatic-combat track
+below as the next proposed feature direction. This is a planning-only revision;
+monster readers, combat rules and combat execution are not implemented. Existing
+phase acceptance gaps remain open and released packages are unchanged.
+
 ## Development worker execution
 
 Use extra `gpt-6.1-sol` workers when a phase has independent work that benefits
@@ -49,6 +54,7 @@ Concurrent checks must not modify the same generated files or output directories
 | 4A/4B: Application | Character presentation; map catalog/projection/view; settings/diagnostics/accessibility | Assign separate modules after session and map contracts stabilize. Lead integrates shared controls, cancellation, session invalidation, and background lifecycle before full live acceptance. |
 | 5: Hardening | Packaging/help; map coverage and asset-permission audit; independent diagnostics/regression review | Lead runs integrated release gates and live smoke tests, records remaining gaps, and handles any explicitly authorized publication. |
 | 6: Optional features | Separately selected analytics or quality-of-life features and replay tests | Confirm feature priorities and event contracts first. Lead owns shared ingestion, deduplication, and session boundaries. |
+| C0-C4: Combat | Offline field/lifetime research; pure range/rule evaluation; isolated input backend validation; independent review | Follow the combat gates below. Lead owns shared observation/intent contracts, one live operator, integration and plan/status. No implementation or live input belongs to this specification revision. |
 
 Choose only the assignments needed for the current phase, and divide tests from
 implementation only when their contracts and files are independent. A worker may
@@ -246,6 +252,93 @@ helper separately according to available sources.
 Exit: recorded encounters reproduce expected totals and duration, source overlap
 does not double count events, and log rotation/session changes are handled.
 Estimates remain labeled. Group metrics and other unproven sources remain deferred.
+
+## Nearby-monster and automatic-combat track (planned)
+
+The user selected automatic attack, block, dodge and ability inputs driven by
+nearby monsters and game state. SPEC.md defines the observation, range, rules,
+intent and execution contracts. This track takes priority over selecting other
+optional combat analytics, without asserting that existing release/live gates
+are complete. Stop this request after the reviewed specification and local
+planning commit. C0-C4 are future execution stages, not authorization to start
+implementation, game experiments, installation or publication now.
+
+### C0: Field feasibility and evidence contracts
+
+Inventory the exact-build current-world actor source, lifetime identity,
+hostility/classification, current target and player gameplay/input-context fields.
+Separate mandatory observation fields from optional health, combat cues,
+cooldowns and action eligibility. Define supported coordinate units/frames and
+range policies. Establish numeric scan, capture/skew, freshness, reaction,
+stop/release and overhead budgets before acceptance measurements. The existing
+250 ms reader and one-shot Broker input are starting points, not proven backends.
+
+Exit: reviewed sanitized evidence describes each field and its transitions,
+including unsupported fields. Read-only live experiments, when authorized, must
+distinguish friendly/hostile NPCs, pets, props and dead/despawned actors across
+target changes, address reuse, loading and restart. Define versioned observation
+and intent contracts and synthetic fixtures before assigning dependent work.
+Missing evidence blocks its dependent feature, not independent observation work.
+
+### C1: Bounded monster observations and range
+
+Integrate monster discovery through the existing single session worker with
+per-field age/validity, lifetime keys, coverage and cancellation. Add the Combat
+Observe surface, configurable proximity radius and independently gated action
+range. Optional map markers reuse proven map context; map import is not a
+prerequisite for independent world-space proximity. Keep historical spawn caches
+separate and keep combat inputs disabled.
+
+Exit: synthetic bounds/corruption, identity reuse, partial-scan, mixed-generation
+and coordinate/range boundary checks pass. Paired live evidence proves the
+displayed monsters and distances on each supported build/platform, including
+vertical separation, floors, walls, despawn and zone changes. Incomplete discovery
+is visible and cannot prove absence. Record performance against C0 budgets.
+
+### C2: Pure rules and dry run
+
+Implement bounded declarative rules, three-valued predicates, per-action contracts,
+deterministic priorities, hysteresis, retrigger intervals and expiring intents.
+Expose configuration, proposed action, evidence and suppression/outcome reasons.
+Default all rules disabled; no desktop input in this stage.
+
+Exit: replay tests prove unknown/stale data, target switches, incomplete coverage,
+simultaneous defense/offense, boundary oscillation and superseded intents cannot
+produce invalid actions or repeated backlogs. Review disabled/example rules
+against their real field prerequisites. Dry run on authorized paired live
+observations meets measured timing budgets; no cast/telegraph is inferred from
+sparse resource changes.
+
+### C3: Guarded desktop execution in isolation
+
+Add exclusive input coordination across combat and Broker plus platform adapters
+for configured taps, bounded holds and dodge chords. Include foreground/process/
+build/context guards, owned-key tracking, independent watchdog/Stop, cancellation,
+partial-send cleanup and deliberate rearming. Do not dispatch to the game yet.
+
+Exit: pure guard tests and isolated Linux X11/Windows receiver tests prove each
+supported action primitive, physical-key conflict handling, Broker exclusion,
+focus changes, blocked-reader behavior, expiry and release on cancellation/fault.
+Measure Stop/release latency and establish process-failure cleanup for held
+actions. Unsupported backends/actions stay disabled. Complete independent review
+before live-input acceptance; existing text hotkey tests are insufficient.
+
+### C4: Bounded live acceptance, then packaging
+
+With separate authorization for live input, use one operator and an explicitly
+armed test profile. Prove each configured attack, block, dodge and ability against
+the actual target/loadout, range, obstruction, readiness and context contracts.
+Exercise manual intervention, chat/menu/Broker, focus loss, emergency Stop,
+death/respawn, loading, reconnect, binding/config changes and sustained overhead.
+
+Exit: record OS delivery separately from observed game execution and unknown
+outcomes; no runaway repeats, stale-target actions or stuck owned keys. Every
+enabled action meets C0 budgets with per-build/backend evidence. Observation can
+ship independently if execution remains unsupported, labeled accordingly. Run
+relevant full Rust/build/lint/test and packaging gates after implementation;
+install, publish or release only when separately authorized. Rollback disables
+execution first, releases owned inputs, and retains compatible user configuration
+without restoring armed state.
 
 ## Validation and rollback throughout
 

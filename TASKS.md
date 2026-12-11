@@ -14,6 +14,11 @@ slice added optional restart recovery, API cache/backoff, cancellable imports, p
 calibration evidence, preference reset, and user-local install/rollback. See
 [offline hardening evidence](docs/offline-hardening.md).
 
+December 10 next feature direction: nearby-monster observation, range evaluation
+and configurable automatic attack/block/dodge/ability inputs. Specification and
+planning work is recorded below; combat implementation and live acceptance have
+not started. Existing releases and phase acceptance status remain unchanged.
+
 ## Planning
 
 - [x] Inspect the existing API contract and cache behavior.
@@ -23,10 +28,59 @@ calibration evidence, preference reset, and user-local install/rollback. See
 - [x] Define application shell, current-character workflow, and Map-tab requirements.
 - [x] Include both open-world and indoor/instance maps in first-release scope.
 - [x] Define explicit `gpt-6.1-sol` worker assignments, ownership, and integration gates.
+- [x] Specify nearby monsters, action range and configurable automatic combat inputs.
 - [ ] Resolve remaining desktop/launcher details and initial feature priorities.
 - [ ] Select a project license before application code is distributed.
 
 ## Worker coordination
+
+### Combat specification redesign (2026-12-10)
+
+Authorized phase: specification/planning only. The user clarified that actions
+mean configurable automatic attack, block, dodge and ability inputs. No current
+request authorizes implementation, live experiments, installation or publication.
+
+- `combat_spec_review`, explicitly selected `gpt-6.1-sol`: read-only analysis of
+  existing native/session/Broker input contracts and combat design risks. No owned
+  files. Prerequisites: current SPEC/ROADMAP, AGENTS conventions and user action
+  choice. Shared proposed interface: one read-only session -> coherent combat
+  observation -> pure range/rule evaluator -> expiring intent -> guarded desktop
+  executor. Required evidence: file-grounded reuse/limitations, validity/range/
+  action hazards and acceptance gates. Stop at report; no edits, live reads,
+  desktop input, Git operations or nested workers.
+- Lead owns SPEC.md, ROADMAP.md, TASKS.md and the narrow scope clarification in
+  AGENTS.md, document consistency checks, final review and the local commit.
+
+Worker completed its read-only report: current native samples do not establish
+monsters, hostility, targets, cooldowns or cues. Broker one-shot text input does
+not establish combat holds/chords, input arbitration or fault cleanup. Lead
+incorporated explicit lifetime/coverage, range-versus-eligibility, target binding,
+three-valued rules, input ownership, release/Stop and per-platform evidence gates.
+
+Planning acceptance and future tasks:
+
+- [x] Define bounded monster observations, per-field freshness and scan coverage.
+- [x] Separate proximity from validated action range, obstruction and targetability.
+- [x] Define configurable actions/rules, dry run, expiry and deterministic arbitration.
+- [x] Define default-disabled execution, rearm, input ownership and stop/cleanup.
+- [x] Map C0-C4 prerequisites, offline checks and live acceptance into ROADMAP.md.
+- [x] Finish final documentation consistency review and record validation evidence.
+- [ ] C0: Prove exact-build actor/lifetime, hostility, target/context and action fields;
+  establish numeric budgets before acceptance measurements.
+- [ ] C1: Implement and prove bounded nearby-monster observation and world-space range.
+- [ ] C2: Implement pure rules, replay fixtures and visible dry-run decisions.
+- [ ] C3: Prove guarded taps/holds/chords, Broker exclusion and stop/release in isolation.
+- [ ] C4: Obtain separate live-input authorization and validate each enabled action
+  on the actual game/build/backend before packaging or publication.
+
+Stop for this request: reviewed planning documents and a local coherent commit.
+No combat capability is complete merely because the design is documented.
+
+Validation: `git diff --check` passed. All four changed documents passed ASCII,
+final-newline, balanced-fence and local-link checks; C0-C4 roadmap sections map to
+pending tasks. The same gpt-6.1-sol worker independently reviewed the final diff
+and found no actionable issues. Rust/build/runtime checks were not run for this
+documentation-only change. No implementation or live-game acceptance is claimed.
 
 ### Offline recovery and local packaging (2026-10-14)
 

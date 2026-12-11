@@ -10,12 +10,21 @@ remain incomplete. See
 [live map evidence](docs/live-map-preview.md).
 Requirements below remain acceptance targets; no phase is fully complete.
 
+December 10 redesign: nearby-monster observation and configurable automatic
+combat inputs are specified below. Neither capability is implemented or live
+validated. This revision changes planning only; existing releases are unchanged.
+
 ## Objective
 
 Build a native Linux Rust companion application that displays useful DCUO
 information in a managed window on a separate monitor from the game running under
 Wine/Proton. Read live game state externally and use dcuobot-api to corroborate
 fields that have equivalent API representations.
+
+Extend the companion with a Combat surface that reads nearby monsters, evaluates
+their range and current combat conditions, and can send configured attack,
+block, dodge and ability inputs through ordinary desktop controls. Keep game
+observation read-only and execution separately testable and explicitly enabled.
 
 ## Initial scope
 
@@ -32,9 +41,13 @@ fields that have equivalent API representations.
   floor-support status rather than claiming universal live alignment.
 - Handle loading, character switching, game exit, restart, and API outages.
 
-Memory access is read-only. Injection, game-memory writes, gameplay automation outside
-the explicitly authorized Broker search action,
-and automatic system security changes are outside the proposed scope.
+Memory access remains read-only. The December 10 combat design supersedes the
+earlier blanket exclusion of gameplay automation only for the combat inputs
+defined below. Combat does not use injection or game-memory writes. The existing
+Broker search investigation retains its separate constraints. Purchases, sales,
+cancellations, unrelated automation and automatic system security changes remain
+outside scope. This redesign authorizes specification work, not implementation,
+installation, live input experiments or publication.
 
 ## Architecture
 
@@ -49,6 +62,9 @@ workspace crates only when boundaries or testing needs justify it.
 | API client | Typed character/reference responses, caching, retries, rate limiting |
 | Validation | Per-field comparison, freshness, identity binding, provenance |
 | State and events | Timestamped observations, lifecycle transitions, replay fixtures |
+| Combat observations | Bounded current-world monster discovery and independently valid player, target and combat fields |
+| Combat evaluator | Pure range checks, configurable rules, deterministic arbitration and expiring action intents |
+| Input coordinator and executor | Exclusive desktop-input ownership, dispatch guards, bounded taps/holds/chords and cancellation |
 | Map catalog and projection | Zone/instance/floor matching, map assets, calibrated coordinates, coverage |
 | Companion UI | Application shell, tabs, normal input, scaling, unavailable/stale states |
 | Local storage | Configuration, selected history, schema versioning |
@@ -116,6 +132,7 @@ switching tabs must not start duplicate readers or change the current character.
 | Persistent header | Current character/world when known, selected game session, connection state, and Refresh sessions / Connect / Disconnect controls |
 | Character tab (default) | Character identity, live resource values, proven stats, and per-field source/freshness/comparison states |
 | Map tab | Current area and floor, 2D map, live position marker, zoom/pan, follow, recenter, and clear location/support status |
+| Combat tab (planned) | Nearby monsters and range, rule configuration, observation/dry-run state, armed status, Stop and decision reasons |
 | Diagnostics tab | Build/profile compatibility, read health, last successful sample, API state, map/calibration version, actionable errors, and sanitized diagnostic export |
 | Settings | API URL/world fallback, UI scale/theme, bounded polling preferences, reconnect preference, map asset location, and validated reset-to-defaults |
 | Help / About / Quit | Setup and troubleshooting guidance, version/license/asset credits, and orderly shutdown |
@@ -323,6 +340,204 @@ Access failures must report the actual permission problem. Do not automatically
 change ptrace policy, assign broad capabilities, or run the whole UI as root.
 Any required access arrangement is a Phase 0 design decision.
 
+## Nearby monsters and automatic combat (December 10 redesign)
+
+### Capability and scope
+
+The user selected configurable automatic combat inputs: attack, block, dodge and
+abilities. The proposed loop is one shared read-only session reader -> coherent
+combat observation -> pure range/rule evaluation -> expiring intent -> guarded
+desktop executor -> newly observed outcome. Automatic execution starts disabled.
+Observation and dry-run modes must work without sending input.
+
+The current native sample contains experimental player position/resources and
+recognized ground spawns, not proven monsters, hostility, current target, combat
+cues, cooldowns or line of sight. The existing 250 ms sampling cadence and Broker
+text hotkey backend do not prove reaction speed or combat-input support. Establish
+each missing capability on the exact supported build before enabling its rules.
+An observed health change is not proof of a cast, damage source or enemy intent.
+
+Scope includes configured ordinary keyboard/mouse bindings, bounded holds and
+the short directional chord needed for a configured dodge. Initial targeted
+attacks and abilities use the player's proven current game target; sorting or
+selecting a row in the companion never changes that target. Automatic target
+acquisition, aim/facing control, navigation, chasing, rotations expressed as
+arbitrary scripts, and unattended farming are excluded from this design. A
+targetless defensive or area action requires its own validated action contract.
+
+### Combat observation contract
+
+Add a versioned combat observation to the existing selected-session pipeline.
+Do not start a second reader or reuse the historical ground-spawn cache for live
+combat. Separate optional monster discovery from collectible discovery so either
+feature can be disabled independently.
+
+| Record | Required information |
+| --- | --- |
+| Snapshot envelope | Process identity including creation time, exact build/profile version, session/character/world generation, sequence, capture start/end and expiry |
+| Player state | Proven owner identity and position; independently valid resources, alive/dead, combat state, current target, input context and action readiness as available |
+| Monster state | Session-local lifetime identity, world membership, NPC classification, hostility to the player, position, observation time and per-field validity; optional name, health, targetability and combat cues only when proven |
+| Enumeration coverage | Source and bounds, visited/accepted counts, scan interval, complete/partial/truncated/unavailable state and reason |
+
+Discover a bounded current-world actor source and prove its membership and
+lifetime semantics. An allocated object, class name or damageable prop alone
+does not establish a living hostile monster. Distinguish friendly/neutral NPCs,
+other players, pets, props, dead actors and unknown entities. Keep unknown
+classification visible in diagnostics but exclude it from hostile-action rules.
+Do not infer player hostility from a static faction label alone.
+
+An entity key must distinguish despawn and address/ID reuse within the session
+using proven lifetime evidence. Names and raw pointers are insufficient. Recheck
+owner, world, membership and identity around related reads; reject mixed captures
+and mark independently missing fields unavailable. Capture duration and per-field
+age count toward freshness; publishing a result must not reset its age. Rule
+dependencies must fit a measured maximum skew and deadline.
+
+Bound entries, pointer depth, string lengths, bytes/read, work/time per step and
+retained roster size. Publish scan limits and preserve UI/resource responsiveness.
+Discovery may be incremental, but actionable entities need fresh revalidation;
+an old sweep is not current combat evidence. A missing entity in a partial scan
+does not prove despawn, death or an empty area. Rules needing absence or exact
+counts require complete fresh coverage. Fresh proven individual sightings may
+support positive predicates despite partial discovery; show counts as lower
+bounds and suppress rules whose required coverage is missing.
+
+### Nearby and action range
+
+The user configures a discovery/display radius and a separate range policy per
+action. Prove coordinate axes, world units and player/entity positions in the
+same coordinate frame. Compute center-to-center 3D distance in world coordinates;
+show horizontal distance and vertical separation where useful. Until unit scale
+is proven, label values game units. Reject non-finite inputs, overflow, different
+world generations and incompatible coordinate frames. Screen/map pixels are not
+distance measurements. A calibrated map is needed for map markers, not for
+independently proven world-space distance.
+
+Use distinct states: within configured proximity, outside proximity, action
+range satisfied, and unknown. Proximity does not prove attackability, line of
+sight, facing, shared floor, path reachability or effective ability range. An
+action requires a proven native range/eligibility signal or a separately
+validated action-specific geometric policy including relevant vertical, target
+geometry, facing and obstruction constraints. If the required discriminator is
+unavailable, keep that action in dry run. Never attack through a wall or onto
+another floor merely because horizontal distance is small.
+
+Give range-entry/exit thresholds hysteresis and configurable dwell time to avoid
+boundary chatter. A wider exit threshold may retain a display/rule latch; it
+must never authorize input beyond the action's hard range limit. Apply a measured
+position uncertainty margin and recheck range immediately before dispatch.
+
+### Rules and action contracts
+
+Rules are bounded declarative configuration, with an enabled flag, name,
+priority, predicates, action, minimum interval, trigger/rearm policy and required
+observations. Missing, stale or unknown inputs produce unknown, which cannot
+authorize an action even when negated. The evaluator has no memory-reader,
+network or desktop side effects and is replayable with a supplied clock.
+
+Illustrative rules below are targets for configuration, not enabled defaults:
+
+| Condition | Proposed action | Additional evidence required |
+| --- | --- | --- |
+| Current target is a living hostile monster within the attack's validated range | Attack binding | Exact current-target match, targetability, eligible player/input state |
+| A proven incoming attack cue calls for blocking | Bounded block hold | Cue semantics, defensive eligibility, hold duration and release contract |
+| A proven hazard cue calls for evasion | One bounded dodge chord | Cue timing, configured direction, dodge readiness and safe key composition |
+| Configured player-health threshold or target condition is met | Configured ability binding | Correct ability/slot mapping, resources, readiness and target contract |
+
+Each action declares tap/hold/chord semantics, binding, maximum duration, minimum
+repeat interval, target requirements, interruptibility, incompatible actions,
+required game state, and observable outcome/timeout. Configured bindings must
+match the player's actual game controls. Changing loadout, bindings or profile
+invalidates relevant contracts and requires revalidation. Local rate limits are
+not proof of a game cooldown; unavailable cooldowns or animation locks cannot
+silently become ready. Do not guess a block/dodge window from animation names.
+
+Resolve competing rules deterministically: Stop/invalidation first, then eligible
+defensive actions before offensive actions by default, then configured priority
+and stable rule ID. Validate conflicts and preemption; a new action cannot leave
+an old hold active. Threshold rules fire on entry and rearm only after a valid
+reset condition; repeating attacks require explicit bounded repetition policy.
+Evaluate new observations rather than replaying a stale decision at every UI
+frame. Maintain at most one active action and one pending intent, replacing or
+discarding obsolete work instead of building an input backlog.
+
+An intent records rule/config version, observation sequence, expiry, action,
+session/world/character generation, target lifetime key when needed and the
+evidence used. Revalidate its dependencies immediately before every new press
+and during holds. A fresh observation need not have the identical sequence, but
+must still establish the same intent and target within its deadline. Expired,
+conflicting or superseded intents are discarded without retry. Report separately
+planned, suppressed, OS-delivered, game-confirmed, failed and outcome-unknown.
+No observed outcome means unknown; it must not cause an unbounded retry loop.
+
+### Execution and lifecycle
+
+Provide Off, Observe, Dry run, Armed, Suspended and Fault states. Observe shows
+monsters/range; Dry run also explains proposed/suppressed actions. Arm with an
+explicit configured hotkey while the selected game window is foreground, after
+valid configuration, fresh observations and a working emergency-stop binding.
+The companion provides visible armed status and Stop regardless of selected tab.
+Tab switching shares the same state and never creates extra readers/executors.
+Persist configuration, never armed state; startup/reconnect enters observation
+only when that observation preference is enabled, otherwise Off.
+
+The executor verifies exact process creation identity/build, selected game window
+or proven Gamescope ownership, foreground focus, observation freshness, matching
+target, eligibility and user-input context. Chat, menus, Broker, loading, cutscene,
+death, respawn and other non-gameplay states inhibit combat; unknown input context
+also inhibits it. Prove these gates rather than assuming a focused game accepts
+combat keys. Never move focus or type into another window to make a rule run.
+
+Use one input coordinator for combat and existing Broker workflows. They are
+mutually exclusive; requesting either while the other owns input fails visibly
+until it is stopped. Emergency Stop preempts both. Detect conflicting physical
+keys/modifiers and yield according to the backend's proven ownership policy.
+Never release user-held keys as a general cleanup strategy.
+
+Focus loss, pause/disconnect, stale/invalid prerequisites, target loss, unsupported
+build, character/world transition, configuration changes and input errors cancel
+pending work and release executor-owned inputs. Suspend or fault execution;
+returning focus, respawning or reconnecting must not automatically rearm it.
+Releases are cleanup and must remain possible when a new press is forbidden.
+Record the reason and require a deliberate fresh arm after recovery.
+
+Every hold has a deadline and watchdog independent of UI repaint and reader
+progress. Stop handling must remain responsive during blocked reads/input calls.
+Test partial-send failure, shutdown and executor faults, and establish how owned
+inputs are released after process failure on each backend before enabling holds.
+If reliable hold cleanup cannot be established, declare block/other held actions
+unsupported there. Do not claim OS dispatch atomically guarantees game execution
+or eliminates the focus-change race; measure and document backend limits.
+
+### Presentation, evidence and acceptance
+
+Combat shows monster name/type when known, distance and its units, hostility,
+target/alive/health/range states when proven, observation age and discovery
+coverage. Keep geometric proximity separate from action eligibility. Show the
+selected rule, planned action, last outcome, suppression reason and Stop. Default
+rules to disabled, support validated editing, and explain unsupported fields.
+Map monster markers are optional and obey the existing context/calibration gates;
+historical ground-spawn markers never become combat targets.
+
+Use a bounded in-memory decision log with sanitized opt-in export. Do not persist
+raw pointers, monster/player routes, personal snapshots or raw memory. Census/API
+reference data cannot establish live monster state or combat readiness; API
+outages must not block independently valid local observations.
+
+Before implementation acceptance, record numerical scan/capture, field-age/skew,
+decision-to-dispatch, emergency-stop/key-release and game-overhead budgets per
+supported build/backend. Validate them before enabling actions; do not choose
+passing budgets after measuring the acceptance run. Slow sampling may support
+observation while leaving reaction-based rules unsupported.
+
+Required evidence follows the combat stages in ROADMAP.md: synthetic corruption,
+range and rule replay checks; isolated desktop tap/hold/chord, cleanup and input
+arbitration checks; then separately authorized paired live observations and
+bounded action checks for each supported platform/binding. Include hostility
+changes, friendly NPCs/pets/props, address reuse, walls/floors, target switches,
+chat/menu focus, death/respawn, loading, restart and stale/partial captures.
+Offline success cannot certify monsters, range, combat cues or live inputs.
+
 ## Later features
 
 Personal DPS, per-ability damage, critical-hit rate, timed parses, fight history,
@@ -333,6 +548,9 @@ sources and handle log rotation, truncation, and session boundaries.
 Group metrics, cooldowns, buffs, and automatic Nth Metal tracking require separate
 source discovery. Do not infer DPS from sparse health samples or label damage
 ticks as confirmed ability casts. Manual timers must remain labeled manual.
+Cooldowns or combat cues used by the combat redesign require their own field
+proof before the dependent action is enabled; listing them here does not defer
+that proof while allowing automatic execution.
 
 ## Open decisions
 
@@ -348,6 +566,11 @@ ticks as confirmed ability casts. Manual timers must remain labeled manual.
   measured memory/rendering/map accuracy and latency budgets.
 - Distribution: AppImage/RPM for Linux x86_64 and per-user EXE installer for
   Windows x86_64. License: GPL-3.0-only (user-selected October 26).
+- Combat discovery/lifetime and target/context/cue sources on the supported
+  build; coordinate units and per-action range/eligibility proof.
+- Actual loadout and input bindings, rule thresholds/radii/priorities, supported
+  tap/hold/chord backends and measured freshness/reaction/stop budgets. No action
+  defaults are enabled while these are unresolved.
 
 ## References
 
