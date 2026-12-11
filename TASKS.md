@@ -306,6 +306,73 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
+### Native activity maintenance (2026-12-11, in progress)
+
+User requests continuing until AFK prevention is implemented. Lead owns shared
+contracts, implementation/integration, isolated and live validation, local
+installation and commits. Native activity must use a proven original game path;
+observation readers stay read-only and desktop broadcasts remain prohibited.
+
+Worker native_activity_research (gpt-6.1-sol) owns offline read-only executable
+and existing-metadata research, with private findings only in
+local-data/combat-research/afk-activity-offline.md. Identify the normal activity
+routine, arguments, ownership/thread/lifetime evidence and remaining gates.
+No live game/desktop operations, implementation edits, Git or nested workers;
+stop at the evidence report. Lead provides bounded live symbol observations.
+Implementation waits for a supported contract, followed by synthetic rejection,
+cancellation and isolated event tests before a live call. AFK prevention is not
+yet installed or demonstrated.
+
+Shared contract: use the exact-build PlayerManagerInteraction InputAxis with the
+current local controller ID, original MouseX FName, delta 0.25, delta time 1/60
+and gamepad false. Validate the current MouseX binding before dispatch; do not
+use a rejected input-device ID or write the idle counter/AFK latch. One activity
+request shares the existing executor, deadline and cancellation channel; send
+only while session combat is armed, with fresh gameplay and no pending combat
+confirmation. A successful native call must reset the observed idle counter.
+Activity uncertainty latches a hold and Off/Stop revoke activity permission.
+
+Worker native_activity_plan (gpt-6.1-sol) owns only new src/native_activity.rs,
+a sealed read-only exact-build plan and synthetic tests. Lead adds the parent
+module declaration and owns protocol/hook/runtime integration. Require current
+owner/world, local player, PlayerManagerInteraction membership/class/vtable,
+MouseX binding and gameplay guards; preserve bounded reads and stable rereads.
+No live operations, shared-file edits, Git or nested work. Stop at tested plan
+and report any missing caller evidence before recommending a live call.
+
+Worker native_activity_fixture (gpt-6.1-sol) owns only
+native-bridge/src/bin/fixture.rs and scripts/check_native_bridge.py. Extend the
+owned fixture/harness to ABI5 Activity/CheckActivity, separate activity counts,
+the exact Windows axis ABI, permission/background rejection, no-event checks,
+replay, expiry, Stop and uncertain postcondition coverage. Lead owns build.rs
+exports and hook calls. Tests use a private Xvfb/Wine fixture only; no game or
+user desktop operations, shared-file edits, Git or nested work. Stop with
+isolated evidence and remaining blockers; lead runs integrated validation.
+
+Worker native_activity_review (gpt-6.1-sol) performs an independent read-only
+review of the final activity diff, focusing on permission scope, full route
+identity, freshness, Stop/cancellation, no held input, uncertainty latching and
+the runtime schedule. No edits, live operations, Git or nested work. Stop with
+actionable findings and validation gaps; lead resolves findings before install.
+
+Implemented ABI5 Activity/CheckActivity and explicit experimental activity
+permission. One original MouseX impulse (0.25, delta time 1/60, real local
+controller, keyboard/mouse source) requires the exact supported command,
+interaction array, native dispatch route, owner/world and gameplay context.
+It has no held input or release phase. Same-callback consumed return and idle
+reset are required; uncertain delivery/postconditions hold execution. Runtime
+waits for pending combat confirmations and records activity at most every 30
+seconds while armed, including target gaps. Off/Stop revoke it with combat.
+
+Focused plan/protocol tests, 443 workspace tests (12 opt-in ignored), 279
+headless tests, strict Linux/Windows GNU Clippy, formatting/diff checks and both
+optimized builds pass. All 24 isolated Wine/Xvfb cases pass, including eight new
+activity cases for exact ABI, independent permission, check/no-event, background,
+replay, guard, cancellation, expiry, Stop and uncertain-result suppression.
+Independent native_activity_review identified missing downstream vtable checks
+and a source-capture expiry gap; both are fixed. Installation and live idle/Away
+acceptance remain in progress; no live activity has been invoked yet.
+
 ### Background native combat (2026-12-11)
 
 User explicitly requests continuing combat while the game lacks focus. Lead owns

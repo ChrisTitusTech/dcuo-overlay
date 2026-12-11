@@ -7,17 +7,18 @@ use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 pub const MAX_PACKET: usize = 16 * 1024;
 pub const MAX_FRAMES: usize = 48;
 pub const MAX_DEADLINE_MS: u64 = 500;
-pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v4";
+pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v5";
 pub const MAPPING_PREFIX: &str = "Local\\DcuoNativeBridge-";
-pub const MAGIC: [u8; 8] = *b"DCUONB04";
+pub const MAGIC: [u8; 8] = *b"DCUONB05";
 pub const ALLOW_CASTS: u32 = 1;
 pub const ALLOW_TARGETING: u32 = 2;
 pub const ALLOW_EXPERIMENTAL_PAIR: u32 = 4;
 pub const ALLOW_BACKGROUND: u32 = 8;
+pub const ALLOW_ACTIVITY: u32 = 16;
 /// Desktop input and observation never inherit native background permission.
 /// Only an explicitly enabled experimental game bridge or owned fixture can.
 pub fn foreground_required(mode: u32, permissions: u32) -> bool {
@@ -78,6 +79,28 @@ pub struct Cast {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Activity {
+    pub context: GameContext,
+    pub deadline_tick: u64,
+}
+impl Activity {
+    fn validate(&self, now_tick: u64) -> Result<(), String> {
+        let c = &self.context;
+        if self.deadline_tick <= now_tick
+            || self.deadline_tick - now_tick > MAX_DEADLINE_MS
+            || [c.session, c.world, c.pawn, c.owner].contains(&0)
+            || c.target != 0
+            || c.target_id != 0
+            || c.target_index != 0
+        {
+            return Err("Expired or invalid native activity context".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Observe,
@@ -85,6 +108,8 @@ pub enum Command {
     Check { cast: Cast },
     SelectTarget { cast: Cast },
     CheckTarget { cast: Cast },
+    Activity { activity: Activity },
+    CheckActivity { activity: Activity },
     Stop,
     Shutdown,
 }
@@ -103,6 +128,10 @@ impl Request {
     pub fn validate(&self, now_tick: u64) -> Result<(), String> {
         if self.version != VERSION || self.sequence == 0 {
             return Err("Unsupported protocol or zero sequence".into());
+        }
+        if let Command::Activity { activity } | Command::CheckActivity { activity } = &self.command
+        {
+            activity.validate(now_tick)?;
         }
         if let Command::Cast { cast }
         | Command::Check { cast }
@@ -155,6 +184,7 @@ pub enum Outcome {
     Observed,
     EventsDispatched,
     TargetSelected,
+    ActivityRecorded,
     /// Fresh validated request; no original event was invoked. Never a replay
     /// or an uncertain/partial result. Safe to wait and re-plan from fresh data.
     Guarded,
@@ -389,6 +419,51 @@ impl Page {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn activity_requires_fresh_complete_context_and_never_a_target() {
+        use super::*;
+        let mut activity = Activity {
+            context: GameContext {
+                session: 1,
+                generation: 0,
+                world: 2,
+                pawn: 3,
+                owner: 4,
+                target: 0,
+                target_id: 0,
+                target_index: 0,
+            },
+            deadline_tick: 1400,
+        };
+        for checking in [false, true] {
+            let mut request = Request {
+                version: VERSION,
+                sequence: 1,
+                cancel_epoch: 0,
+                command: if checking {
+                    Command::CheckActivity {
+                        activity: activity.clone(),
+                    }
+                } else {
+                    Command::Activity {
+                        activity: activity.clone(),
+                    }
+                },
+            };
+            assert!(request.validate(1000).is_ok());
+            assert!(request.validate(1400).is_err());
+            request.version = VERSION - 1;
+            assert!(request.validate(1000).is_err());
+        }
+        activity.deadline_tick = 1501;
+        assert!(activity.validate(1000).is_err());
+        activity.deadline_tick = 1400;
+        activity.context.owner = 0;
+        assert!(activity.validate(1000).is_err());
+        activity.context.owner = 4;
+        activity.context.target = 5;
+        assert!(activity.validate(1000).is_err());
+    }
     #[test]
     fn background_permission_is_explicit_and_scoped_to_native_experiments() {
         assert!(super::foreground_required(

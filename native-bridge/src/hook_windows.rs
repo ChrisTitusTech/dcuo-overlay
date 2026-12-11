@@ -1,8 +1,8 @@
 use crate::mapping_nonce;
 use dcuo_companion::native_bridge_protocol::{
-    ALLOW_CASTS, ALLOW_EXPERIMENTAL_PAIR, ALLOW_TARGETING, Cast, Command, MAX_FRAMES, MESSAGE_NAME,
-    MODE_FIXTURE, MODE_GAME, MODE_OBSERVE, Outcome, Page, Proof, Reply, Request, VERSION, decode,
-    encode, foreground_required,
+    ALLOW_ACTIVITY, ALLOW_CASTS, ALLOW_EXPERIMENTAL_PAIR, ALLOW_TARGETING, Activity, Cast, Command,
+    MAX_FRAMES, MESSAGE_NAME, MODE_FIXTURE, MODE_GAME, MODE_OBSERVE, Outcome, Page, Proof, Reply,
+    Request, VERSION, decode, encode, foreground_required,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -227,7 +227,7 @@ fn process_request(
     // fresh no-invocation guard rejection.
     invocation.fresh = matches!(
         request.command,
-        Command::Cast { .. } | Command::SelectTarget { .. }
+        Command::Cast { .. } | Command::SelectTarget { .. } | Command::Activity { .. }
     );
     if matches!(request.command, Command::Stop | Command::Shutdown) {
         page.allow_casts.store(0, Ordering::Release);
@@ -261,15 +261,83 @@ fn process_request(
                 let selected: unsafe extern "system" fn() -> u32 =
                     unsafe { std::mem::transmute(export(module, b"DcuoFixtureTargetCount\0")?) };
                 format!(
-                    "Fixture observed: down={} up={} target_selections={}",
+                    "Fixture observed: down={} up={} target_selections={} activity={}",
                     counts >> 32,
                     counts as u32,
-                    unsafe { selected() }
+                    unsafe { selected() },
+                    {
+                        let activity: unsafe extern "system" fn() -> u32 = unsafe {
+                            std::mem::transmute(export(module, b"DcuoFixtureActivityCount\0")?)
+                        };
+                        unsafe { activity() }
+                    }
                 )
             } else {
                 "Observed callback only; no activation".into()
             };
             Ok(Some((Outcome::Observed, reason, Some(proof))))
+        }
+        Command::Activity { activity } | Command::CheckActivity { activity } => {
+            let activate = matches!(request.command, Command::Activity { .. });
+            if activate
+                && (page.mode == MODE_OBSERVE
+                    || page.allow_casts.load(Ordering::Acquire) & ALLOW_ACTIVITY == 0)
+            {
+                return Err("Native activity is not enabled".into());
+            }
+            if activate
+                && page.mode == MODE_GAME
+                && page.allow_casts.load(Ordering::Acquire) & ALLOW_EXPERIMENTAL_PAIR == 0
+            {
+                return Err("Native activity requires the experimental session".into());
+            }
+            check_request_context(page, activity.deadline_tick, request.cancel_epoch)?;
+            check_foreground(page)?;
+            if module.game && matches!(page.mode, MODE_GAME | MODE_OBSERVE) {
+                return game_activity(
+                    page,
+                    activity,
+                    request.cancel_epoch,
+                    module,
+                    &_absolute_frames,
+                    activate,
+                    invocation,
+                );
+            }
+            if page.mode != MODE_FIXTURE || !module.fixture {
+                return Err("Unsupported activity bridge mode".into());
+            }
+            let guard: unsafe extern "system" fn() -> u32 =
+                unsafe { std::mem::transmute(export(module, b"DcuoFixtureGuard\0")?) };
+            if unsafe { guard() } != 0 {
+                return Err("Fixture activity preflight rejected; no events invoked".into());
+            }
+            let boundary: unsafe extern "system" fn() -> u32 =
+                unsafe { std::mem::transmute(export(module, b"DcuoFixtureBoundary\0")?) };
+            if unsafe { boundary() } != 1 {
+                return Ok(None);
+            }
+            if !activate {
+                return Ok(Some((
+                    Outcome::Observed,
+                    "Fixture activity checked; no events invoked".into(),
+                    Some(proof),
+                )));
+            }
+            host_alive(page)?;
+            check_activity_permission(page, activity, request.cancel_epoch)?;
+            type Axis = unsafe extern "system" fn(*mut c_void, i32, u64, f32, f32, i32) -> i32;
+            let axis: Axis =
+                unsafe { std::mem::transmute(export(module, b"DcuoFixtureActivity\0")?) };
+            invocation.started = true;
+            if unsafe { axis(module.base as _, 0, 16048, 0.25, 1.0 / 60.0, 0) } != 1 {
+                return Err("Fixture activity postcondition failed; outcome unknown".into());
+            }
+            Ok(Some((
+                Outcome::ActivityRecorded,
+                "Fixture native activity recorded".into(),
+                Some(proof),
+            )))
         }
         Command::Cast { cast }
         | Command::Check { cast }
@@ -380,15 +448,117 @@ fn check_permission(page: &Page, cast: &Cast, epoch: u64, permission: u32) -> Re
     Ok(())
 }
 fn check_context(page: &Page, cast: &Cast, epoch: u64) -> Result<(), String> {
+    check_request_context(page, cast.deadline_tick, epoch)
+}
+fn check_request_context(page: &Page, deadline_tick: u64, epoch: u64) -> Result<(), String> {
     if page.shutdown.load(Ordering::Acquire) != 0
         || page.cancel_epoch.load(Ordering::Acquire) != epoch
     {
         return Err("Native request cancelled".into());
     }
-    if unsafe { GetTickCount64() } >= cast.deadline_tick {
+    if unsafe { GetTickCount64() } >= deadline_tick {
         return Err("Native cast expired".into());
     }
     Ok(())
+}
+
+fn check_activity_permission(page: &Page, activity: &Activity, epoch: u64) -> Result<(), String> {
+    check_request_context(page, activity.deadline_tick, epoch)?;
+    if page.allow_casts.load(Ordering::Acquire) & ALLOW_ACTIVITY == 0 {
+        return Err("Native activity cancelled".into());
+    }
+    Ok(())
+}
+
+fn game_activity(
+    page: &Page,
+    activity: &Activity,
+    epoch: u64,
+    module: &Module,
+    frames: &[u64],
+    activate: bool,
+    invocation: &mut Invocation,
+) -> Result<Response, String> {
+    use dcuo_companion::native_game;
+    let frames: Vec<usize> = frames.iter().map(|p| *p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    if !boundary.safe() {
+        check_request_context(page, activity.deadline_tick, epoch)?;
+        return Ok(None);
+    }
+    let mut plan = native_game::activity::prepare(module.base, &activity.context, local_read)?;
+    plan.reread_validate(local_read)?;
+    let (_, frames) = capture_proof(module)?;
+    let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    plan.addresses(&boundary)?;
+    check_request_context(page, activity.deadline_tick, epoch)?;
+    if !activate {
+        return Ok(Some((
+            Outcome::Observed,
+            "Native activity path validated; no event invoked".into(),
+            Some(boundary.report()),
+        )));
+    }
+    host_alive(page)?;
+    check_foreground(page)?;
+    if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+        .iter()
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
+    {
+        return Err("Physical modifier conflicts with native activity".into());
+    }
+    plan.reread_validate(local_read)?;
+    let (_, frames) = capture_proof(module)?;
+    let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    let addresses = plan.addresses(&boundary)?;
+    check_activity_permission(page, activity, epoch)?;
+    type Axis = unsafe extern "system" fn(*mut c_void, i32, u64, f32, f32, i32) -> i32;
+    let axis: Axis = unsafe { std::mem::transmute(addresses.axis()) };
+    invocation.started = true;
+    let consumed = unsafe {
+        axis(
+            addresses.interaction() as _,
+            addresses.controller_id(),
+            addresses.key(),
+            0.25,
+            1.0 / 60.0,
+            0,
+        )
+    };
+    let observed =
+        native_game::activity::verify_recorded(module.base, local_read).map_err(|error| {
+            page.allow_casts.store(0, Ordering::Release);
+            format!("Native activity postcondition unconfirmed: {error}; outcome unknown")
+        })?;
+    if consumed != 1 {
+        page.allow_casts.store(0, Ordering::Release);
+        return Err("Native activity routing was not confirmed; outcome unknown".into());
+    }
+    Ok(Some((
+        Outcome::ActivityRecorded,
+        format!(
+            "Native activity recorded; idle {:.3}s, Away {} (normal tick confirmation pending)",
+            observed.elapsed, observed.away
+        ),
+        Some(boundary.report()),
+    )))
 }
 
 fn local_read(address: usize, size: usize) -> Result<Vec<u8>, String> {

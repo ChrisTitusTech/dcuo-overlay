@@ -204,6 +204,7 @@ fn command(
             "--enable-casts",
             "--experimental-ability-pair",
             "--allow-background",
+            "--enable-activity",
         ]);
     }
     Ok((command, xid))
@@ -285,6 +286,7 @@ fn command(
             "--enable-casts",
             "--experimental-ability-pair",
             "--allow-background",
+            "--enable-activity",
         ]);
     }
     Ok((command, 0))
@@ -480,6 +482,79 @@ impl Client {
     }
     pub fn stop(&mut self) {
         let _ = self.send(wire::Command::Stop);
+    }
+    pub(crate) fn activity(
+        &mut self,
+        binding: &combat::Binding,
+        source_expires_at: Instant,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<NativeActionResult, String> {
+        if !self.experimental || cancelled() {
+            return Ok(NativeActionResult::Guarded(
+                "Native activity is not enabled or was cancelled".into(),
+            ));
+        }
+        let now = Instant::now();
+        let expires_at = source_expires_at.min(now + Duration::from_millis(400));
+        if expires_at <= now {
+            return Ok(NativeActionResult::Guarded(
+                "Native activity observation expired".into(),
+            ));
+        }
+        let Some(deadline_tick) = self
+            .clock
+            .0
+            .checked_add(expires_at.duration_since(self.clock.1).as_millis() as u64)
+            .and_then(|t| t.checked_sub(2))
+        else {
+            return Ok(NativeActionResult::Guarded(
+                "Native activity deadline overflow".into(),
+            ));
+        };
+        let sequence = self.send(wire::Command::Activity {
+            activity: wire::Activity {
+                context: wire::GameContext {
+                    session: binding.session,
+                    generation: binding.context_generation,
+                    world: binding.world,
+                    pawn: binding.pawn,
+                    owner: binding.owner,
+                    target: 0,
+                    target_id: 0,
+                    target_index: 0,
+                },
+                deadline_tick,
+            },
+        })?;
+        loop {
+            if cancelled() || Instant::now() >= expires_at {
+                self.stop();
+                return Err("Native activity cancelled or expired; outcome unknown".into());
+            }
+            match self.replies.recv_timeout(Duration::from_millis(5)) {
+                Ok(reply) => {
+                    let reply = reply?;
+                    if reply.sequence < sequence {
+                        continue;
+                    }
+                    reply.validate(sequence)?;
+                    if reply.identity.as_ref() != Some(&self.identity) {
+                        return Err("Native activity helper identity changed".into());
+                    }
+                    self.clock = (reply.tick, Instant::now());
+                    if std::env::var_os("DCUO_NATIVE_TRACE").is_some() {
+                        eprintln!("native reply: {}", reply.reason);
+                    }
+                    return action_reply(
+                        reply.outcome,
+                        wire::Outcome::ActivityRecorded,
+                        reply.reason,
+                    );
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(_) => return Err("Native activity helper disconnected; outcome unknown".into()),
+            }
+        }
     }
     pub fn cast(
         &mut self,

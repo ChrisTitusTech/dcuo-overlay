@@ -17,6 +17,8 @@ const LIMIT: Duration = Duration::from_millis(70);
 const MAX_READS: usize = 8192;
 const MAX_BYTES: usize = 1024 * 1024;
 pub const PAIR_LIFETIME_PROVEN: bool = false;
+#[path = "native_activity.rs"]
+pub mod activity;
 #[path = "native_target.rs"]
 pub mod target;
 

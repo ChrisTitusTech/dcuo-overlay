@@ -295,6 +295,15 @@ enabled native experimental combat (ABI4); process/window binding and all other
 gameplay/release/cooldown checks remain. Broker and desktop-input focus guards are
 unchanged. Complete lifetime, long-session and native Windows acceptance remain open.
 
+The December 11 follow-up adds native activity maintenance to the enabled combat
+session. Trace the normal activity handler and AFK transition independently of
+ability dispatch, validate its exact route/binding and cancellation in isolation,
+then verify idle resets and the normal Away-clear transition live. A periodic
+native MouseX impulse shares the executor and preserves gameplay guards, source
+capture expiry and explicit Stop; raw timer/flag writes remain prohibited. Local
+installation requires the matching ABI5 host/DLL pair. Long-session and physical
+Windows acceptance remain separate gates.
+
 ### C0: Field feasibility and evidence contracts
 
 Inventory the exact-build current-world actor source, lifetime identity,

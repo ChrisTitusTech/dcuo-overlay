@@ -772,6 +772,7 @@ fn run(shared: Arc<Shared>) {
     let mut context_deadline: Option<Instant> = None;
     let mut native: Option<crate::native_bridge::Client> = None;
     let mut pending: Option<Confirmation> = None;
+    let mut next_activity: Option<Instant> = None;
     let mut deliberate_request = false;
     let mut arm_generation = cancellation_generation();
     let mut active_arm_epoch = shared.arm_epoch.load(Ordering::Acquire);
@@ -801,6 +802,7 @@ fn run(shared: Arc<Shared>) {
             native = None;
             pending_arm = None;
             pending = None;
+            next_activity = None;
             deliberate_request = false;
             armed = false;
             lease = None;
@@ -849,6 +851,7 @@ fn run(shared: Arc<Shared>) {
                     deliberate_request = false;
                 }
                 pending = None;
+                next_activity = None;
                 armed = false;
                 lease = None;
                 consumed.clear();
@@ -1120,6 +1123,69 @@ fn run(shared: Arc<Shared>) {
                             pending = None;
                             publish(&shared, State::Armed, reason);
                         }
+                        return Ok(());
+                    }
+                    if shared.experimental
+                        && next_activity.is_none_or(|until| Instant::now() >= until)
+                    {
+                        let activity_deadline = s
+                            .expires_at
+                            .min(s.capture_start + Duration::from_millis(u.config.freshness_ms));
+                        let epoch = shared.authorization_epoch.load(Ordering::Acquire);
+                        let mailbox = shared.mailbox.lock().map_err(|_| "Input mailbox fault")?;
+                        if mailbox.stop || mailbox.pause || mailbox.shutdown {
+                            return Err("Native activity stopped before dispatch".into());
+                        }
+                        if let Some(latest) = &mailbox.latest {
+                            let snapshot = latest
+                                .snapshot
+                                .as_ref()
+                                .ok_or("Activity observation unavailable")?;
+                            if latest.config != u.config
+                                || snapshot.binding != s.binding
+                                || snapshot.sequence < s.sequence
+                            {
+                                return Err("Native activity authorization changed".into());
+                            }
+                            let mut deadline = None;
+                            armed_context_with_gap(
+                                latest,
+                                &mut deadline,
+                                Instant::now(),
+                                Duration::ZERO,
+                            )?
+                            .ok_or("Fresh native activity context unavailable")?;
+                        }
+                        drop(mailbox);
+                        publish(
+                            &shared,
+                            State::Executing,
+                            "Recording native activity to keep the character active",
+                        );
+                        dispatch_started = true;
+                        let outcome = native
+                            .as_mut()
+                            .ok_or("Native activity bridge unavailable")?
+                            .activity(&s.binding, activity_deadline, || {
+                                if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
+                                    emergency_stop();
+                                    shared.stop.store(true, Ordering::Release);
+                                }
+                                shared.stop.load(Ordering::Acquire)
+                                    || Instant::now() >= activity_deadline
+                                    || l.cancelled()
+                                    || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
+                                    || arm_generation != cancellation_generation()
+                                    || shared.authorization_epoch.load(Ordering::Acquire) != epoch
+                                    || backend.validate(&s.binding, shared.experimental).is_err()
+                            })?;
+                        native_action_result(outcome, &mut dispatch_started)?;
+                        next_activity = Some(Instant::now() + Duration::from_secs(30));
+                        publish(
+                            &shared,
+                            State::Armed,
+                            "Native activity confirmed; combat continues",
+                        );
                         return Ok(());
                     }
                     if u.config.auto_target && s.player.current_target.is_none() {

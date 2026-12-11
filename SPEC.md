@@ -103,6 +103,20 @@ of at most 30 seconds; an expired pre-dispatch arm attempt is a cooldown, not a
 renewed stale request. Configuration edits invalidate execution and cool down
 while retaining requested-on intent; resetting preferences turns it off.
 
+The December 11 activity follow-up adds native activity maintenance while that
+session toggle is enabled and execution has fresh gameplay permission. Once
+armed, send one small original MouseX axis event every 30 seconds, including
+when no hostile target is available. The event can slightly adjust the camera;
+it does not move the character's position or send desktop keys. Validate the
+exact supported binding and complete native route, use the real local controller
+and preserve the native input-source mode. Activity shares the single executor
+and must wait for any pending target/cast confirmation. Its original deadline
+cannot outlive the authorizing capture. Require both a consumed-event return and
+an immediate idle-counter reset; uncertain outcomes latch a hold. Off, Stop and
+emergency Stop revoke activity with combat. Chat, menus, death, stale captures
+and unsupported context inhibit it. Never patch idle counters or Away flags,
+restore permission at startup, or imply indefinite acceptance from a short test.
+
 ## Architecture
 
 Start with one Rust application and separately testable modules. Split into

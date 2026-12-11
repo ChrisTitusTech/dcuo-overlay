@@ -155,6 +155,7 @@ mod windows {
         targeting: bool,
         experimental: bool,
         background: bool,
+        activity: bool,
     }
     impl Options {
         fn parse() -> Result<Self, String> {
@@ -167,6 +168,7 @@ mod windows {
                 targeting: false,
                 experimental: false,
                 background: false,
+                activity: false,
             };
             let mut args = std::env::args_os().skip(1);
             while let Some(arg) = args.next() {
@@ -183,6 +185,7 @@ mod windows {
                     Some("--enable-targeting") => options.targeting = true,
                     Some("--experimental-ability-pair") => options.experimental = true,
                     Some("--allow-background") => options.background = true,
+                    Some("--enable-activity") => options.activity = true,
                     _ => return Err("Expected --dll ABSOLUTE_DLL (--pid PID | --xid XID) [--fixture] [--enable-casts]".into()),
                 }
             }
@@ -193,7 +196,8 @@ mod windows {
                 || options.xid == Some(0)
                 || (options.experimental && !options.casts)
                 || (options.background && (!options.fixture && !options.experimental))
-                || (options.background && !options.casts && !options.targeting)
+                || (options.background && !options.casts && !options.targeting && !options.activity)
+                || (options.activity && !options.fixture && !options.experimental)
             {
                 return Err(
                     "An absolute existing DLL and exactly one nonzero --pid or --xid are required"
@@ -489,7 +493,8 @@ mod windows {
                     ALLOW_BACKGROUND
                 } else {
                     0
-                },
+                }
+                | if options.activity { ALLOW_ACTIVITY } else { 0 },
             Ordering::Release,
         );
         let atom = Atom(unsafe { GlobalAddAtomW(name.as_ptr()) });

@@ -457,6 +457,7 @@ impl CombatView {
             }
         });
         ui.small("Runs in the background without a cast-count or duration limit. Chat, menus and other temporary guards still pause actions. Ctrl+Shift+F9 turns combat off immediately.");
+        ui.small("While enabled, small native camera activity keeps the character active every 30 seconds. Stop also disables this activity.");
         if self.requested_on && self.status.state == State::Blocked {
             ui.label("Combat is held. Resolve the reported issue, then toggle off and on to explicitly reset it.");
         }

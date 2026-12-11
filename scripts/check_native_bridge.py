@@ -31,7 +31,7 @@ def line(process, timeout=10):
 
 
 def request(host, sequence, command, **fields):
-    payload = dict(version=4, sequence=sequence, command=dict(op=command, **fields))
+    payload = dict(version=5, sequence=sequence, command=dict(op=command, **fields))
     host.stdin.write((json.dumps(payload) + "\n").encode())
     host.stdin.flush()
     return line(host)
@@ -146,7 +146,7 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
                 # absolute deadline rather than restarting it on each deferral.
                 deadline = observed["tick"] + 450
                 time.sleep(0.20)
-                payload = dict(version=4, sequence=2,
+                payload = dict(version=5, sequence=2,
                                command=dict(op=operation, cast=cast(2, deadline, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
@@ -166,11 +166,11 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
             elif nested:
                 # Keep the request pending at an unsafe boundary, then cancel
                 # before any callback is permitted to dispatch it.
-                payload = dict(version=4, sequence=2, command=dict(op=operation, cast=cast(2, observed["tick"] + 400, auto_target=select)))
+                payload = dict(version=5, sequence=2, command=dict(op=operation, cast=cast(2, observed["tick"] + 400, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
                 time.sleep(0.05)
-                host.stdin.write((json.dumps(dict(version=4, sequence=3, command=dict(op="stop"))) + "\n").encode())
+                host.stdin.write((json.dumps(dict(version=5, sequence=3, command=dict(op="stop"))) + "\n").encode())
                 host.stdin.flush()
                 replies = [line(host), line(host)]
                 assert {r["sequence"] for r in replies} == {2, 3}, replies
@@ -265,6 +265,165 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
                     process.wait(timeout=5)
 
 
+def activity(tick):
+    return dict(deadline_tick=tick, context=dict(session=1, generation=0,
+                world=65536, pawn=131072, owner=1, target=0,
+                target_id=0, target_index=0))
+
+
+def run_activity_case(env, wine, enable=True, background=False,
+                      allow_background=False, guard=False, fail=False,
+                      nested=False, expire=False):
+    fixture = host = sink = None
+    with tempfile.TemporaryFile(mode="w+") as errors:
+        try:
+            args = [wine, str(BIN / "dcuo-native-fixture.exe"),
+                    "--lifetime-ms", "8000"]
+            for enabled, flag in [(guard, "--guard"), (fail, "--fail-activity"),
+                                  (nested, "--nested-only")]:
+                if enabled:
+                    args.append(flag)
+            fixture = subprocess.Popen(args, env=env, stdout=subprocess.PIPE,
+                                       stderr=errors, bufsize=0)
+            target = line(fixture, 20)
+            assert target["fixture"] and target["pid"] and target["tid"]
+            if background:
+                sink = subprocess.Popen(
+                    [wine, str(BIN / "dcuo-native-fixture.exe"), "--focus-sink",
+                     "--lifetime-ms", "15000"], env=env, stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+                sink_target = line(sink, 20)
+
+                def assert_sink_foreground():
+                    sink.stdin.write(b"foreground\n")
+                    sink.stdin.flush()
+                    foreground = line(sink)
+                    assert foreground["foreground_pid"] == sink_target["pid"], foreground
+                    assert foreground["foreground_hwnd"] == sink_target["hwnd"], foreground
+
+                assert_sink_foreground()
+            dll = "Z:" + str(BIN / "dcuo_native_bridge.dll").replace("/", "\\")
+            args = [wine, str(BIN / "dcuo-native-host.exe"), "--dll", dll,
+                    "--pid" if nested else "--xid",
+                    str(target["pid"] if nested else target["xid"]), "--fixture"]
+            if enable:
+                args.append("--enable-activity")
+            if allow_background:
+                args.append("--allow-background")
+            host = subprocess.Popen(args, env=env, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+            hello = line(host)
+            assert hello["identity"]["process_id"] == target["pid"], hello
+            observed = request(host, 1, "observe")
+            assert "activity=0" in observed["reason"], observed
+            expected_count = 0
+            sequence = 2
+            if nested:
+                deadline = observed["tick"] + 450
+                if expire:
+                    time.sleep(0.20)
+                payload = dict(version=5, sequence=2,
+                               command=dict(op="activity", activity=activity(deadline)))
+                host.stdin.write((json.dumps(payload) + "\n").encode())
+                host.stdin.flush()
+                if expire:
+                    selector = selectors.DefaultSelector()
+                    try:
+                        selector.register(host.stdout, selectors.EVENT_READ)
+                        assert not selector.select(0.08), "Deferred activity ended early"
+                    finally:
+                        selector.close()
+                    expired = line(host, 1)
+                    assert expired["outcome"] == "rejected", expired
+                    assert "expired" in expired["reason"].lower(), expired
+                    assert deadline <= expired["tick"] <= deadline + 150, expired
+                    sequence = 3
+                else:
+                    time.sleep(0.05)
+                    host.stdin.write((json.dumps(dict(version=5, sequence=3,
+                                     command=dict(op="stop"))) + "\n").encode())
+                    host.stdin.flush()
+                    replies = [line(host), line(host)]
+                    assert {r["sequence"] for r in replies} == {2, 3}, replies
+                    assert all(r["outcome"] != "activity_recorded" for r in replies), replies
+                    sequence = 4
+            else:
+                if background:
+                    assert_sink_foreground()
+                checked = request(host, sequence, "check_activity",
+                                  activity=activity(observed["tick"] + 400))
+                # A check must never call the activity entrypoint.
+                sequence += 1
+                observed = request(host, sequence, "observe")
+                assert "activity=0" in observed["reason"], observed
+                sequence += 1
+                delivered = request(host, sequence, "activity",
+                                    activity=activity(observed["tick"] + 400))
+                replay_sequence = sequence
+                sequence += 1
+                if not enable:
+                    assert checked["outcome"] == "observed", checked
+                    assert delivered["outcome"] == "guarded", delivered
+                    assert "not enabled" in delivered["reason"], delivered
+                elif guard or (background and not allow_background):
+                    assert checked["outcome"] == "rejected", checked
+                    assert delivered["outcome"] == "guarded", delivered
+                else:
+                    assert checked["outcome"] == "observed", checked
+                    expected_count = 1
+                    assert delivered["outcome"] == ("rejected" if fail else "activity_recorded"), delivered
+                    if not fail:
+                        assert delivered["proof"]["callback_thread"] == target["tid"], delivered
+                        assert delivered["proof"]["top_level"], delivered
+                    else:
+                        assert "unknown" in delivered["reason"].lower(), delivered
+                replay = request(host, replay_sequence, "activity",
+                                 activity=activity(delivered["tick"] + 400))
+                assert replay["outcome"] == "rejected", replay
+                # A failed postcondition means unknown delivery. Observation and
+                # duplicate requests must never trigger an automatic repeat.
+                time.sleep(0.15)
+                observed = request(host, sequence, "observe")
+                assert f"activity={expected_count}" in observed["reason"], observed
+                sequence += 1
+                time.sleep(0.15)
+                if background:
+                    assert_sink_foreground()
+            stopped = request(host, sequence, "stop")
+            assert stopped["outcome"] == "stopped", stopped
+            sequence += 1
+            blocked = request(host, sequence, "activity",
+                              activity=activity(stopped["tick"] + 400))
+            assert blocked["outcome"] == "guarded", blocked
+            assert "not enabled" in blocked["reason"], blocked
+            sequence += 1
+            observed = request(host, sequence, "observe")
+            assert f"activity={expected_count}" in observed["reason"], observed
+            assert "down=0 up=0" in observed["reason"], observed
+            assert "target_selections=0" in observed["reason"], observed
+            stopped = request(host, sequence + 1, "shutdown")
+            assert stopped["outcome"] == "stopped", stopped
+            host.wait(timeout=5)
+            assert host.returncode == 0
+            final = line(fixture, 12)
+            fixture.wait(timeout=3)
+            assert final["activity"] == expected_count, final
+            assert final["down"] == final["up"] == final["target_selections"] == 0, final
+            assert fixture.returncode == 0
+            print(f"passed activity: enable={enable} background={background} "
+                  f"allow_background={allow_background} guard={guard} fail={fail} "
+                  f"nested={nested} expire={expire} activity={expected_count}", flush=True)
+        except Exception:
+            errors.seek(0)
+            print(errors.read()[-8000:], flush=True)
+            raise
+        finally:
+            for process in [host, fixture, sink]:
+                if process and process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+
+
 def main():
     wine = shutil.which("wine64") or shutil.which("wine")
     assert wine and os.environ.get("DISPLAY"), "Requires Wine and private Xvfb"
@@ -292,6 +451,15 @@ def main():
                 run_case(env, wine, background=True, allow_background=allow_background)
                 run_case(env, wine, enable=False, targeting=True, select=True,
                          background=True, allow_background=allow_background)
+            run_activity_case(env, wine)
+            run_activity_case(env, wine, enable=False)
+            run_activity_case(env, wine, guard=True)
+            run_activity_case(env, wine, fail=True)
+            run_activity_case(env, wine, nested=True)
+            run_activity_case(env, wine, nested=True, expire=True)
+            for allow_background in [False, True]:
+                run_activity_case(env, wine, background=True,
+                                  allow_background=allow_background)
         finally:
             subprocess.run(["wineserver", "-k"], env=env, check=False, timeout=10)
 

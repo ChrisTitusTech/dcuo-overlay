@@ -38,6 +38,11 @@
   retain process/window/thread identity and every gameplay/release/cooldown guard.
   Broker and desktop key input remain foreground-only; never broadcast combat
   keys or steal focus to implement background execution.
+  The December 11 follow-up authorizes implementing and locally validating
+  activity maintenance for the enabled native combat session. Trace and prove
+  the game's original activity path before invoking it; do not patch idle timers
+  or AFK flags. Keep activity permission session-only and subject to the same
+  process, thread, gameplay, cancellation and uncertain-result guards.
 - Reject unsupported game builds and ambiguous profiles rather than guessing.
 - Track validity and API comparison per field. Never label all memory verified
   because character identity matched.
