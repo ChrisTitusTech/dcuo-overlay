@@ -306,7 +306,7 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
-### Fair living-NPC relationship coverage (2026-12-11, in progress)
+### Fair living-NPC relationship coverage (2026-12-11, installed and live validated)
 
 User requests looping and fixing the remaining scan starvation. Read-only
 diagnosis proved that friendly/dead nearby actors consumed the four fixed
@@ -353,6 +353,21 @@ transient ability-source change remained unknown. A separate bounded read-only
 check confirmed fresh hostility beyond the old four-candidate prefix. Native
 ABI/protocol/guards are unchanged; prior isolated bridge evidence is reused.
 Local installation and live acquisition/casting loop are next.
+
+Committed the implementation as 6924c49. Upgraded the owned local companion
+byte-for-byte, closed the prior enabled instance normally and restarted the
+tested build with session combat enabled against the same game process. Native
+helpers/protocol were unchanged. All twelve local-installer checks passed.
+
+The bounded live watch ran 308.83 seconds after its initial baseline and reached
+75 release/cooldown-confirmed casts (60 slot 2, 15 slot 3), 23 confirmed target
+acquisitions and twelve native activity events with zero hard holds or process
+exits. Eight confirmed acquisitions came from capture ranks four through six,
+which the old four-slot prefix could not check; subsequent guarded casts
+continued. Known pre-dispatch gameplay/target changes cooled down and resumed.
+The normal companion remains running and enabled; no user relaunch is needed.
+This closes the observed scan-starvation repair, not general combat, physical
+Windows or long-session acceptance. Unconfirmed casts/releases still hold.
 
 ### Target-selection confirmation recovery (2026-12-11, installed and live validated)
 

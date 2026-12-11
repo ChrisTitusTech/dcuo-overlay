@@ -18,6 +18,13 @@ rows retain unknown relationships, and every query result is read afresh;
 rotation never reuses an old hostility proof. Partial scans do not establish
 that an area is empty.
 
+Local validation of this scan repair checked 14-15 living NPCs per capture at
+94 ms median / 101 ms maximum in the sampled crowd, below the unchanged 200 ms
+limit. The installed loop confirmed 75 casts and 23 target acquisitions without
+a hard hold. Eight acquisitions used candidates beyond the old four-slot
+prefix. These are bounded exact-build observations, not general combat or
+long-session acceptance.
+
 The first executable profile is the user-requested tray:
 
 | Key | Required native ability name |
