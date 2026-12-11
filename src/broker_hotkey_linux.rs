@@ -510,6 +510,13 @@ fn run(
     events: &mpsc::Sender<Event>,
 ) -> Result<(), String> {
     let (submit, settle_after, trigger) = behavior;
+    let input_lease = if trigger == Trigger::Listen {
+        None
+    } else {
+        Some(crate::combat_input::reserve(
+            crate::combat_input::Owner::Broker,
+        )?)
+    };
     budget(cancel, started)?;
     let candidate = process::candidate(pid).map_err(err)?;
     if process::executable_metadata(&candidate)
@@ -601,6 +608,9 @@ fn run(
         return Err("Unsupported Ctrl+Alt+P keyboard mapping".into());
     }
     let validate = || -> Result<(), String> {
+        if input_lease.as_ref().is_some_and(|lease| lease.cancelled()) {
+            return Err("Broker input stopped".into());
+        }
         budget(cancel, started)?;
         let current = process::candidate(pid).map_err(err)?;
         if current.identity != candidate.identity

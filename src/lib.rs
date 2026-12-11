@@ -3,6 +3,15 @@
 pub mod api;
 #[cfg(feature = "window")]
 pub mod character_view;
+pub mod combat;
+pub mod combat_abilities;
+pub mod combat_dispatch;
+#[cfg(feature = "window")]
+pub mod combat_input;
+pub mod combat_memory;
+pub mod combat_relationship;
+#[cfg(feature = "window")]
+pub mod combat_view;
 pub mod discovery;
 pub mod feat_loader;
 pub mod feat_memory;

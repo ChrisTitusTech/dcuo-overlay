@@ -13,6 +13,7 @@ use std::{
 
 // December 1 client observed through Steam. Unknown executable builds stay closed.
 pub const PROFILE_ID: &str = "5138121473841e2edd43e68e71030e9e04044e814499a0c374b7a7480810642d";
+pub const COMBAT_ACTION_PROFILE: &str = "combat-abilities-v1";
 const NAMES_RVA: usize = 0x2177c50;
 const OBJECTS_RVA: usize = 0x2177cd8;
 const ENGINE_RVA: usize = 0x2161f00;
@@ -111,6 +112,8 @@ pub struct GroundSpawnSweep {
 }
 #[derive(Clone, Debug)]
 pub struct Sample {
+    pub combat: Option<Arc<crate::combat::Snapshot>>,
+    pub combat_status: String,
     pub position: [f32; 3],
     pub feats: Option<Arc<crate::feat_memory::Snapshot>>,
     pub feats_binding: Option<(usize, u64)>,
@@ -138,6 +141,8 @@ impl Sample {
     #[cfg(test)]
     pub(crate) fn synthetic(owner_index: u32) -> Self {
         Self {
+            combat: None,
+            combat_status: "Combat observation off".into(),
             position: [1.0, 2.0, 3.0],
             feats: None,
             feats_binding: None,
@@ -436,6 +441,10 @@ fn next_scan_cursor(index: u32, interrupted: bool) -> usize {
     index as usize + usize::from(!interrupted)
 }
 pub struct Reader {
+    combat_enabled: bool,
+    combat_sequence: u64,
+    combat_schemas: RefCell<HashMap<(usize, u32), bool>>,
+    combat_input_schema: RefCell<Option<[(usize, u32); 3]>>,
     feats_enabled: bool,
     broker_enabled: bool,
     broker: Option<Arc<crate::broker_memory::Snapshot>>,
@@ -620,6 +629,10 @@ impl Reader {
         }
         let candidate_pid = candidate.identity.pid;
         let mut reader = Self {
+            combat_enabled: false,
+            combat_sequence: 0,
+            combat_schemas: RefCell::new(HashMap::new()),
+            combat_input_schema: RefCell::new(None),
             feats_enabled: false,
             broker_enabled: false,
             broker: None,
@@ -1789,6 +1802,620 @@ impl Reader {
             self.feats_attempt = None;
         }
     }
+    pub fn set_combat_enabled(&mut self, enabled: bool) {
+        self.combat_enabled = enabled;
+    }
+    fn combat_bindings(&self, owner: &Ownership) -> Result<bool, String> {
+        let pawn = owner.objects[3].0;
+        let controller = owner.objects[2].0;
+        self.field(owner.classes[2], "PlayerInput", "ObjectProperty", 0x618, 8)?;
+        let input = self.ptr(add(controller, 0x618)?)?;
+        let manager = self.ptr(add(pawn, 0x724)?)?;
+        let combo = self.ptr(add(pawn, 0xb7c)?)?;
+        let classes = [
+            self.object(input)?,
+            self.object(manager)?,
+            self.object(combo)?,
+        ];
+        let mut identities = [(0, 0); 3];
+        for (i, (_, class, _)) in classes.iter().enumerate() {
+            identities[i] = (*class, self.object(*class)?.0);
+        }
+        if self.combat_input_schema.borrow().as_ref() != Some(&identities) {
+            for ((_, class, _), expected) in
+                classes
+                    .iter()
+                    .zip(["DCPlayerInput", "DCAbilityManager", "DCComboTree"])
+            {
+                if self.class_name(*class)? != expected {
+                    return Err("Unsupported combat input object".into());
+                }
+            }
+            let input_class = classes[0].1;
+            let manager_class = classes[1].1;
+            let combo_class = classes[2].1;
+            for (class, name, kind, offset, size) in [
+                (
+                    owner.classes[3],
+                    "AbilityManager",
+                    "ObjectProperty",
+                    0x724,
+                    8,
+                ),
+                (owner.classes[3], "ComboTree", "ObjectProperty", 0xb7c, 8),
+                (
+                    owner.classes[3],
+                    "CurSuperCharge",
+                    "FloatProperty",
+                    0x608,
+                    4,
+                ),
+                (
+                    owner.classes[3],
+                    "GameEffectActionLockCounter",
+                    "IntProperty",
+                    0x720,
+                    4,
+                ),
+                (owner.classes[2], "bCinematicMode", "BoolProperty", 0x4c0, 4),
+                (input_class, "uiMode", "ByteProperty", 0x2b8, 1),
+                (manager_class, "Owner", "ObjectProperty", 0x144, 8),
+                (manager_class, "abilityCache", "MapProperty", 0xb4, 72),
+                (combo_class, "Owner", "ObjectProperty", 0x5c, 8),
+                (combo_class, "bInputWindowOpen", "BoolProperty", 0x64, 4),
+                (
+                    combo_class,
+                    "delayedSuperpowerAttackType",
+                    "ByteProperty",
+                    0x68,
+                    1,
+                ),
+                (
+                    combo_class,
+                    "DefaultAttackSelectionBindings",
+                    "StructProperty",
+                    0xb4,
+                    72,
+                ),
+            ] {
+                self.field(class, name, kind, offset, size)?;
+            }
+            let flag = self.field(combo_class, "bInputWindowOpen", "BoolProperty", 0x64, 4)?;
+            if u32_at(&self.read(add(flag, 0xcc)?, 4)?, 0)? != 1 {
+                return Err("Input-window flag changed".into());
+            }
+            let prop = self.field(input_class, "Bindings", "ArrayProperty", 0x9c, 16)?;
+            let inner = self.ptr(add(prop, 0xcc)?)?;
+            if self.class_name(self.object(inner)?.1)? != "StructProperty"
+                || u32_at(&self.read(add(inner, 0x70)?, 4)?, 0)? != 28
+            {
+                return Err("Unsupported keyboard binding element".into());
+            }
+            let definition = self.ptr(add(inner, 0xcc)?)?;
+            if self.class_name(definition)? != "KeyBind" {
+                return Err("Unsupported keyboard binding definition".into());
+            }
+            self.field(definition, "Name", "NameProperty", 0, 8)?;
+            self.field(definition, "Command", "StrProperty", 8, 16)?;
+            for (name, mask) in [("Control", 1), ("Shift", 2), ("Alt", 4)] {
+                let field = self.field(definition, name, "BoolProperty", 0x18, 4)?;
+                if u32_at(&self.read(add(field, 0xcc)?, 4)?, 0)? != mask {
+                    return Err("Unsupported binding modifier layout".into());
+                }
+            }
+            *self.combat_input_schema.borrow_mut() = Some(identities);
+        }
+        let header = self.read(add(input, 0x9c)?, 16)?;
+        let data = pointer(u64_at(&header, 0)?)?;
+        let count = u32_at(&header, 8)? as usize;
+        let capacity = u32_at(&header, 12)? as usize;
+        if !(1..=512).contains(&count) || count > capacity || capacity > 1024 {
+            return Err("Keyboard binding array outside bounds".into());
+        }
+        let mut rows = Vec::new();
+        for first in (0..count).step_by(128) {
+            rows.extend(self.read(add(data, first * 28)?, (count - first).min(128) * 28)?);
+        }
+        let expected = [
+            ("TWO", "GBA_SuperPowerTwo"),
+            ("THREE", "GBA_SuperPowerThree"),
+            (
+                "GBA_SUPERPOWERTWO",
+                "SuperpowerTwoDown | OnRelease SuperpowerTwoUp",
+            ),
+            (
+                "GBA_SUPERPOWERTHREE",
+                "SuperpowerThreeDown | OnRelease SuperpowerThreeUp",
+            ),
+        ];
+        let mut found = [false; 4];
+        let mut strings = Vec::new();
+        for row in rows.chunks_exact(28) {
+            let name = self.name(u32_at(row, 0)?)?;
+            if let Some((index, (_, command))) = expected
+                .iter()
+                .enumerate()
+                .find(|(_, (key, _))| name.eq_ignore_ascii_case(key))
+            {
+                if found[index] || u32_at(row, 4)? != 0 || u32_at(row, 24)? != 0 {
+                    return Ok(false);
+                }
+                let pointer = pointer(u64_at(row, 8)?)?;
+                let len = u32_at(row, 16)? as usize;
+                let capacity = u32_at(row, 20)? as usize;
+                if !(1..=128).contains(&len) || len > capacity || capacity > 512 {
+                    return Ok(false);
+                }
+                let bytes = self.read(pointer, len * 2)?;
+                let units = bytes
+                    .chunks_exact(2)
+                    .map(|b| u16::from_le_bytes([b[0], b[1]]))
+                    .collect::<Vec<_>>();
+                if units.last() != Some(&0) || units[..units.len() - 1].contains(&0) {
+                    return Ok(false);
+                }
+                let text = String::from_utf16(&units[..units.len() - 1])
+                    .map_err(|_| "Invalid binding text")?;
+                if !text.eq_ignore_ascii_case(command) {
+                    return Ok(false);
+                }
+                found[index] = true;
+                strings.push((pointer, bytes));
+            }
+        }
+        if self.read(add(input, 0x9c)?, 16)? != header {
+            return Err("Keyboard bindings changed during capture".into());
+        }
+        for (i, before) in rows.chunks(128 * 28).enumerate() {
+            if self.read(add(data, i * 128 * 28)?, before.len())? != before {
+                return Err("Keyboard bindings changed during capture".into());
+            }
+        }
+        for (pointer, before) in strings {
+            if self.read(pointer, before.len())? != before {
+                return Err("Keyboard binding command changed".into());
+            }
+        }
+        Ok(found.into_iter().all(|present| present))
+    }
+    fn combat_character_schema(&self, class: usize) -> Result<bool, String> {
+        let generation = self.object(class)?.0;
+        if let Some(supported) = self.combat_schemas.borrow().get(&(class, generation)) {
+            return Ok(*supported);
+        }
+        // PawnList membership does not make every pawn a DCCharacter.
+        self.field(class, "NextPawn", "ObjectProperty", 0x2a8, 8)?;
+        self.field(class, "WorldInfo", "ObjectProperty", 0x164, 8)?;
+        let supported = matches!(
+            self.class_name(class)?.as_str(),
+            "DCCharacter" | "DCCharacterPlayer"
+        );
+        if supported {
+            for (name, kind, offset, size) in [
+                ("m_DCClientEntity", "StructProperty", 0x5c, 8),
+                ("m_esEntityID", "StructProperty", 0x68, 8),
+                ("Location", "StructProperty", 0xd0, 12),
+                ("MaxHealth", "FloatProperty", 0x5f4, 4),
+                ("CurHealth", "FloatProperty", 0x5f8, 4),
+            ] {
+                self.field(class, name, kind, offset, size)?;
+            }
+            for (name, offset, mask) in [
+                ("bHidden", 0x78, 0x400),
+                ("bDeleteMe", 0x78, 0x10000),
+                ("bPendingDelete", 0x80, 8),
+                ("bIsNPC", 0x568, 2),
+                ("bDead", 0x564, 0x20000),
+                ("bDeadOnServer", 0x568, 0x40),
+                ("bAttacking", 0x560, 0x100000),
+            ] {
+                let field = self.field(class, name, "BoolProperty", offset, 4)?;
+                if u32_at(&self.read(add(field, 0xcc)?, 4)?, 0)? != mask {
+                    return Err(format!("Combat flag schema mismatch for {name}"));
+                }
+            }
+        }
+        if self.combat_schemas.borrow().len() >= 64 {
+            return Err("Combat schema cache bound exceeded".into());
+        }
+        self.combat_schemas
+            .borrow_mut()
+            .insert((class, generation), supported);
+        Ok(supported)
+    }
+    fn combat_target(&self, owner: &Ownership) -> Result<(usize, usize), String> {
+        let controller = owner.objects[2].0;
+        let pawn = owner.objects[3].0;
+        self.field(
+            owner.classes[2],
+            "targetingSystemCurrent",
+            "ObjectProperty",
+            0x7f8,
+            8,
+        )?;
+        let mode = self.ptr(add(controller, 0x7f8)?)?;
+        let class = self.object(mode)?.1;
+        self.has_base(class, "DCTargetingModeBase")?;
+        for (name, offset) in [
+            ("Controller", 0x5c),
+            ("Character", 0x64),
+            ("currentTarget", 0x70),
+        ] {
+            self.field(class, name, "ObjectProperty", offset, 8)?;
+        }
+        // Read-only inspection of GetCurrentTarget's two virtual getters proved
+        // this exact chain; reject changed implementations rather than guessing.
+        let controller_getter = self.ptr(add(self.ptr(controller)?, 0x988)?)?;
+        let mode_getter = self.ptr(add(self.ptr(mode)?, 0x290)?)?;
+        if controller_getter != self.rva(0xb0d7f0)?
+            || mode_getter != self.rva(0xc87fb0)?
+            || self.ptr(add(mode, 0x5c)?)? != controller
+            || self.ptr(add(mode, 0x64)?)? != pawn
+        {
+            return Err("Unsupported current-target ownership or getter".into());
+        }
+        let target = u64_at(&self.read(add(mode, 0x70)?, 8)?, 0)?;
+        Ok((mode, if target == 0 { 0 } else { pointer(target)? }))
+    }
+    fn combat_snapshot(
+        &mut self,
+        owner: &Ownership,
+        position: [f32; 3],
+        values: [f32; 4],
+        started: Instant,
+    ) -> Result<crate::combat::Snapshot, String> {
+        use crate::combat::{
+            AbilityStatus, Action, ActionEvidence, ActionKind, Binding, Classification, Coverage,
+            Entity, EntityKey, Field, Player, Position, Primitive, Snapshot,
+        };
+        let world = pointer(owner.world_pointer)?;
+        let world_class = self.object(world)?.1;
+        self.has_base(world_class, "WorldInfo")?;
+        self.field(world_class, "PawnList", "ObjectProperty", 0x5c8, 8)?;
+        self.field(world_class, "TimeSeconds", "FloatProperty", 0x4e8, 4)?;
+        let table = self.read(self.rva(OBJECTS_RVA)?, 16)?;
+        let objects = pointer(u64_at(&table, 0)?)?;
+        let count = u32_at(&table, 8)? as usize;
+        object_table_bounds(count, u32_at(&table, 12)? as usize)?;
+        let pawn = owner.objects[3].0;
+        self.combat_character_schema(owner.classes[3])?;
+        let owner_id = u64_at(&self.read(add(pawn, 0x68)?, 8)?, 0)?;
+        let local_client = self.ptr(add(pawn, 0x5c)?)?;
+        let target = self.combat_target(owner).ok();
+        let ability_result = self.combat_bindings(owner).and_then(|bindings| {
+            crate::combat_abilities::capture(
+                self.candidate.mapping.start,
+                pawn,
+                owner.objects[2].0,
+                |address, len| self.read(address, len),
+            )
+            .map(|facts| (bindings, facts))
+        });
+        let mut action_facts = None;
+        let (ability_status, abilities, gameplay) = match ability_result {
+            Ok((bindings, facts)) => {
+                let cinematic =
+                    u32_at(&self.read(add(owner.objects[2].0, 0x4c0)?, 4)?, 0)? & 0x20000 != 0;
+                let gameplay = !facts.chat_open && facts.ui_mode == 0 && !cinematic;
+                if bindings {
+                    action_facts = Some((
+                        facts.input_window && facts.combo_idle,
+                        facts.abilities.clone(),
+                    ));
+                }
+                let notes = if bindings {
+                    "Keyboard bindings match"
+                } else {
+                    "Keyboard bindings unsupported"
+                };
+                let status = format!(
+                    "{notes}; chat {}; UI mode {}; input window {}; combo idle {}. {}",
+                    if facts.chat_open { "open" } else { "closed" },
+                    facts.ui_mode,
+                    facts.input_window,
+                    facts.combo_idle,
+                    facts
+                        .errors
+                        .iter()
+                        .map(|(slot, error)| format!("Slot {slot}: {error}"))
+                        .collect::<Vec<_>>()
+                        .join("; ")
+                );
+                let abilities = facts
+                    .abilities
+                    .into_iter()
+                    .map(|ability| AbilityStatus {
+                        slot: ability.slot,
+                        name: ability.name,
+                        cooldown_ms: ability.cooldown_ms.map(|value| Field {
+                            value,
+                            observed_at: started,
+                        }),
+                        resources_ready: ability.power_enough.map(|value| Field {
+                            value,
+                            observed_at: started,
+                        }),
+                        range_units: Some(Field {
+                            value: f64::from(ability.range_units),
+                            observed_at: started,
+                        }),
+                    })
+                    .collect::<Vec<_>>();
+                (
+                    status,
+                    abilities,
+                    Some(Field {
+                        value: gameplay,
+                        observed_at: started,
+                    }),
+                )
+            }
+            Err(error) => (
+                format!("Ability observation unavailable: {error}"),
+                Vec::new(),
+                None,
+            ),
+        };
+        let captured = crate::combat_memory::capture(
+            crate::combat_memory::Context {
+                world,
+                player: pawn,
+                objects,
+                object_count: count,
+            },
+            |address, len| self.read(address, len),
+            |class| self.combat_character_schema(class),
+        )?;
+        if self.read(self.rva(OBJECTS_RVA)?, 16)? != table
+            || u64_at(&self.read(add(pawn, 0x68)?, 8)?, 0)? != owner_id
+        {
+            return Err("Combat table or player entity changed".into());
+        }
+        let target =
+            target.filter(|before| self.combat_target(owner).ok().as_ref() == Some(before));
+        let mut entities = Vec::new();
+        let mut current_target = None;
+        let mut records = captured.records;
+        records.sort_by(|a, b| {
+            let rank = |record: &crate::combat_memory::Record| {
+                let selected = target.is_some_and(|(_, actor)| actor == record.actor);
+                let distance = record
+                    .position
+                    .iter()
+                    .zip(position)
+                    .map(|(a, b)| (f64::from(*a) - f64::from(b)).powi(2))
+                    .sum::<f64>();
+                (!selected, distance)
+            };
+            let (a_selected, a_distance) = rank(a);
+            let (b_selected, b_distance) = rank(b);
+            a_selected
+                .cmp(&b_selected)
+                .then(a_distance.total_cmp(&b_distance))
+        });
+        for (index, record) in records.into_iter().enumerate() {
+            // These are session-local observation keys. Native hostility and
+            // targetability/lifetime action contracts remain independently unknown.
+            let key = EntityKey {
+                object_index: record.index,
+                object_id: record.entity_id,
+                lifetime: record.actor as u64,
+            };
+            if target.is_some_and(|(_, actor)| actor == record.actor) {
+                current_target = Some(Field {
+                    value: key,
+                    observed_at: started,
+                });
+            }
+            let (hostile, targetable) = if index < 4 && record.npc {
+                let native_entity = self.ptr(add(record.client_entity, 8)?)?;
+                if u64_at(&self.read(add(native_entity, 0x48)?, 8)?, 0)? != record.entity_id {
+                    return Err("Combat native entity binding changed".into());
+                }
+                let hostile = crate::combat_relationship::hostile(
+                    self.candidate.mapping.start,
+                    local_client,
+                    record.client_entity,
+                    |address, len| self.read(address, len),
+                )
+                .ok()
+                .flatten();
+                let targetable = crate::combat_relationship::targetable(
+                    self.candidate.mapping.start,
+                    local_client,
+                    record.client_entity,
+                    record.actor,
+                    |address, len| self.read(address, len),
+                )
+                .ok()
+                .flatten();
+                if self.ptr(add(record.actor, 0x5c)?)? != record.client_entity
+                    || u64_at(&self.read(add(record.actor, 0x68)?, 8)?, 0)? != record.entity_id
+                {
+                    return Err("Combat actor changed during relationship reads".into());
+                }
+                (hostile, targetable)
+            } else {
+                (None, None)
+            };
+            entities.push(Entity {
+                name: record.name.map(|value| Field {
+                    value,
+                    observed_at: started,
+                }),
+                npc: Some(Field {
+                    value: record.npc,
+                    observed_at: started,
+                }),
+                attacking: Some(Field {
+                    value: record.attacking,
+                    observed_at: started,
+                }),
+                key,
+                world: world as u64,
+                membership: Some(Field {
+                    value: true,
+                    observed_at: started,
+                }),
+                classification: if record.npc && hostile == Some(true) {
+                    Some(Field {
+                        value: Classification::Monster,
+                        observed_at: started,
+                    })
+                } else {
+                    (!record.npc && self.class_name(record.class)? == "DCCharacterPlayer")
+                        .then_some(Field {
+                            value: Classification::Player,
+                            observed_at: started,
+                        })
+                },
+                hostile: hostile.map(|value| Field {
+                    value,
+                    observed_at: started,
+                }),
+                targetable: targetable.map(|value| Field {
+                    value,
+                    observed_at: started,
+                }),
+                position: Some(Field {
+                    value: Position {
+                        xyz: record.position.map(f64::from),
+                        frame: world as u64,
+                        world: world as u64,
+                    },
+                    observed_at: started,
+                }),
+                alive: Some(Field {
+                    value: !record.dead && record.health > 0.0,
+                    observed_at: started,
+                }),
+                health: Some(Field {
+                    value: f64::from(record.health / record.max_health),
+                    observed_at: started,
+                }),
+            });
+        }
+        self.combat_sequence = self
+            .combat_sequence
+            .checked_add(1)
+            .ok_or("Combat sequence exhausted")?;
+        let mut actions = Vec::new();
+        if let Some((input_window, facts)) = action_facts {
+            let lock = u32_at(&self.read(add(pawn, 0x720)?, 4)?, 0)?;
+            let flags = u32_at(&self.read(add(pawn, 0x564)?, 4)?, 0)?;
+            let can_cast = input_window
+                && lock == 0
+                && flags
+                    & (0x4000 | 0x10000 | 0x20000 | 0x80000 | 0x800000 | 0x2000000 | 0x4000000)
+                    == 0;
+            for ability in facts {
+                let range = current_target
+                    .as_ref()
+                    .and_then(|target| entities.iter().find(|entity| entity.key == target.value))
+                    .and_then(|entity| entity.position.as_ref())
+                    .map(|target| {
+                        let distance = position
+                            .iter()
+                            .map(|value| f64::from(*value))
+                            .zip(target.value.xyz)
+                            .map(|(a, b)| (a - b).powi(2))
+                            .sum::<f64>()
+                            .sqrt();
+                        distance.is_finite() && distance <= f64::from(ability.range_units)
+                    });
+                actions.push(ActionEvidence {
+                    action: Some(Action {
+                        kind: ActionKind::Ability(ability.slot),
+                        primitive: Primitive::Tap,
+                        keys: vec![ability.slot.to_string()],
+                        duration_ms: 0,
+                        contract_revision: 1,
+                        targeted: true,
+                    }),
+                    target: current_target.as_ref().map(|field| field.value),
+                    kind: ActionKind::Ability(ability.slot),
+                    contract_revision: 1,
+                    ready: ability.cooldown_ms.zip(ability.power_enough).map(
+                        |(cooldown, resources)| Field {
+                            value: cooldown == 0 && resources,
+                            observed_at: started,
+                        },
+                    ),
+                    eligible: Some(Field {
+                        value: can_cast,
+                        observed_at: started,
+                    }),
+                    // This profile requests ordinary casts within the declared
+                    // client range. Passive line-of-sight and server acceptance
+                    // are not established by this geometric distance predicate.
+                    range: range.map(|value| Field {
+                        value,
+                        observed_at: started,
+                    }),
+                    targetless: None,
+                    cue: None,
+                });
+            }
+        }
+        let end = Instant::now();
+        Ok(Snapshot {
+            binding: Binding {
+                pawn: pawn as u64,
+                context_generation: 0,
+                pid: self.candidate.identity.pid as u32,
+                process_start: self.candidate.identity.start_ticks,
+                build: PROFILE_ID.into(),
+                profile: if actions.is_empty() {
+                    "combat-observe-v1"
+                } else {
+                    COMBAT_ACTION_PROFILE
+                }
+                .into(),
+                session: 1,
+                world: world as u64,
+                owner: owner_id,
+            },
+            sequence: self.combat_sequence,
+            capture_start: started,
+            capture_end: end,
+            expires_at: started + std::time::Duration::from_millis(500),
+            player: Player {
+                abilities,
+                ability_status,
+                owner: Some(Field {
+                    value: owner_id,
+                    observed_at: started,
+                }),
+                position: Some(Field {
+                    value: Position {
+                        xyz: position.map(f64::from),
+                        frame: world as u64,
+                        world: world as u64,
+                    },
+                    observed_at: started,
+                }),
+                alive: Some(Field {
+                    value: values[1] > 0.0,
+                    observed_at: started,
+                }),
+                current_target,
+                health: Some(Field {
+                    value: f64::from(values[1] / values[0]),
+                    observed_at: started,
+                }),
+                gameplay,
+                actions,
+            },
+            entities,
+            coverage: if captured.complete {
+                Coverage::Complete
+            } else if captured.truncated {
+                Coverage::Truncated
+            } else {
+                Coverage::Partial
+            },
+        })
+    }
     fn bind_feats(&mut self, owner: &Ownership) -> bool {
         let pawn = owner.objects[3].0;
         let binding = (|| -> Result<(usize, u64), String> {
@@ -1940,6 +2567,8 @@ impl Reader {
             self.metadata_cache.borrow_mut().clear();
             self.area_schemas.borrow_mut().clear();
             self.collectible_schemas.borrow_mut().clear();
+            self.combat_schemas.borrow_mut().clear();
+            *self.combat_input_schema.borrow_mut() = None;
             self.classes = None;
             self.ground_scan.class_names.clear();
             for (index, expected) in [(0, "None"), (1, "ByteProperty"), (2, "IntProperty")] {
@@ -1973,6 +2602,34 @@ impl Reader {
             float(&bytes, 12)?,
         ];
         validate_values(position, values)?;
+        let (combat, combat_status) = if self.combat_enabled {
+            self.collectible_deadline
+                .set(Some(Instant::now() + std::time::Duration::from_millis(200)));
+            let result = self.combat_snapshot(&before, position, values, observed_at);
+            self.collectible_deadline.set(None);
+            match result {
+                Ok(snapshot) => {
+                    let count = snapshot
+                        .entities
+                        .iter()
+                        .filter(|e| e.npc.as_ref().is_some_and(|f| f.value))
+                        .count();
+                    let hostile = snapshot
+                        .entities
+                        .iter()
+                        .filter(|e| e.hostile.as_ref().is_some_and(|field| field.value))
+                        .count();
+                    let status = format!(
+                        "{count} observed NPCs; {hostile} native hostile matches; {:?} loaded-pawn coverage. Relationship checks cover the selected/nearest four candidates.",
+                        snapshot.coverage
+                    );
+                    (Some(Arc::new(snapshot)), status)
+                }
+                Err(error) => (None, format!("Combat observation unavailable: {error}")),
+            }
+        } else {
+            (None, "Combat observation off".into())
+        };
         let collectible = None;
         let (ground_spawns, ground_spawns_status) = if self.ground_spawns_enabled && optional {
             self.collectible_deadline
@@ -2002,6 +2659,8 @@ impl Reader {
         self.ground_scan.accept_pending_sweep();
         self.bind_feats(&before);
         Ok(Sample {
+            combat,
+            combat_status,
             ground_spawn_sweep: (self.ground_scan.owner.as_ref() == Some(&before))
                 .then(|| self.ground_scan.published_sweep.clone())
                 .flatten(),
@@ -2822,6 +3481,10 @@ mod tests {
             .unwrap()
             .remove(0);
         let mut reader = Reader {
+            combat_enabled: false,
+            combat_sequence: 0,
+            combat_schemas: RefCell::new(HashMap::new()),
+            combat_input_schema: RefCell::new(None),
             feats_enabled: false,
             broker_enabled: false,
             broker: None,

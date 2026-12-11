@@ -204,6 +204,13 @@ fn start(
         .name("broker-hotkey".into())
         .spawn(move || {
             let result = (|| {
+                let input_lease = if listen {
+                    None
+                } else {
+                    Some(crate::combat_input::reserve(
+                        crate::combat_input::Owner::Broker,
+                    )?)
+                };
                 let started = Instant::now();
                 let candidate = process::candidate(pid).map_err(|e| e.to_string())?;
                 if process::executable_metadata(&candidate)
@@ -214,6 +221,9 @@ fn start(
                     return Err("Unsupported game build for Browse input".into());
                 }
                 let check_identity = || -> Result<(), String> {
+                    if input_lease.as_ref().is_some_and(|lease| lease.cancelled()) {
+                        return Err("Broker input stopped".into());
+                    }
                     if c.load(Ordering::Acquire) || started.elapsed() >= Duration::from_secs(60) {
                         return Err("Browse input cancelled or expired".into());
                     }

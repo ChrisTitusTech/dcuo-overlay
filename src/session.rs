@@ -143,7 +143,7 @@ enum Update {
     Scan(Result<Progress, String>),
     Done,
     Lost,
-    Native(Result<native::Sample, String>),
+    Native(Result<Arc<native::Sample>, String>),
 }
 struct Event {
     generation: u64,
@@ -196,6 +196,8 @@ pub struct Controller {
     broker_enabled: Arc<AtomicBool>,
     ground_spawns_enabled: Arc<AtomicBool>,
     ground_spawns_enabled_since: Option<Instant>,
+    combat_enabled: Arc<AtomicBool>,
+    combat_enabled_since: Option<Instant>,
     auto_reconnect: bool,
     recovery: Option<Recovery>,
     auto_connect: bool,
@@ -225,6 +227,13 @@ impl Controller {
         let worker_feats = feats_enabled.clone();
         let broker_enabled = Arc::new(AtomicBool::new(false));
         let worker_broker = broker_enabled.clone();
+        let combat_enabled = Arc::new(AtomicBool::new(false));
+        let worker_features = WorkerFeatures {
+            feats: worker_feats,
+            broker: worker_broker,
+            ground_spawns: worker_ground_spawns,
+            combat: combat_enabled.clone(),
+        };
         let api_events = events.clone();
         let api_generation = generation.clone();
         let api_stop = stopping.clone();
@@ -236,9 +245,7 @@ impl Controller {
                 events,
                 worker_generation,
                 worker_stop,
-                worker_feats,
-                worker_broker,
-                worker_ground_spawns,
+                worker_features,
             )
         });
         let mut result = Self {
@@ -260,6 +267,8 @@ impl Controller {
             broker_enabled,
             ground_spawns_enabled,
             ground_spawns_enabled_since: None,
+            combat_enabled,
+            combat_enabled_since: None,
             auto_reconnect: false,
             recovery: None,
             auto_connect: true,
@@ -271,6 +280,10 @@ impl Controller {
     pub fn view(&self) -> &View {
         &self.view
     }
+    /// Isolated shell smoke checks must not attach another reader to a live game.
+    pub fn disable_startup_connection(&mut self) {
+        self.auto_connect = false;
+    }
     /// Broker reads run only while their view is visible.
     pub fn set_broker_enabled(&self, enabled: bool) {
         self.broker_enabled.store(enabled, Ordering::Release);
@@ -278,6 +291,20 @@ impl Controller {
     /// Feat scans run only while their view is visible.
     pub fn set_feats_enabled(&self, enabled: bool) {
         self.feats_enabled.store(enabled, Ordering::Release);
+    }
+    pub fn set_combat_enabled(&mut self, enabled: bool) {
+        if self.combat_enabled.swap(enabled, Ordering::AcqRel) != enabled {
+            self.combat_enabled_since = enabled.then(Instant::now);
+            if let Some(sample) = &mut self.view.native {
+                sample.combat = None;
+                sample.combat_status = if enabled {
+                    "Waiting for fresh combat observations"
+                } else {
+                    "Combat observation off"
+                }
+                .into();
+            }
+        }
     }
     /// Optional world traversal never resets the player or map session.
     pub fn set_ground_spawns_enabled(&mut self, enabled: bool) {
@@ -641,10 +668,20 @@ impl Controller {
                     self.view.status = format!("Name experiment stopped: {error}");
                 }
                 Update::Native(result) if self.view.connected && !self.view.paused => {
-                    match result {
+                    match result.map(Arc::unwrap_or_clone) {
                         Ok(mut sample)
                             if sample.observed_at.elapsed() <= Duration::from_secs(1) =>
                         {
+                            if !self.combat_enabled.load(Ordering::Acquire)
+                                || self
+                                    .combat_enabled_since
+                                    .is_none_or(|since| sample.observed_at < since)
+                            {
+                                sample.combat = None;
+                            }
+                            if let Some(combat) = &mut sample.combat {
+                                Arc::make_mut(combat).binding.session = event.generation;
+                            }
                             // Queued samples from before the latest enable cannot
                             // restore optional markers after an off/on transition.
                             if !self.ground_spawns_enabled.load(Ordering::Acquire)
@@ -689,6 +726,10 @@ impl Controller {
                                 retain_feats(&mut self.view.feats, feats);
                             }
                             self.last_native_owner = Some(sample.clone());
+                            if let Some(combat) = &mut sample.combat {
+                                Arc::make_mut(combat).binding.context_generation =
+                                    self.view.location_generation;
+                            }
                             self.view.native = Some(sample);
                             self.view.native_status = "Experimental controlled-pawn physics; character identity and map context unproven".into();
                         }
@@ -944,14 +985,18 @@ fn api_loop(
     }
 }
 
+struct WorkerFeatures {
+    feats: Arc<AtomicBool>,
+    broker: Arc<AtomicBool>,
+    ground_spawns: Arc<AtomicBool>,
+    combat: Arc<AtomicBool>,
+}
 fn worker_loop(
     commands: Receiver<Command>,
     events: SyncSender<Event>,
     generation: Arc<AtomicU64>,
     stopping: Arc<AtomicBool>,
-    feats_enabled: Arc<AtomicBool>,
-    broker_enabled: Arc<AtomicBool>,
-    ground_spawns_enabled: Arc<AtomicBool>,
+    features: WorkerFeatures,
 ) {
     let mut attached: Option<process::Candidate> = None;
     let mut attached_generation = 0;
@@ -1174,15 +1219,16 @@ fn worker_loop(
         {
             last_sample = Instant::now();
             let result = if let Some(reader) = reader.as_mut() {
-                reader.set_broker_enabled(broker_enabled.load(Ordering::Acquire));
-                reader.set_feats_enabled(feats_enabled.load(Ordering::Acquire));
-                reader.set_ground_spawns_enabled(ground_spawns_enabled.load(Ordering::Acquire));
+                reader.set_broker_enabled(features.broker.load(Ordering::Acquire));
+                reader.set_feats_enabled(features.feats.load(Ordering::Acquire));
+                reader.set_ground_spawns_enabled(features.ground_spawns.load(Ordering::Acquire));
+                reader.set_combat_enabled(features.combat.load(Ordering::Acquire));
                 reader.sample_with_progress(|sample| {
                     deliver(
                         &events,
                         Event {
                             generation: attached_generation,
-                            update: Update::Native(sample),
+                            update: Update::Native(sample.map(Arc::new)),
                         },
                         &generation,
                         &stopping,
@@ -1206,7 +1252,7 @@ fn worker_loop(
                 &events,
                 Event {
                     generation: attached_generation,
-                    update: Update::Native(result),
+                    update: Update::Native(result.map(Arc::new)),
                 },
                 &generation,
                 &stopping,
@@ -1850,6 +1896,8 @@ mod tests {
                 broker_enabled: Arc::new(AtomicBool::new(false)),
                 ground_spawns_enabled: Arc::new(AtomicBool::new(false)),
                 ground_spawns_enabled_since: None,
+                combat_enabled: Arc::new(AtomicBool::new(false)),
+                combat_enabled_since: None,
                 auto_reconnect: false,
                 recovery: None,
                 auto_connect: false,
@@ -1873,6 +1921,101 @@ mod tests {
             build: native::PROFILE_ID.into(),
             captured_at: 1,
         }
+    }
+    #[test]
+    fn combat_toggle_rejects_queued_data_and_binds_owner_context() {
+        fn sample(owner: u32) -> native::Sample {
+            let mut sample = native::Sample::synthetic(owner);
+            let at = sample.observed_at;
+            sample.combat = Some(Arc::new(crate::combat::Snapshot {
+                binding: crate::combat::Binding {
+                    pawn: 0x10000,
+                    context_generation: 999,
+                    pid: 42,
+                    process_start: 1,
+                    build: "synthetic".into(),
+                    profile: "synthetic".into(),
+                    session: 999,
+                    world: 1,
+                    owner: u64::from(owner),
+                },
+                sequence: 1,
+                capture_start: at,
+                capture_end: at,
+                expires_at: at + Duration::from_secs(1),
+                player: crate::combat::Player::default(),
+                entities: Vec::new(),
+                coverage: crate::combat::Coverage::Partial,
+            }));
+            sample
+        }
+        let (mut controller, events) = offline_controller();
+        controller.view.connected = true;
+        let old = sample(1);
+        controller.set_combat_enabled(true);
+        events
+            .send(Event {
+                generation: 1,
+                update: Update::Native(Ok(Arc::new(old))),
+            })
+            .unwrap();
+        controller.poll();
+        assert!(controller.view.native.as_ref().unwrap().combat.is_none());
+        let fresh = sample(1);
+        events
+            .send(Event {
+                generation: 1,
+                update: Update::Native(Ok(Arc::new(fresh.clone()))),
+            })
+            .unwrap();
+        controller.poll();
+        let binding = &controller
+            .view
+            .native
+            .as_ref()
+            .unwrap()
+            .combat
+            .as_ref()
+            .unwrap()
+            .binding;
+        assert_eq!(binding.session, 1);
+        assert_eq!(
+            binding.context_generation,
+            controller.view.location_generation
+        );
+        controller.set_combat_enabled(false);
+        assert!(controller.view.native.as_ref().unwrap().combat.is_none());
+        controller.set_combat_enabled(true);
+        events
+            .send(Event {
+                generation: 1,
+                update: Update::Native(Ok(Arc::new(fresh))),
+            })
+            .unwrap();
+        controller.poll();
+        assert!(controller.view.native.as_ref().unwrap().combat.is_none());
+        let generation = controller.view.location_generation;
+        events
+            .send(Event {
+                generation: 1,
+                update: Update::Native(Ok(Arc::new(sample(2)))),
+            })
+            .unwrap();
+        controller.poll();
+        assert!(controller.view.location_generation > generation);
+        assert_eq!(
+            controller
+                .view
+                .native
+                .as_ref()
+                .unwrap()
+                .combat
+                .as_ref()
+                .unwrap()
+                .binding
+                .context_generation,
+            controller.view.location_generation
+        );
     }
     #[test]
     fn wiki_results_reject_old_requests_and_cancelled_generations() {
@@ -1913,7 +2056,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Err("Loading".into())),
+                update: Update::Native(Err("Loading".into()).map(Arc::new)),
             })
             .unwrap();
         controller.poll();
@@ -1923,7 +2066,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(native::Sample::synthetic(2))),
+                update: Update::Native(Ok(Arc::new(native::Sample::synthetic(2)))),
             })
             .unwrap();
         controller.poll();
@@ -1983,7 +2126,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(first)),
+                update: Update::Native(Ok(Arc::new(first))),
             })
             .unwrap();
         controller.poll();
@@ -1996,7 +2139,7 @@ mod tests {
             events
                 .send(Event {
                     generation: 1,
-                    update: Update::Native(result),
+                    update: Update::Native(result.map(Arc::new)),
                 })
                 .unwrap();
             controller.poll();
@@ -2010,7 +2153,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(native::Sample::synthetic(2))),
+                update: Update::Native(Ok(Arc::new(native::Sample::synthetic(2)))),
             })
             .unwrap();
         controller.poll();
@@ -2030,7 +2173,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(changed)),
+                update: Update::Native(Ok(Arc::new(changed))),
             })
             .unwrap();
         controller.poll();
@@ -2071,7 +2214,7 @@ mod tests {
             events
                 .send(Event {
                     generation: 1,
-                    update: Update::Native(Ok(fresh)),
+                    update: Update::Native(Ok(Arc::new(fresh))),
                 })
                 .unwrap();
             controller.poll();
@@ -2106,7 +2249,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(before_enable)),
+                update: Update::Native(Ok(Arc::new(before_enable))),
             })
             .unwrap();
         controller.poll();
@@ -2132,7 +2275,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(fresh.clone())),
+                update: Update::Native(Ok(Arc::new(fresh.clone()))),
             })
             .unwrap();
         controller.poll();
@@ -2153,7 +2296,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(fresh.clone())),
+                update: Update::Native(Ok(Arc::new(fresh.clone()))),
             })
             .unwrap();
         controller.poll();
@@ -2179,7 +2322,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(fresh)),
+                update: Update::Native(Ok(Arc::new(fresh))),
             })
             .unwrap();
         controller.poll();
@@ -2213,7 +2356,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(marker_sample())),
+                update: Update::Native(Ok(Arc::new(marker_sample()))),
             })
             .unwrap();
         controller.poll();
@@ -2238,7 +2381,7 @@ mod tests {
         events
             .send(Event {
                 generation: 0,
-                update: Update::Native(Ok(native::Sample::synthetic(1))),
+                update: Update::Native(Ok(Arc::new(native::Sample::synthetic(1)))),
             })
             .unwrap();
         controller.poll();
@@ -2247,7 +2390,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(native::Sample::synthetic(1))),
+                update: Update::Native(Ok(Arc::new(native::Sample::synthetic(1)))),
             })
             .unwrap();
         controller.poll();
@@ -2273,7 +2416,7 @@ mod tests {
             events
                 .send(Event {
                     generation: 1,
-                    update: Update::Native(Err("Unsupported executable".into())),
+                    update: Update::Native(Err("Unsupported executable".into()).map(Arc::new)),
                 })
                 .unwrap();
             controller.poll();
@@ -2291,7 +2434,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(stale)),
+                update: Update::Native(Ok(Arc::new(stale))),
             })
             .unwrap();
         controller.poll();
@@ -2300,7 +2443,7 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Err("Loading".into())),
+                update: Update::Native(Err("Loading".into()).map(Arc::new)),
             })
             .unwrap();
         controller.poll();
@@ -2317,7 +2460,7 @@ mod tests {
             events
                 .send(Event {
                     generation: 1,
-                    update: Update::Native(Ok(native::Sample::synthetic(owner))),
+                    update: Update::Native(Ok(Arc::new(native::Sample::synthetic(owner)))),
                 })
                 .unwrap();
             controller.poll();
@@ -2336,13 +2479,13 @@ mod tests {
         events
             .send(Event {
                 generation: 1,
-                update: Update::Native(Ok(native::Sample::synthetic(1))),
+                update: Update::Native(Ok(Arc::new(native::Sample::synthetic(1)))),
             })
             .unwrap();
         events
             .send(Event {
                 generation: 2,
-                update: Update::Native(Ok(native::Sample::synthetic(1))),
+                update: Update::Native(Ok(Arc::new(native::Sample::synthetic(1)))),
             })
             .unwrap();
         controller.poll();

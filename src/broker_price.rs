@@ -82,6 +82,7 @@ enum Action {
 }
 #[derive(Default)]
 pub struct PriceEntry {
+    input_generation: Option<u64>,
     wake: Option<Hotkey>,
     queued: Option<Instant>,
     last_press: Option<Instant>,
@@ -458,6 +459,16 @@ impl PriceEntry {
         snapshot: Option<&Snapshot>,
         visible: bool,
     ) {
+        let generation = crate::combat_input::cancellation_generation();
+        if self
+            .input_generation
+            .replace(generation)
+            .is_some_and(|previous| previous != generation)
+        {
+            self.cancel();
+            self.status = "Game input stopped; press a new shortcut to start again".into();
+            return;
+        }
         let Some(pid) = pid else {
             self.cancel();
             return;

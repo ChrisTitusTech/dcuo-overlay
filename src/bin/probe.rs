@@ -45,6 +45,52 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         .collect::<Vec<_>>()
         .as_slice()
     {
+        ["combat-check", "--pid", pid] => {
+            let mut reader = dcuo_companion::native::Reader::new(pid.parse()?)?;
+            reader.set_combat_enabled(true);
+            let config = dcuo_companion::combat::Config::ability_test();
+            for _ in 0..30 {
+                let sample = reader.sample()?;
+                if let Some(snapshot) = sample.combat {
+                    let result = dcuo_companion::combat::Evaluator::default().evaluate(&config, &snapshot, std::time::Instant::now());
+                    if let Some(intent) = result.intent {
+                        let started = std::time::Instant::now();
+                        dcuo_companion::combat_dispatch::revalidate(&config, &intent, || false)?;
+                        println!("read-only dispatch guard passed in {}ms for {:?}; no inputs sent", started.elapsed().as_millis(), intent.action.kind);
+                        return Ok(());
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            return Err("No fresh eligible current hostile target in bounded read-only dispatch check; no inputs sent".into());
+        },
+        ["combat", "--pid", pid] => {
+            let mut reader = dcuo_companion::native::Reader::new(pid.parse()?)?;
+            reader.set_combat_enabled(true);
+            let mut successes = 0;
+            for _ in 0..5 {
+                let sample = reader.sample()?;
+                println!("{}", sample.combat_status);
+                if let Some(snapshot) = sample.combat {
+                    println!("{}", snapshot.player.ability_status);
+                    for ability in &snapshot.player.abilities {
+                        println!("slot={} name={} cooldown_ms={:?} resources_ready={:?}", ability.slot, ability.name,
+                            ability.cooldown_ms.as_ref().map(|field| field.value), ability.resources_ready.as_ref().map(|field| field.value));
+                    }
+                    let player = snapshot.player.position.as_ref().ok_or("Missing player position")?;
+                    let nearest = snapshot.entities.iter().filter(|entity| entity.npc.as_ref().is_some_and(|field| field.value))
+                        .filter_map(|entity| entity.position.as_ref()).map(|position| {
+                            player.value.xyz.iter().zip(position.value.xyz).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt()
+                        }).min_by(f64::total_cmp);
+                    println!("native_hostile={} native_targetable={}", snapshot.entities.iter().filter(|entity| entity.hostile.as_ref().is_some_and(|field| field.value)).count(), snapshot.entities.iter().filter(|entity| entity.targetable.as_ref().is_some_and(|field| field.value)).count());
+                    println!("capture_ms={} current_target_observed={} nearest_npc_game_units={nearest:?}; no game inputs; hostility/context/action contracts unavailable",
+                        snapshot.capture_end.duration_since(snapshot.capture_start).as_millis(), snapshot.player.current_target.is_some());
+                    successes += 1;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(250));
+            }
+            if successes == 0 { return Err("No valid combat observations in the bounded probe".into()); }
+        },
         ["list"] => {
             let candidates = process::discover()?;
             println!("DCGAME.EXE candidates: {}", candidates.len());
@@ -88,7 +134,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
         ["search-name", "--pid", pid] => search_name(pid.parse()?, 1)?,
         ["search-name", "--pid", pid, "--batches", batches] => search_name(pid.parse()?, batches.parse()?)?,
-        _ => return Err("usage: dcuo-probe list | inspect --pid PID | search-name --pid PID [--batches 1..128] (reference on stdin) | self-test".into()),
+        _ => return Err("usage: dcuo-probe list | inspect --pid PID | combat --pid PID | search-name --pid PID [--batches 1..128] (reference on stdin) | self-test".into()),
     }
     Ok(())
 }
