@@ -313,6 +313,15 @@ unknown/stale data, automatic fresh rearming and Stop, while unconfirmed casts,
 releases and transport continue to latch. Install the tested companion locally;
 no native protocol/helper change is needed.
 
+The next scan follow-up replaces the fixed four nearest relationship queries
+with a sixteen-query living-NPC budget and fair rotation. Prove coverage beyond
+the old prefix, priority for selected/in-range NPCs, movement/list churn and
+owner/world resets using synthetic observations, then measure live capture cost
+without raising existing deadlines. Query outcomes remain fresh per-field facts;
+cursor state never grants action permission. Loop locally through acquisition,
+casts and recoverable guards, addressing demonstrated failures within the
+existing native contracts before handback.
+
 ### C0: Field feasibility and evidence contracts
 
 Inventory the exact-build current-world actor source, lifetime identity,

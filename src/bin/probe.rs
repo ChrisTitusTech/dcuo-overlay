@@ -96,7 +96,12 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             player.value.xyz.iter().zip(position.value.xyz).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt()
                         }).min_by(f64::total_cmp);
                     println!("native_hostile={} native_targetable={}", snapshot.entities.iter().filter(|entity| entity.hostile.as_ref().is_some_and(|field| field.value)).count(), snapshot.entities.iter().filter(|entity| entity.targetable.as_ref().is_some_and(|field| field.value)).count());
-                    println!("capture_ms={} current_target_observed={} nearest_npc_game_units={nearest:?}; no game inputs",
+                    let target_state = match snapshot.player.target_state.as_ref().map(|field| field.value) {
+                        None => "unknown",
+                        Some(None) => "empty",
+                        Some(Some(_)) => "selected",
+                    };
+                    println!("capture_ms={} current_target_observed={} target_state={target_state} nearest_npc_game_units={nearest:?}; no game inputs",
                         snapshot.capture_end.duration_since(snapshot.capture_start).as_millis(), snapshot.player.current_target.is_some());
                     let evaluation = dcuo_companion::combat::Evaluator::default().evaluate(&dcuo_companion::combat::Config::ability_test(), &snapshot, std::time::Instant::now());
                     for reason in evaluation.suppressions { println!("rule={:?} blocked={}", reason.rule_id, reason.reason); }

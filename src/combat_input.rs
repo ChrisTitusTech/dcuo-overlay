@@ -1278,6 +1278,13 @@ fn run(shared: Arc<Shared>) {
                                 }
                             }
                             drop(mailbox);
+                            if std::env::var_os("DCUO_COMBAT_TRACE").as_deref()
+                                == Some(std::ffi::OsStr::new("1"))
+                            {
+                                let rank = s.entities.iter().position(|entity|
+                                    Some(entity.key) == candidate.target);
+                                eprintln!("combat target plan: capture_candidate_rank={rank:?}; fresh native relationship required");
+                            }
                             publish(
                                 &shared,
                                 State::Executing,

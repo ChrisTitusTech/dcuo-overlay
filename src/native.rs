@@ -488,6 +488,8 @@ fn next_scan_cursor(index: u32, interrupted: bool) -> usize {
 pub struct Reader {
     combat_enabled: bool,
     combat_sequence: u64,
+    combat_relationship_scan: crate::combat_scan::Scheduler,
+    combat_relationship_checks: (usize, usize),
     combat_schemas: RefCell<HashMap<(usize, u32), bool>>,
     combat_input_schema: RefCell<Option<[(usize, u32); 3]>>,
     feats_enabled: bool,
@@ -676,6 +678,8 @@ impl Reader {
         let mut reader = Self {
             combat_enabled: false,
             combat_sequence: 0,
+            combat_relationship_scan: crate::combat_scan::Scheduler::default(),
+            combat_relationship_checks: (0, 0),
             combat_schemas: RefCell::new(HashMap::new()),
             combat_input_schema: RefCell::new(None),
             feats_enabled: false,
@@ -1842,6 +1846,10 @@ impl Reader {
         }
     }
     pub fn set_combat_enabled(&mut self, enabled: bool) {
+        if self.combat_enabled != enabled {
+            self.combat_relationship_scan = crate::combat_scan::Scheduler::default();
+            self.combat_relationship_checks = (0, 0);
+        }
         self.combat_enabled = enabled;
     }
     fn combat_bindings(&self, owner: &Ownership) -> Result<bool, String> {
@@ -2262,7 +2270,54 @@ impl Reader {
                 .cmp(&b_selected)
                 .then(a_distance.total_cmp(&b_distance))
         });
-        for (index, record) in records.into_iter().enumerate() {
+        let max_range = abilities
+            .iter()
+            .filter_map(|ability| ability.range_units.as_ref())
+            .map(|field| field.value)
+            .filter(|value| value.is_finite() && *value > 0.0)
+            .max_by(f64::total_cmp);
+        let candidates: Vec<_> = records
+            .iter()
+            .map(|record| crate::combat_scan::Candidate {
+                key: EntityKey {
+                    object_index: record.index,
+                    object_id: record.entity_id,
+                    lifetime: record.actor as u64,
+                },
+                distance: record
+                    .position
+                    .iter()
+                    .zip(position)
+                    .map(|(a, b)| (f64::from(*a) - f64::from(b)).powi(2))
+                    .sum::<f64>()
+                    .sqrt(),
+                npc: record.npc,
+                alive: !record.dead && record.health.is_finite() && record.health > 0.0,
+                selected: target.is_some_and(|(_, _, _, actor)| actor == record.actor),
+            })
+            .collect();
+        let checked = self.combat_relationship_scan.choose(
+            crate::combat_scan::Scope {
+                world: world as u64,
+                pawn: pawn as u64,
+                owner: owner_id,
+            },
+            max_range,
+            &candidates,
+        )?;
+        self.combat_relationship_checks = (
+            checked.len(),
+            candidates
+                .iter()
+                .filter(|candidate| {
+                    candidate.npc
+                        && candidate.alive
+                        && candidate.distance.is_finite()
+                        && candidate.distance >= 0.0
+                })
+                .count(),
+        );
+        for record in records {
             // These are session-local observation keys. Native hostility and
             // targetability/lifetime action contracts remain independently unknown.
             let key = EntityKey {
@@ -2276,7 +2331,7 @@ impl Reader {
                     observed_at: started,
                 });
             }
-            let (hostile, targetable) = if index < 4 && record.npc {
+            let (hostile, targetable) = if checked.contains(&key) {
                 let native_entity = self.ptr(add(record.client_entity, 8)?)?;
                 if u64_at(&self.read(add(native_entity, 0x48)?, 8)?, 0)? != record.entity_id {
                     return Err("Combat native entity binding changed".into());
@@ -2729,9 +2784,11 @@ impl Reader {
                         .iter()
                         .filter(|e| e.hostile.as_ref().is_some_and(|field| field.value))
                         .count();
+                    let (checked, living) = self.combat_relationship_checks;
                     let status = format!(
-                        "{count} observed NPCs; {hostile} native hostile matches; {:?} loaded-pawn coverage. Relationship checks cover the selected/nearest four candidates.",
-                        snapshot.coverage
+                        "{count} observed NPCs; {hostile} native hostile matches; {:?} loaded-pawn coverage. Relationship checks: {checked}/{living} living NPCs this capture; rotating, selected and in-range first (limit {}).",
+                        snapshot.coverage,
+                        crate::combat_scan::MAX_RELATIONSHIP_CHECKS,
                     );
                     (Some(Arc::new(snapshot)), status)
                 }
@@ -3681,6 +3738,8 @@ mod tests {
         let mut reader = Reader {
             combat_enabled: false,
             combat_sequence: 0,
+            combat_relationship_scan: crate::combat_scan::Scheduler::default(),
+            combat_relationship_checks: (0, 0),
             combat_schemas: RefCell::new(HashMap::new()),
             combat_input_schema: RefCell::new(None),
             feats_enabled: false,

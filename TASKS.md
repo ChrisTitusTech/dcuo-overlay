@@ -306,6 +306,54 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
+### Fair living-NPC relationship coverage (2026-12-11, in progress)
+
+User requests looping and fixing the remaining scan starvation. Read-only
+diagnosis proved that friendly/dead nearby actors consumed the four fixed
+relationship slots while additional living, targetable hostiles in ability
+range remained unknown. Lead owns the reader integration, module wiring,
+status/probe diagnostics, checks, commits, local installation and live loop.
+Observation stays read-only; no native protocol or execution-guard changes.
+
+Shared interface: new combat_scan module exposes Candidate { key, distance,
+npc, alive, selected }, Scope { world, pawn, owner }, Scheduler::default(),
+Scheduler::choose(scope, max_range: Option<f64>, &[Candidate]) ->
+Result<Vec<EntityKey>, String>, and MAX_RELATIONSHIP_CHECKS = 16. Keep only
+cursor/scope state, never cached hostility or permissions. Reserve a living
+selected NPC and nearest in-range living NPC, then rotate fairly by stable
+entity key through remaining in-range NPCs; use spare slots outside range.
+Unknown range uses all living NPCs as the ordering pool, never an action proof.
+NPC motion/list reordering must not reset fairness. Context changes reset it.
+Preserve the existing 200 ms and read/byte limits; unqueried/failed fields remain
+unknown and all target/cast/release/cancellation guards remain in force.
+
+Worker fair_relationship_scheduler (gpt-6.1-sol) owns only new
+src/combat_scan.rs and synthetic tests. Prove fixed budget, exclusion of corpses
+and non-NPCs, selected/nearest priority, full rotation beyond sixteen candidates,
+stable ordering/motion, dynamic removals/replacements, context reset and invalid
+inputs. No shared-file edits, live operations, Git or nested agents. Stop at
+tested scheduler/report. Lead supplies module declaration and integrates reads.
+
+Worker fair_scan_review (gpt-6.1-sol) independently reviews the completed
+scheduler/reader integration, read-only. Focus on starvation, dynamic ordering,
+identity reuse, per-field unknowns, bounded cost and preserving execution guards.
+No edits, live operations, Git or nested work; stop with actionable findings.
+
+Scheduler and reader integration are implemented. Six synthetic tests exercise
+200-candidate rotation under motion/reordering, fixed budget, living selection,
+range priority, dynamic identity replacement/removal, context reset and invalid
+inputs. All 454 workspace tests (12 opt-in ignored), 287 headless tests and
+strict Linux/Windows GNU Clippy pass; optimized companion/probe build passes.
+Independent fair_scan_review found no actionable correctness issue and required
+live cost/coverage validation before acceptance. An initial twelve-sample
+read-only probe produced eleven combat captures with median 94 ms/max 101 ms,
+checking 14-15 living NPCs and finding 7-8 native hostiles without increasing the
+200 ms/2 MB limits. One initial cold-cache sample hit the existing budget; a
+transient ability-source change remained unknown. A separate bounded read-only
+check confirmed fresh hostility beyond the old four-candidate prefix. Native
+ABI/protocol/guards are unchanged; prior isolated bridge evidence is reused.
+Local installation and live acquisition/casting loop are next.
+
 ### Target-selection confirmation recovery (2026-12-11, installed and live validated)
 
 User requests fixing the target-confirmation timeout that stopped the installed

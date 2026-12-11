@@ -10,9 +10,13 @@ cast-count or session-duration limit. See
 
 The experimental Combat tab reads the selected game's loaded NPCs, positions,
 health and independently available native hostility/targetability. Relationship
-checks currently cover the selected target and nearest candidates, up to four
-per capture. Other rows retain unknown relationships. Partial scans do not
-establish that an area is empty.
+checks cover up to sixteen living NPCs per capture. The living selected NPC and
+nearest in-range NPC receive priority; remaining slots rotate through other
+living in-range NPCs, then farther candidates. Corpses and non-NPC actors do not
+spend this budget. Status reports this capture's checked/living counts. Other
+rows retain unknown relationships, and every query result is read afresh;
+rotation never reuses an old hostility proof. Partial scans do not establish
+that an area is empty.
 
 The first executable profile is the user-requested tray:
 

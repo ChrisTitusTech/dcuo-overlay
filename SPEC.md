@@ -79,6 +79,15 @@ hold. Transport uncertainty and ability delivery/release/cooldown failures retai
 their hard holds. Off/Stop cancel recovery, and every later selection/cast still
 needs a new valid intent and native execution-time checks.
 
+Relationship checks prioritize living NPCs rather than letting nearby corpses
+consume the query budget. Check at most 16 candidates per capture, reserving
+the living selected NPC and nearest living in-range NPC, then rotating through
+remaining in-range candidates by stable session-local entity keys. Spare slots
+may cover farther NPCs. Scope cursor state to the current owner/pawn/world;
+movement and list ordering must not starve candidates. Store no relationship
+permissions between captures. Missing/unqueried fields remain unknown and the
+existing 200 ms capture, read/byte and execution-time validation bounds remain.
+
 The user approved experimental native slot 2/3 casts despite the remaining
 release-lifetime gap, removed the eight-attempt limit, then requested that the
 session toggle stay on through temporary guards. Keep requested-on intent
