@@ -435,10 +435,12 @@ boundary chatter. A wider exit threshold may retain a display/rule latch; it
 must never authorize input beyond the action's hard range limit. Apply a measured
 position uncertainty margin and recheck range immediately before dispatch.
 
-The user-scoped local ability test requests ordinary key 2/3 casts against the
+The user-scoped local ability test requests ordinary slot 2/3 casts against the
 current native hostile/targetable NPC within each loaded definition's declared
 range. It rechecks 3D geometry, cooldowns, costs, bindings and input context before
-every press. Passive line of sight and final client/server cast acceptance are
+every activation. The December 10 follow-up replaces desktop key broadcasts with
+original in-process ability events. Native activation remains disabled until the
+complete event lifetime/release contract is proven. Passive line of sight and final client/server cast acceptance are
 not established by that geometric check. Label these as cast attempts, keep
 outcome unknown without corroborating game evidence, and do not extend this
 limited test to reactive defense, automatic targeting or general combat support.

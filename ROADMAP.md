@@ -257,9 +257,11 @@ Estimates remain labeled. Group metrics and other unproven sources remain deferr
 ## Nearby-monster and automatic-combat track (planned)
 
 December 10 transport follow-up: desktop-key testing did not establish cast
-acceptance. The user requested another activation method. Read-only metadata and
-offline analysis identified the original ability script events; a native bridge,
-safe game-thread execution and lifetime/teardown contracts remain unproven. See
+acceptance. The user requested and authorized a native activation bridge. Rust
+host/DLL transport, bounded IPC, exact loaded-code checks, isolated fixture
+dispatch/cancellation/teardown, and live read-only main-thread/boundary observation
+now pass. The complete event lifetime/release contract and live cast acceptance
+remain unproven; activation is disabled in UI, runtime and DLL. See
 [native activation research](docs/combat-native-activation.md). No live native
 call is accepted by an address or vtable discovery alone.
 

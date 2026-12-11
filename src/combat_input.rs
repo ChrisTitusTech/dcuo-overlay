@@ -465,6 +465,7 @@ fn run(shared: Arc<Shared>) {
     let mut lease: Option<Lease> = None;
     let mut consumed: BTreeMap<u64, u64> = BTreeMap::new();
     let mut context_deadline: Option<Instant> = None;
+    let mut native: Option<crate::native_bridge::Client> = None;
     loop {
         let (update, stop, shutdown) = match shared.mailbox.lock() {
             Ok(mut m) => {
@@ -479,6 +480,7 @@ fn run(shared: Arc<Shared>) {
             break;
         }
         if stop {
+            native = None;
             pending_arm = None;
             armed = false;
             lease = None;
@@ -501,6 +503,7 @@ fn run(shared: Arc<Shared>) {
                 .map(|s| s.binding.clone())
                 .or_else(|| binding.clone());
             if config != fingerprint || binding != next_binding {
+                native = None;
                 trace_authorization_change(
                     binding.as_ref(),
                     next_binding.as_ref(),
@@ -530,6 +533,7 @@ fn run(shared: Arc<Shared>) {
                 lease = None;
                 current = None;
                 context_deadline = None;
+                native = None;
                 publish(&shared, State::Stopped, "Emergency Stop");
             }
             Ok((true, false)) => {
@@ -580,9 +584,36 @@ fn run(shared: Arc<Shared>) {
                     .as_ref()
                     .ok_or_else(|| "Combat snapshot unavailable".to_string())
                     .and_then(|u| {
+                        if !crate::native_game::PAIR_LIFETIME_PROVEN {
+                            return Err(
+                                "Native activation blocked: lifetime/release contract unvalidated"
+                                    .into(),
+                            );
+                        }
                         let (s, action) = arm_eligible(u, Instant::now())?;
                         backend.validate(&s.binding)?;
                         backend.supported(action)?;
+                        if native.is_none() {
+                            shared.stop.store(false, Ordering::Release);
+                            publish(
+                                &shared,
+                                State::Disarmed,
+                                "Starting native ability bridge; no events requested",
+                            );
+                            let client = crate::native_bridge::Client::connect(&s.binding, || {
+                                if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
+                                    emergency_stop();
+                                    shared.stop.store(true, Ordering::Release);
+                                }
+                                shared.stop.load(Ordering::Acquire)
+                                    || Instant::now() >= deadline
+                                    || backend.validate(&s.binding).is_err()
+                            })?;
+                            native = Some(client);
+                            return Err(
+                                "Native bridge ready; waiting for a fresh observation".into()
+                            );
+                        }
                         reserve(Owner::Combat)
                     });
                 match result {
@@ -637,7 +668,7 @@ fn run(shared: Arc<Shared>) {
                         publish(
                             &shared,
                             State::Executing,
-                            "Dispatching guarded tap; game outcome unknown",
+                            "Requesting original native ability events; cast outcome unknown",
                         );
                         let authorization_epoch =
                             shared.authorization_epoch.load(Ordering::Acquire);
@@ -654,28 +685,25 @@ fn run(shared: Arc<Shared>) {
                         } else {
                             return Err("Input mailbox fault".into());
                         }
-                        crate::combat_dispatch::revalidate(&u.config, intent, || {
-                            shared.stop.load(Ordering::Acquire)
-                                || l.cancelled()
-                                || shared.authorization_epoch.load(Ordering::Acquire)
-                                    != authorization_epoch
-                        })?;
-                        backend.tap(&intent.action, &s.binding, || {
-                            if shared.stop.load(Ordering::Acquire)
-                                || l.cancelled()
-                                || shared.authorization_epoch.load(Ordering::Acquire)
-                                    != authorization_epoch
-                                || Instant::now() >= intent.expires_at
-                            {
-                                Err("Dispatch cancelled, superseded or expired".into())
-                            } else {
-                                Ok(())
-                            }
-                        })?;
+                        native
+                            .as_mut()
+                            .ok_or("Native ability bridge unavailable")?
+                            .cast(&u.config, intent, || {
+                                if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
+                                    emergency_stop();
+                                    shared.stop.store(true, Ordering::Release);
+                                }
+                                shared.stop.load(Ordering::Acquire)
+                                    || l.cancelled()
+                                    || shared.authorization_epoch.load(Ordering::Acquire)
+                                        != authorization_epoch
+                                    || Instant::now() >= intent.expires_at
+                                    || backend.validate(&s.binding).is_err()
+                            })?;
                         publish(
                             &shared,
                             State::Armed,
-                            "OS delivered tap; game outcome unknown",
+                            "Original native events dispatched; cast outcome unconfirmed",
                         );
                     }
                     Ok(())
@@ -683,6 +711,7 @@ fn run(shared: Arc<Shared>) {
             if let Err(e) = valid {
                 armed = false;
                 lease = None;
+                native = None;
                 publish(&shared, State::Blocked, e);
             }
         }

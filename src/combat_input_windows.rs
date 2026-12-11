@@ -56,48 +56,8 @@ impl Backend {
     pub(super) fn supported(&self, action: &Action) -> Result<(), String> {
         super::primitive_valid(action)
     }
-    pub(super) fn tap(
-        &self,
-        action: &Action,
-        binding: &Binding,
-        permit: impl Fn() -> Result<(), String>,
-    ) -> Result<(), String> {
-        self.supported(action)?;
-        self.validate(binding)?;
-        permit()?;
-        let key = match action.keys[0].as_str() {
-            "Mouse1" => VK_LBUTTON,
-            "Mouse2" => VK_RBUTTON,
-            "Space" => VK_SPACE,
-            key => u16::from(key.as_bytes()[0]),
-        };
-        // Preserve unrelated movement/attack input; never release a user-held
-        // action key or send a modified ability shortcut.
-        if down(key)
-            || [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
-                .into_iter()
-                .any(down)
-            || [VK_CAPITAL, VK_SCROLL]
-                .iter()
-                .any(|k| unsafe { GetKeyState(i32::from(*k)) & 1 != 0 })
-        {
-            return Err(
-                "Release the requested action key and keyboard modifiers before combat input"
-                    .into(),
-            );
-        }
-        let pair = input_pair(&action.keys[0])?;
-        self.validate(binding)?;
-        permit()?;
-        send_pair(pair, |inputs| unsafe {
-            SendInput(
-                inputs.len() as u32,
-                inputs.as_ptr(),
-                std::mem::size_of::<INPUT>() as i32,
-            )
-        })
-    }
 }
+#[cfg(test)]
 fn input_pair(key: &str) -> Result<[INPUT; 2], String> {
     if matches!(key, "Mouse1" | "Mouse2") {
         let (press, release) = if key == "Mouse1" {
@@ -143,6 +103,7 @@ fn input_pair(key: &str) -> Result<[INPUT; 2], String> {
 }
 /// A single batch preserves down/up ordering. Partial delivery schedules only
 /// the release corresponding to our accepted down. No unrelated key is released.
+#[cfg(test)]
 fn send_pair(pair: [INPUT; 2], mut send: impl FnMut(&[INPUT]) -> u32) -> Result<(), String> {
     match send(&pair) {
         2 => Ok(()),

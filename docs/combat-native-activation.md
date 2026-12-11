@@ -1,9 +1,10 @@
 # Native ability activation investigation
 
-The December 10 follow-up requests an alternative to broadcasting desktop keys.
-Key-based live testing has stopped and the companion was closed. No native
-ability call, injected helper or game-memory write was performed. The installed
-desktop test is not an accepted automatic-casting implementation.
+The December 10 follow-up authorizes implementing and locally validating a native
+bridge instead of broadcasting desktop keys. The Rust bridge now loads through
+a thread-specific Windows message hook. Isolated dispatch tests and live
+observation passed. No live ability event was invoked. Automatic casting stays
+blocked because the complete event lifetime/release contract remains unproven.
 
 ## Identified normal game path
 
@@ -32,18 +33,28 @@ typed function pointer and called with guessed arguments. Calling the original
 script entry also preserves more game behavior than bypassing it with a lower
 native method.
 
-## Required bridge and remaining gates
+## Bridge implementation and demonstrated limits
 
-No supported ability-command IPC endpoint, installed native bridge or plugin SDK
-was identified. The debugger/logging/crash pipe strings found in the client do
-not establish a production ability endpoint. The previous Broker investigation
-never produced a usable injected bridge.
+No supported external ability-command IPC endpoint or plugin SDK was identified.
+The new `native-bridge` workspace crate provides a Rust DLL, a Windows-side host,
+and an owned synthetic fixture. The companion uses the host over bounded JSON
+pipes. A nonce-named shared mailbox permits one request at a time; requests retain
+an absolute deadline and cancellation epoch. Stop disables casts for that host.
+There is no retry after an unknown result. Host identity, process creation,
+selected HWND/XID and callback ownership are checked before processing.
 
-A native executor therefore needs an in-process component. A thread-specific
-Windows message-hook DLL is a reversible loading candidate for isolated testing;
-it would avoid replacing game files or using a renderer callback. Imports alone
-do not prove that Wine loads it correctly or that its callback is a safe place
-to invoke game functions. A loader thread must never invoke ability functions.
+The DLL is loaded by `SetWindowsHookExW(WH_GETMESSAGE)` on one selected thread.
+Only its registered request message is processed. Every callback chains the hook;
+reentrant callbacks are rejected. Shutdown stops requests, unhooks and drains
+active callbacks. It does not replace game files, create a remote execution
+thread, patch executable code or broadcast combat keys. Existing readers remain
+read-only. The fixture is never selected implicitly.
+
+Before accepting game requests, the DLL hashes the exact disk executable and
+compares loaded executable sections after normalizing PE DIR64 relocations.
+Reads, section sizes and verification time are bounded. Optimized helpers are
+required for live use: the debug helper exceeded the 500 ms verification budget
+and correctly rejected requests. The optimized helper passed.
 
 Static analysis found a concrete thread/boundary candidate. Initialization stores
 `GetCurrentThreadId` at image RVA `0x20998c8`; its caller also runs the outer frame
@@ -52,8 +63,48 @@ pump `0x23b350` from `0xa2035a`. However, the same pump also runs from nested wa
 and shutdown paths. An unrestricted message hook is therefore insufficient:
 future validation must match both the recorded main-loop thread and the actual
 top-level frame boundary, rejecting nested/reentrant callbacks. The selected
-window's owning thread has not yet been tied to that stored identity in a live
-read-only bridge observation.
+window's owning thread now matches the stored identity in a live read-only bridge
+observation. Four consecutive optimized-build observations matched main thread,
+VM depth zero and stack RVAs `0x23b36f`, `0xa2035f`, `0xa18805`. Shutdown returned
+success. This establishes a callback boundary, not general ability acceptance.
+
+On gamescope, the managed outer X11 window is not Wine's inner window. The desktop
+focus guard retains the outer window. Native selection separately resolves a
+visible inner window on the selected game's DISPLAY whose `_NET_WM_PID` equals
+the selected DCGAME process, then pins its Wine HWND/process/thread identity.
+Selected Xauthority is passed explicitly, including container-visible path
+resolution; the companion does not change global environment or log cookies.
+The opted-in companion-client observation test passed through this complete
+selection, authentication, startup-proof and shutdown path, with cast permission
+off and no intent constructed.
+
+The pure `native_game` resolver validates object-table identities, class/owner
+chains, dispatcher and UFunction ABI, semantic script digests, read budgets and
+stable rereads. Its fixtures are synthetic. `Check` validates without invoking;
+it does not bypass the full target/chat/readiness/range guard. Live full dispatch
+validation was not completed: the selected target/controlled pawn changed during
+the follow-up sample. No substitute target was used to authorize a cast.
+
+## Unresolved release contract
+
+`PAIR_LIFETIME_PROVEN` remains false. The UI cannot grant execution permission,
+the runtime refuses arming and the DLL refuses live activation. Production combat
+backends no longer send desktop ability taps. The candidate game event call is
+behind this closed gate; fixture dispatch alone does not open it.
+
+Down can call other game code before returning. Re-resolving Up afterward may
+fail, leaving release incomplete; calling a cached pointer instead lacks a proven
+lifetime guarantee. Neither is acceptable. Reflected input types confirm PRESS=1,
+TAP=2, REPEAT=4 and RELEASE=6. TAP still sets held input state and has no proven
+self-release. A standalone Up can prime a selection and start a timer instead of
+queueing a cast; another Up is conditional on unresolved mode/timer semantics and
+conflicts with the current idle guard. These alternatives are not enabled.
+
+The VM-depth counter proves entry context, not an object lifetime pin. Exact-build
+analysis found only its dispatcher increment/decrement, and the inspected object
+destruction entries check destruction flags before invoking virtual methods
+without checking that counter. No release guarantee follows from being on the
+main thread or retaining controller pointers.
 
 Before any live call, establish all of:
 
@@ -69,6 +120,29 @@ Before any live call, establish all of:
   before unloading. Validate loading, dispatch and teardown against an isolated
   fixture before considering the game.
 
-Rust's Windows GNU target, MinGW and Wine are now available locally, so the old
-toolchain blocker is resolved. Thread/lifetime/bridge acceptance remains open.
-There is no native activation implementation ready to install yet.
+Rust's Windows GNU target, MinGW and Wine work locally. Lifetime/release and live
+ability/cooldown acceptance remain open. Windows on a physical Windows desktop
+also remains untested. This is a guarded prototype, not working automatic combat.
+
+## Reproduction
+
+Build and run the owned fixture only on a private desktop:
+
+```sh
+cargo build -p dcuo-native-bridge --target x86_64-pc-windows-gnu
+DCUO_NATIVE_ISOLATED=1 xvfb-run -a python3 scripts/check_native_bridge.py
+cargo build --release -p dcuo-native-bridge --target x86_64-pc-windows-gnu
+```
+
+Four fixture cases passed: paired slot 2/3 events, nested-boundary cancellation,
+deferred absolute-deadline expiry, and disabled casting. Replay and expired
+requests reject; fresh casts after Stop reject for both slots without changing
+event counts. Fixture and host exit cleanly. The script creates and removes a
+private Wine prefix and never selects a game process.
+
+For a local development installation, place only `dcuo-native-host.exe` and
+`dcuo_native_bridge.dll` from the optimized Windows build in
+`~/.local/libexec/dcuo-companion/native/`. The fixture is not installed. An explicit
+`DCUO_NATIVE_BRIDGE_DIR` overrides that directory for development. The local
+companion installer still owns only its documented executable, launcher and icon;
+native helper packaging/rollback is a separate incomplete release gate.

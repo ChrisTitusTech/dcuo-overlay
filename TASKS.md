@@ -16,8 +16,9 @@ calibration evidence, preference reset, and user-local install/rollback. See
 
 December 10 next feature direction: nearby-monster observation, range evaluation
 and configurable automatic attack/block/dodge/ability inputs. Specification and
-planning work is recorded below; combat implementation and live acceptance have
-not started. Existing releases and phase acceptance status remain unchanged.
+implementation work is recorded below. Observation and rule evaluation exist;
+automatic cast acceptance remains open. Existing releases and phase acceptance
+status remain unchanged.
 
 ## Planning
 
@@ -250,6 +251,60 @@ Latest repair checks: 390 workspace tests passed / 9 opt-in ignored, 255 headles
 tests passed, strict Linux/Windows all-target Clippy passed, and the release build
 passed. The private Xvfb input tests passed before key-based testing stopped.
 Local commits d4041a4 and 6aa63c9 record reader/startup and Broker shortcut repairs.
+
+### Native bridge implementation and local validation (2026-12-10)
+
+The user approved the in-process bridge and isolated loading/thread tests before
+any live ability call. The Rust workspace now contains a Windows hook DLL,
+owned host process and synthetic fixture, with a bounded shared mailbox, absolute
+deadlines, cancellation epochs, replay rejection, host/process lifetime checks,
+loaded-code verification and drain/unhook cleanup. Existing game readers remain
+read-only. Production combat desktop tap delivery was removed; Ctrl+Shift arm/stop
+polling remains, and Ctrl+Alt is never used.
+
+Worker ownership: `native_host_fixture` implemented host/fixture and PE verifier;
+`activation_transport_research` implemented DLL transport and reviewed transport
+integration; `combat_loop_review` implemented pure exact-build call contracts and
+reviewed event lifetime/release behavior. Lead owns shared interfaces, companion
+integration, live operations, documentation, deployment and commits. Workers used
+synthetic/offline evidence only and did not create readers/game sessions.
+
+Four isolated Wine cases passed, including balanced events for both slots,
+nested-boundary cancellation, a valid deferred request expiring at its original
+absolute deadline, disabled casting, replay rejection and fresh casts rejected
+after Stop. The optimized DLL then loaded in the actual selected game. Four
+read-only observations matched the stored main-loop thread, top-level stack and
+VM depth zero; exact loaded executable code matched its build. Host shutdown
+returned success. The debug helper had first rejected its code-verification time
+budget; optimized helpers passed. Gamescope outer/inner window selection was
+corrected while retaining the outer desktop focus guard.
+
+Live activation is intentionally blocked: `PAIR_LIFETIME_PROVEN=false` is enforced
+in the UI, runtime and DLL. Down can invoke callbacks; fresh release resolution
+can fail after Down, and cached release pointers lack a proven lifetime contract.
+TAP and RELEASE-only alternatives do not establish a safe one-shot. No live
+ability event was invoked. Full live dispatch/target validation and native
+activation/cooldown-cycle acceptance remain open. See
+[native bridge evidence and reproduction](docs/combat-native-activation.md).
+
+Native bridge validation: 411 workspace tests passed / 10 opted-in tests ignored,
+262 headless tests passed, strict Linux and Windows GNU all-target Clippy passed,
+format/diff checks and optimized companion/helpers built. Four private Wine
+fixture cases passed; the explicitly selected live companion-client observation
+test separately passed with permission off and no combat intent. Five synthetic
+Xauthority tests cover peer/display selection, truncation, ambiguity and bounds.
+Core bridge commit: c268895.
+
+The optimized native host/DLL were installed under the user-local libexec path;
+the fixture was excluded. The updated companion was installed with the existing
+ownership-aware upgrader and verified byte-for-byte, then launched with --combat.
+Its settled X11 window has the stable companion class, normal managed type and
+override_redirect=false. Execution permission is disabled and its reason is
+shown in Combat; observation remains available. Native helper packaging/rollback,
+native Windows desktop acceptance and live automatic casts remain incomplete.
+An isolated five-second Combat UI smoke test rendered the disabled permission
+and explicit blocker, then exited normally without inputs. The live managed
+window is on the game monitor and can be obscured by the fullscreen game.
 
 ### Combat specification redesign (2026-12-10)
 

@@ -19,8 +19,12 @@ mod feat_memory_codec;
 pub mod feat_progress;
 pub mod feats;
 pub mod memory;
+#[cfg(feature = "window")]
+pub mod native_bridge;
 pub mod native_bridge_protocol;
 pub mod native_game;
+#[cfg(all(feature = "window", target_os = "linux"))]
+mod native_x11;
 pub mod process;
 pub mod session;
 

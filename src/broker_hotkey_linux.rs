@@ -129,6 +129,15 @@ pub fn session_focused(pid: i32) -> Result<(), String> {
     }
     focused(&c, windows[0], root)
 }
+pub(crate) fn selected_window(pid: i32) -> Result<u32, String> {
+    let owners = ancestry(pid)?;
+    let (connection, screen) = x11rb::connect(None).map_err(err)?;
+    let windows = clients(&connection, connection.setup().roots[screen].root, &owners)?;
+    if windows.len() != 1 {
+        return Err("Expected one selected game window".into());
+    }
+    Ok(windows[0])
+}
 fn arm_action(pid: i32, name: String, submit: bool, settle_after: bool) -> Result<Hotkey, String> {
     start_action(pid, name, submit, settle_after, Trigger::Chord)
 }

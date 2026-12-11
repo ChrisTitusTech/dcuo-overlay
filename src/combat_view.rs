@@ -201,25 +201,28 @@ impl CombatView {
                 &mut self.config.enabled,
                 "Observe nearby NPCs and evaluate rules",
             );
-            if ui.button("STOP combat inputs").clicked() {
+            if ui.button("STOP combat").clicked() {
                 self.stop();
             }
             ui.label(format!("{:?}: {}", self.status.state, self.status.reason));
         });
         ui.label("Distances are game units; world scale is unproven. Nearby NPCs are not proven hostile monsters.");
-        ui.colored_label(egui::Color32::GOLD, "Inputs need fresh target, cooldown, resource, binding and gameplay checks. Keys 2/3 request ordinary casts within declared range; line of sight and game acceptance are unverified. Other actions remain unsupported.");
+        ui.colored_label(egui::Color32::GOLD, "Native ability events replace desktop key broadcasts. Automatic casts are blocked until the ability event lifetime and release contract is validated. Observation and rule evaluation remain available.");
         let previous_allow = self.allow_inputs;
         ui.add_enabled(
-            !self.inhibited && self.config.enabled && self.runtime.is_some(),
+            !self.inhibited
+                && self.config.enabled
+                && self.runtime.is_some()
+                && crate::native_game::PAIR_LIFETIME_PROVEN,
             egui::Checkbox::new(
                 &mut self.allow_inputs,
-                "Allow automatic inputs for this session",
+                "Allow native ability events for this session",
             ),
         );
         if previous_allow && !self.allow_inputs {
             self.stop();
         }
-        ui.label("Input permission starts off. Ctrl+Shift+F8 requests foreground arming; Ctrl+Shift+F9 stops. No action is armed by editing a rule.");
+        ui.label("Permission starts off. Ctrl+Shift+F8 requests foreground arming when native activation is supported; Ctrl+Shift+F9 stops. Editing a rule does not arm it.");
         ui.horizontal(|ui| {
             ui.label("Display radius (game units)");
             ui.add(

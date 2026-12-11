@@ -1,14 +1,14 @@
-//! X11 hotkey polling and isolated tap delivery. No focus-changing requests.
+//! X11 hotkey polling. Synthetic key delivery exists only in isolated tests.
 use super::Edge;
 use crate::combat::{Action, Binding};
 use std::{
     cell::RefCell,
     time::{Duration, Instant},
 };
+#[cfg(test)]
+use x11rb::protocol::xtest::ConnectionExt as _;
 use x11rb::{
-    connection::Connection,
-    protocol::{xproto::ConnectionExt, xtest::ConnectionExt as _},
-    rust_connection::RustConnection,
+    connection::Connection, protocol::xproto::ConnectionExt, rust_connection::RustConnection,
 };
 fn err(e: impl std::fmt::Display) -> String {
     format!("Combat X11 backend: {e}")
@@ -23,22 +23,26 @@ pub(super) struct Backend {
     keymap: RefCell<Option<KeyboardMap>>,
     verified: std::cell::RefCell<Option<(crate::process::Identity, crate::process::Mapping)>>,
     c: RustConnection,
+    #[cfg(test)]
     root: u32,
     arm: Edge,
     stop: Edge,
 }
 impl Backend {
     pub(super) fn new() -> Result<Self, String> {
-        let (c, screen) = x11rb::connect(None).map_err(err)?;
+        let (c, _screen) = x11rb::connect(None).map_err(err)?;
+        #[cfg(test)]
         c.xtest_get_version(2, 2)
             .map_err(err)?
             .reply()
             .map_err(err)?;
-        let root = c.setup().roots[screen].root;
+        #[cfg(test)]
+        let root = c.setup().roots[_screen].root;
         Ok(Self {
             keymap: RefCell::new(None),
             verified: std::cell::RefCell::new(None),
             c,
+            #[cfg(test)]
             root,
             arm: Edge::default(),
             stop: Edge::default(),
@@ -166,39 +170,11 @@ impl Backend {
         crate::broker_hotkey::session_focused(pid)
     }
     pub(super) fn supported(&self, action: &Action) -> Result<(), String> {
-        super::primitive_valid(action)?;
-        if action.keys[0] != "Mouse1" && action.keys[0] != "Mouse2" {
-            self.code(if action.keys[0] == "Space" {
-                0x20
-            } else {
-                u32::from(action.keys[0].as_bytes()[0])
-            })?;
-        }
-        Ok(())
-    }
-    pub(super) fn tap(
-        &self,
-        action: &Action,
-        binding: &Binding,
-        permit: impl Fn() -> Result<(), String>,
-    ) -> Result<(), String> {
-        self.refresh_mapping(true)?;
-        self.supported(action)?;
-        self.validate(binding)?;
-        permit()?;
-        let (button, code) = match action.keys[0].as_str() {
-            "Mouse1" => (true, 1),
-            "Mouse2" => (true, 3),
-            "Space" => (false, self.code(0x20)?),
-            k => (false, self.code(u32::from(k.as_bytes()[0]))?),
-        };
-        self.send_pair(button, code, || {
-            self.validate(binding)?;
-            permit()
-        })
+        super::primitive_valid(action)
     }
     /// Paired delivery also exercised by the opted-in isolated receiver test.
     /// No caller can select an arbitrary window or move focus through it.
+    #[cfg(test)]
     fn send_pair(
         &self,
         button: bool,
