@@ -19,6 +19,8 @@ mod feat_memory_codec;
 pub mod feat_progress;
 pub mod feats;
 pub mod memory;
+pub mod native_bridge_protocol;
+pub mod native_game;
 pub mod process;
 pub mod session;
 

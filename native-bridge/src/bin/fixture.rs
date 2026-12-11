@@ -1,0 +1,183 @@
+//! Isolated synthetic target. No game or desktop-input APIs are called.
+#[cfg(not(windows))]
+fn main() {
+    eprintln!("dcuo-native-fixture requires Windows or Wine");
+    std::process::exit(1);
+}
+#[cfg(windows)]
+fn main() {
+    if let Err(error) = windows::run() {
+        eprintln!("native fixture: {error}");
+        std::process::exit(1);
+    }
+}
+#[cfg(windows)]
+mod windows {
+    use std::{
+        io::{self, Write},
+        ptr::{null, null_mut},
+        sync::atomic::{AtomicBool, AtomicU32, Ordering},
+        time::{Duration, Instant},
+    };
+    use windows_sys::Win32::{
+        Foundation::*,
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Threading::{GetCurrentProcessId, GetCurrentThreadId},
+        },
+        UI::WindowsAndMessaging::*,
+    };
+    static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
+    static TOP_LEVEL: AtomicBool = AtomicBool::new(false);
+    static NESTED_ONLY: AtomicBool = AtomicBool::new(false);
+    static DOWN: AtomicU32 = AtomicU32::new(0);
+    static UP: AtomicU32 = AtomicU32::new(0);
+    #[unsafe(no_mangle)]
+    pub extern "system" fn DcuoFixtureBoundary() -> u32 {
+        u32::from(
+            TOP_LEVEL.load(Ordering::Acquire)
+                && !NESTED_ONLY.load(Ordering::Acquire)
+                && unsafe { GetCurrentThreadId() } == MAIN_THREAD.load(Ordering::Acquire),
+        )
+    }
+    #[unsafe(no_mangle)]
+    pub extern "system" fn DcuoFixtureDispatch(slot: u32, event: u32) -> u32 {
+        if DcuoFixtureBoundary() != 1 || ![2, 3].contains(&slot) {
+            return 0;
+        }
+        match event {
+            1 => {
+                DOWN.fetch_add(1, Ordering::AcqRel);
+            }
+            6 => {
+                UP.fetch_add(1, Ordering::AcqRel);
+            }
+            _ => return 0,
+        }
+        1
+    }
+    #[unsafe(no_mangle)]
+    pub extern "system" fn DcuoFixtureCounts() -> u64 {
+        (u64::from(DOWN.load(Ordering::Acquire)) << 32) | u64::from(UP.load(Ordering::Acquire))
+    }
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(Some(0)).collect()
+    }
+    unsafe extern "system" fn procedure(
+        hwnd: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        // A dispatch can cause a nested pump in a real application. Mark the
+        // entire dispatch interval non-top-level, restoring only after return.
+        let outer = TOP_LEVEL.swap(false, Ordering::AcqRel);
+        let value = if message == WM_DESTROY {
+            unsafe { PostQuitMessage(0) };
+            0
+        } else {
+            unsafe { DefWindowProcW(hwnd, message, wparam, lparam) }
+        };
+        TOP_LEVEL.store(outer, Ordering::Release);
+        value
+    }
+    struct Boundary;
+    impl Boundary {
+        fn enter() -> Self {
+            TOP_LEVEL.store(true, Ordering::Release);
+            Self
+        }
+    }
+    impl Drop for Boundary {
+        fn drop(&mut self) {
+            TOP_LEVEL.store(false, Ordering::Release);
+        }
+    }
+    pub fn run() -> Result<(), String> {
+        let mut lifetime_ms = 120_000u64;
+        let mut args = std::env::args().skip(1);
+        while let Some(argument) = args.next() {
+            match argument.as_str() {
+                "--nested-only" => NESTED_ONLY.store(true, Ordering::Release),
+                "--lifetime-ms" => {
+                    lifetime_ms = args
+                        .next()
+                        .ok_or("Missing lifetime")?
+                        .parse()
+                        .map_err(|_| "Invalid lifetime")?
+                }
+                _ => return Err("Expected [--nested-only] [--lifetime-ms 1..600000]".into()),
+            }
+        }
+        if !(1..=600_000).contains(&lifetime_ms) {
+            return Err("Lifetime out of bounds".into());
+        }
+        let tid = unsafe { GetCurrentThreadId() };
+        MAIN_THREAD.store(tid, Ordering::Release);
+        let instance = unsafe { GetModuleHandleW(null()) };
+        let class_name = wide("DcuoNativeSyntheticFixture");
+        let class = WNDCLASSW {
+            lpfnWndProc: Some(procedure),
+            hInstance: instance,
+            lpszClassName: class_name.as_ptr(),
+            ..Default::default()
+        };
+        if unsafe { RegisterClassW(&class) } == 0 {
+            return Err(io::Error::last_os_error().to_string());
+        }
+        let hwnd = unsafe {
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                wide("DCUO native bridge synthetic fixture").as_ptr(),
+                WS_OVERLAPPEDWINDOW | WS_VISIBLE,
+                CW_USEDEFAULT,
+                CW_USEDEFAULT,
+                480,
+                160,
+                null_mut(),
+                null_mut(),
+                instance,
+                null(),
+            )
+        };
+        if hwnd.is_null() {
+            return Err(io::Error::last_os_error().to_string());
+        }
+        let xid =
+            unsafe { GetPropW(hwnd, wide("__wine_x11_whole_window").as_ptr()) } as usize as u64;
+        println!(
+            "{}",
+            serde_json::json!({"fixture":true,"pid":unsafe {GetCurrentProcessId()},"tid":tid,"hwnd":hwnd as usize,"xid":xid,"nested_only":NESTED_ONLY.load(Ordering::Acquire)})
+        );
+        io::stdout().flush().map_err(|e| e.to_string())?;
+        let deadline = Instant::now() + Duration::from_millis(lifetime_ms);
+        let mut message = MSG::default();
+        let mut quit = false;
+        while !quit && Instant::now() < deadline {
+            {
+                let _boundary = Boundary::enter();
+                while unsafe { PeekMessageW(&mut message, null_mut(), 0, 0, PM_REMOVE) } != 0 {
+                    if message.message == WM_QUIT {
+                        quit = true;
+                        break;
+                    }
+                    unsafe {
+                        TranslateMessage(&message);
+                        DispatchMessageW(&message);
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        unsafe {
+            DestroyWindow(hwnd);
+            UnregisterClassW(class_name.as_ptr(), instance);
+        }
+        println!(
+            "{}",
+            serde_json::json!({"fixture":true,"down":DOWN.load(Ordering::Acquire),"up":UP.load(Ordering::Acquire),"stopped":true})
+        );
+        Ok(())
+    }
+}

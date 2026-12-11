@@ -421,6 +421,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "dcuo-native-bridge"
+version = "0.1.0"
+dependencies = [
+ "dcuo-companion",
+ "serde_json",
+ "sha2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "digest"
 version = "0.10.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"

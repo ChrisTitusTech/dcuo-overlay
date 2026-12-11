@@ -7,6 +7,10 @@ publish = false
 description = "DC Universe Online companion for Linux and Windows"
 license = "GPL-3.0-only"
 
+[workspace]
+members = ["native-bridge"]
+resolver = "3"
+
 [features]
 default = ["window"]
 window = ["dep:eframe", "dep:winit", "dep:x11rb", "dep:image", "dep:lzokay"]

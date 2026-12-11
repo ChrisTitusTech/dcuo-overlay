@@ -14,6 +14,11 @@
   with exact-build field, binding, lifetime and execution evidence; never imply
   general combat acceptance from a narrow ability test. Purchases, sales,
   cancellations and unrelated automation remain out of scope.
+  The subsequent December 10 approval authorizes implementing an in-process
+  combat bridge for the original slot 2/3 ability events and local validation.
+  Prove loading, execution-thread, argument, lifetime and teardown contracts in
+  isolation before a live call. Existing observation readers stay read-only;
+  combat execution uses the game's original events, without desktop key broadcasts.
 - Reject unsupported game builds and ambiguous profiles rather than guessing.
 - Track validity and API comparison per field. Never label all memory verified
   because character identity matched.

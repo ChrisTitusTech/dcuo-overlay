@@ -1,0 +1,741 @@
+use crate::mapping_nonce;
+use dcuo_companion::native_bridge_protocol::{
+    Cast, Command, MAX_FRAMES, MESSAGE_NAME, MODE_FIXTURE, MODE_GAME, MODE_OBSERVE, Outcome, Page,
+    Proof, Reply, Request, VERSION, decode, encode,
+};
+use sha2::{Digest, Sha256};
+use std::{
+    ffi::c_void,
+    mem::size_of,
+    panic::{AssertUnwindSafe, catch_unwind},
+    ptr::{null, null_mut},
+    sync::{
+        OnceLock,
+        atomic::{AtomicBool, Ordering},
+    },
+};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, FILETIME, HANDLE, HMODULE},
+    System::{
+        DataExchange::GlobalGetAtomNameW,
+        Diagnostics::Debug::{ReadProcessMemory, RtlCaptureStackBackTrace},
+        LibraryLoader::{GetModuleFileNameW, GetModuleHandleW, GetProcAddress},
+        Memory::{
+            FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS, MapViewOfFile,
+            OpenFileMappingW, UnmapViewOfFile,
+        },
+        ProcessStatus::{GetModuleInformation, MODULEINFO},
+        SystemInformation::GetTickCount64,
+        Threading::{
+            GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, GetProcessTimes,
+            OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE,
+            WaitForSingleObject,
+        },
+    },
+    UI::WindowsAndMessaging::{
+        CallNextHookEx, GetForegroundWindow, GetWindowThreadProcessId, IsWindow, MSG, PM_REMOVE,
+        RegisterWindowMessageW,
+    },
+};
+
+static IN_CALLBACK: AtomicBool = AtomicBool::new(false);
+static MESSAGE: OnceLock<u32> = OnceLock::new();
+static MODULE: OnceLock<Result<Module, String>> = OnceLock::new();
+
+struct Module {
+    base: usize,
+    size: usize,
+    fixture: bool,
+    game: bool,
+}
+struct CallbackGuard;
+impl Drop for CallbackGuard {
+    fn drop(&mut self) {
+        IN_CALLBACK.store(false, Ordering::Release);
+    }
+}
+struct Mapping {
+    handle: HANDLE,
+    view: MEMORY_MAPPED_VIEW_ADDRESS,
+}
+impl Mapping {
+    fn open(name: &[u16]) -> Result<Self, String> {
+        let handle = unsafe { OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, 0, name.as_ptr()) };
+        if handle.is_null() {
+            return Err("Cannot open bridge mapping".into());
+        }
+        let view = unsafe {
+            MapViewOfFile(
+                handle,
+                FILE_MAP_READ | FILE_MAP_WRITE,
+                0,
+                0,
+                size_of::<Page>(),
+            )
+        };
+        if view.Value.is_null() {
+            unsafe {
+                CloseHandle(handle);
+            }
+            return Err("Cannot map complete bridge page".into());
+        }
+        Ok(Self { handle, view })
+    }
+    fn page(&self) -> &Page {
+        unsafe { &*self.view.Value.cast::<Page>() }
+    }
+}
+impl Drop for Mapping {
+    fn drop(&mut self) {
+        unsafe {
+            UnmapViewOfFile(self.view);
+            CloseHandle(self.handle);
+        }
+    }
+}
+struct PageCallback<'a>(&'a Page);
+impl Drop for PageCallback<'_> {
+    fn drop(&mut self) {
+        self.0.callbacks.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// Windows invokes this export on the selected message thread, never a loader thread.
+///
+/// # Safety
+/// The caller must supply the Windows hook ABI and a valid MSG pointer for HC_ACTION.
+#[unsafe(no_mangle)]
+pub unsafe extern "system" fn DcuoNativeHook(code: i32, wparam: usize, lparam: isize) -> isize {
+    // Panics must not cross the Windows callback ABI. Every path chains the hook.
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if code != 0 || wparam != PM_REMOVE as usize || lparam == 0 {
+            return;
+        }
+        if IN_CALLBACK
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return;
+        }
+        let _guard = CallbackGuard;
+        let message = MESSAGE.get_or_init(|| {
+            let wide: Vec<u16> = MESSAGE_NAME.encode_utf16().chain(Some(0)).collect();
+            unsafe { RegisterWindowMessageW(wide.as_ptr()) }
+        });
+        let msg = unsafe { &*(lparam as *const MSG) };
+        if *message == 0
+            || msg.message != *message
+            || msg.lParam != VERSION as isize
+            || msg.wParam > u16::MAX as usize
+        {
+            return;
+        }
+        let _ = handle_message(msg.wParam as u16);
+    }));
+    unsafe { CallNextHookEx(null_mut(), code, wparam, lparam) }
+}
+
+fn handle_message(atom: u16) -> Result<(), String> {
+    let mut wide = [0u16; 256];
+    let length = unsafe { GlobalGetAtomNameW(atom, wide.as_mut_ptr(), wide.len() as i32) } as usize;
+    if length == 0 || length >= wide.len() - 1 {
+        return Err("Invalid bridge mapping atom".into());
+    }
+    let name = String::from_utf16(&wide[..length]).map_err(|_| "Invalid mapping name")?;
+    let pid = unsafe { GetCurrentProcessId() };
+    let nonce = mapping_nonce(&name, pid).ok_or("Mapping name is outside bridge namespace")?;
+    wide[length] = 0;
+    let mapping = Mapping::open(&wide[..=length])?;
+    let page = mapping.page();
+    page.validate()?;
+    let tid = unsafe { GetCurrentThreadId() };
+    let mut window_pid = 0;
+    let window_tid = unsafe { GetWindowThreadProcessId(page.hwnd as _, &mut window_pid) };
+    if page.process_id != pid
+        || page.thread_id != tid
+        || page.nonce != nonce
+        || window_pid != pid
+        || window_tid != tid
+        || unsafe { IsWindow(page.hwnd as _) } == 0
+        || page.created != process_created()?
+    {
+        return Err("Bridge target identity changed".into());
+    }
+    host_alive(page)?;
+    page.callbacks.fetch_add(1, Ordering::AcqRel);
+    let _callback = PageCallback(page);
+    let bytes = match page.take_request() {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return Ok(()),
+        Err(reason) => return finish(page, 0, Outcome::Rejected, &reason, None),
+    };
+    // From here the callback owns EXECUTING and must publish a terminal reply or defer.
+    let request = match decode::<Request>(&bytes) {
+        Ok(request) => request,
+        Err(reason) => return finish(page, 0, Outcome::Rejected, &reason, None),
+    };
+    let result = catch_unwind(AssertUnwindSafe(|| process_request(page, &request)));
+    match result {
+        Ok(Ok(Some((outcome, reason, proof)))) => {
+            finish(page, request.sequence, outcome, &reason, proof)
+        }
+        Ok(Ok(None)) => page.defer(),
+        Ok(Err(reason)) => finish(page, request.sequence, Outcome::Rejected, &reason, None),
+        Err(_) => finish(
+            page,
+            request.sequence,
+            Outcome::Rejected,
+            "Bridge callback panicked",
+            None,
+        ),
+    }
+}
+
+type Response = Option<(Outcome, String, Option<Proof>)>;
+fn process_request(page: &Page, request: &Request) -> Result<Response, String> {
+    request.validate(unsafe { GetTickCount64() })?;
+    if request.sequence <= page.last_sequence.load(Ordering::Acquire) {
+        return Err("Replayed bridge request".into());
+    }
+    if matches!(request.command, Command::Stop | Command::Shutdown) {
+        page.allow_casts.store(0, Ordering::Release);
+        page.cancel_epoch.fetch_add(1, Ordering::AcqRel);
+        if matches!(request.command, Command::Shutdown) {
+            page.shutdown.store(1, Ordering::Release);
+        }
+        return Ok(Some((
+            Outcome::Stopped,
+            "Native bridge stopped".into(),
+            None,
+        )));
+    }
+    if page.shutdown.load(Ordering::Acquire) != 0 {
+        return Err("Native bridge is shutting down".into());
+    }
+    if request.cancel_epoch != page.cancel_epoch.load(Ordering::Acquire) {
+        return Err("Request was cancelled before callback acquisition".into());
+    }
+    let module = module()?;
+    if page.mode == MODE_FIXTURE && !module.fixture {
+        return Err("Fixture mode requires exact fixture executable name".into());
+    }
+    let (proof, _absolute_frames) = capture_proof(module)?;
+    match &request.command {
+        Command::Observe => {
+            let reason = if module.fixture {
+                let counts: unsafe extern "system" fn() -> u64 =
+                    unsafe { std::mem::transmute(export(module, b"DcuoFixtureCounts\0")?) };
+                let counts = unsafe { counts() };
+                format!(
+                    "Fixture observed: down={} up={}",
+                    counts >> 32,
+                    counts as u32
+                )
+            } else {
+                "Observed callback only; no activation".into()
+            };
+            Ok(Some((Outcome::Observed, reason, Some(proof))))
+        }
+        Command::Cast { cast } | Command::Check { cast } => {
+            let activate = matches!(request.command, Command::Cast { .. });
+            if activate && page.mode == MODE_OBSERVE {
+                return Err("Observe mode refuses all casts".into());
+            }
+            if activate && page.allow_casts.load(Ordering::Acquire) == 0 {
+                return Err("Native casts are not enabled".into());
+            }
+            let epoch = request.cancel_epoch;
+            check_context(page, cast, epoch)?;
+            if module.game && matches!(page.mode, MODE_GAME | MODE_OBSERVE) {
+                return game_request(page, cast, epoch, module, &_absolute_frames, activate);
+            }
+            if page.mode != MODE_FIXTURE || !module.fixture {
+                return Err("Unsupported native bridge mode".into());
+            }
+            if !activate {
+                return Ok(Some((
+                    Outcome::Observed,
+                    "Fixture validation only".into(),
+                    Some(proof),
+                )));
+            }
+            let boundary: unsafe extern "system" fn() -> u32 =
+                unsafe { std::mem::transmute(export(module, b"DcuoFixtureBoundary\0")?) };
+            if unsafe { boundary() } != 1 {
+                check_active(page, cast, epoch)?;
+                return Ok(None);
+            }
+            let dispatch: unsafe extern "system" fn(u32, u32) -> u32 =
+                unsafe { std::mem::transmute(export(module, b"DcuoFixtureDispatch\0")?) };
+            check_active(page, cast, epoch)?;
+            let down = unsafe { dispatch(cast.slot.number() as u32, 1) };
+            // A paired fixture release is mandatory even if cancellation arrives after down.
+            let up = unsafe { dispatch(cast.slot.number() as u32, 6) };
+            if down != 1 || up != 1 {
+                return Err("Fixture rejected an activation event".into());
+            }
+            check_active(page, cast, epoch)?;
+            Ok(Some((
+                Outcome::EventsDispatched,
+                "Fixture down/up events accepted".into(),
+                Some(proof),
+            )))
+        }
+        Command::Stop | Command::Shutdown => unreachable!(),
+    }
+}
+
+fn check_active(page: &Page, cast: &Cast, epoch: u64) -> Result<(), String> {
+    check_context(page, cast, epoch)?;
+    if page.allow_casts.load(Ordering::Acquire) == 0 {
+        return Err("Native cast cancelled".into());
+    }
+    Ok(())
+}
+fn check_context(page: &Page, cast: &Cast, epoch: u64) -> Result<(), String> {
+    if page.shutdown.load(Ordering::Acquire) != 0
+        || page.cancel_epoch.load(Ordering::Acquire) != epoch
+    {
+        return Err("Native request cancelled".into());
+    }
+    if unsafe { GetTickCount64() } >= cast.deadline_tick {
+        return Err("Native cast expired".into());
+    }
+    Ok(())
+}
+
+fn local_read(address: usize, size: usize) -> Result<Vec<u8>, String> {
+    if size == 0 || size > 4096 || address < 0x10000 || address.checked_add(size).is_none() {
+        return Err("Invalid local native read".into());
+    }
+    let mut bytes = vec![0; size];
+    let mut count = 0;
+    if unsafe {
+        ReadProcessMemory(
+            GetCurrentProcess(),
+            address as *const c_void,
+            bytes.as_mut_ptr().cast(),
+            size,
+            &mut count,
+        )
+    } == 0
+        || count != size
+    {
+        return Err("Native object unreadable".into());
+    }
+    Ok(bytes)
+}
+fn host_alive(page: &Page) -> Result<(), String> {
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            page.host_process_id,
+        )
+    };
+    if process.is_null() {
+        return Err("Native host is no longer available".into());
+    }
+    let mut created = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    let ok =
+        unsafe { GetProcessTimes(process, &mut created, &mut exit, &mut kernel, &mut user) } != 0;
+    let alive = unsafe { WaitForSingleObject(process, 0) } == 258;
+    unsafe { CloseHandle(process) };
+    let created = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+    if !ok || !alive || created != page.host_created {
+        return Err("Native host identity/lifetime changed".into());
+    }
+    Ok(())
+}
+
+fn game_request(
+    page: &Page,
+    cast: &Cast,
+    epoch: u64,
+    module: &Module,
+    frames: &[u64],
+    activate: bool,
+) -> Result<Response, String> {
+    use dcuo_companion::{combat, combat_dispatch, native, native_game};
+    use std::time::{Duration, Instant};
+    let started = Instant::now();
+    let absolute: Vec<usize> = frames.iter().map(|p| *p as usize).collect();
+    let proof = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &absolute,
+        local_read,
+    )?;
+    if !proof.safe() {
+        check_context(page, cast, epoch)?;
+        return Ok(None);
+    }
+    if unsafe { GetForegroundWindow() } != page.hwnd as _ {
+        return Err("Selected game is not foreground".into());
+    }
+    let remaining = cast
+        .deadline_tick
+        .saturating_sub(unsafe { GetTickCount64() });
+    if remaining == 0 {
+        return Err("Native validation deadline expired".into());
+    }
+    let rule = cast
+        .config
+        .rules
+        .iter()
+        .find(|r| r.id == cast.rule_id && r.enabled)
+        .ok_or("Native rule unavailable")?;
+    let c = &cast.context;
+    let intent = combat::Intent {
+        rule_id: cast.rule_id,
+        config_version: cast.config.version,
+        config_signature: serde_json::to_string(&cast.config).map_err(|e| e.to_string())?,
+        binding: combat::Binding {
+            pid: page.process_id,
+            process_start: page.created,
+            build: native::PROFILE_ID.into(),
+            profile: native::COMBAT_ACTION_PROFILE.into(),
+            session: c.session,
+            world: c.world,
+            owner: c.owner,
+            pawn: c.pawn,
+            context_generation: c.generation,
+        },
+        sequence: 1,
+        expires_at: Instant::now() + Duration::from_millis(remaining),
+        action: rule.action.clone(),
+        target: Some(combat::EntityKey {
+            object_index: c.target_index,
+            object_id: c.target_id,
+            lifetime: c.target,
+        }),
+    };
+    let mut plan = native_game::prepare_call(module.base, c, cast.slot, local_read)?;
+    plan.reread_validate(local_read)?;
+    let (_, current_stack) = capture_proof(module)?;
+    let stack: Vec<usize> = current_stack.iter().map(|p| *p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &stack,
+        local_read,
+    )?;
+    plan.addresses(&boundary)?;
+    check_context(page, cast, epoch)?;
+    combat_dispatch::revalidate(&cast.config, &intent, || {
+        check_context(page, cast, epoch).is_err()
+    })
+    .map_err(|reason| format!("Native event metadata validated; combat guard: {reason}"))?;
+    if !activate {
+        return Ok(Some((
+            Outcome::Observed,
+            format!(
+                "Native dispatch contract validated in {}ms; no events invoked",
+                started.elapsed().as_millis()
+            ),
+            Some(boundary.report()),
+        )));
+    }
+    // Validation is available now; activation stays closed until the complete
+    // event-pair lifetime/release scope has demonstrated acceptance.
+    if !dcuo_companion::native_game::PAIR_LIFETIME_PROVEN {
+        return Err("Native pair lifetime/release contract is not validated".into());
+    }
+    check_active(page, cast, epoch)?;
+    host_alive(page)?;
+    if unsafe { GetForegroundWindow() } != page.hwnd as _ {
+        return Err("Game focus changed before native event".into());
+    }
+    let key = u16::from(b'0' + cast.slot.number());
+    if [key, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+        .iter()
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
+    {
+        return Err("Requested ability or modifier key is physically held".into());
+    }
+    plan.reread_validate(local_read)?;
+    let (_, frames) = capture_proof(module)?;
+    let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    check_active(page, cast, epoch)?;
+    let addresses = plan.addresses(&boundary)?;
+    if page.shutdown.load(Ordering::Acquire) != 0
+        || page.cancel_epoch.load(Ordering::Acquire) != epoch
+        || page.allow_casts.load(Ordering::Acquire) == 0
+    {
+        return Err("Native request cancelled before invocation".into());
+    }
+    // The only game-code invocation in this DLL: exact-build, semantically
+    // validated original zero-parameter script entries on the proven thread.
+    type Event = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void);
+    let dispatch: Event = unsafe { std::mem::transmute(addresses.process_event()) };
+    let mut parameters = native_game::Parameters::default();
+    unsafe {
+        dispatch(
+            addresses.input() as _,
+            addresses.down() as _,
+            parameters.as_mut_ptr(),
+        );
+    }
+    // Cleanup is required after accepted Down, even if Stop/expiry arrives.
+    // Resolve again without renewing permission for another activation; never
+    // call an old input object after its owner/lifetime changes.
+    let release = (|| {
+        let release_plan = native_game::prepare_call(module.base, c, cast.slot, local_read)?;
+        let (_, frames) = capture_proof(module)?;
+        let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
+        let boundary = native_game::inspect_boundary(
+            module.base,
+            unsafe { GetCurrentThreadId() },
+            &frames,
+            local_read,
+        )?;
+        let release = release_plan.addresses(&boundary)?;
+        if release.input() != addresses.input()
+            || release.up() != addresses.up()
+            || release.process_event() != addresses.process_event()
+        {
+            return Err("Native release owner changed".into());
+        }
+        let mut parameters = native_game::Parameters::default();
+        unsafe {
+            dispatch(
+                release.input() as _,
+                release.up() as _,
+                parameters.as_mut_ptr(),
+            );
+        }
+        Ok::<_, String>(())
+    })();
+    if let Err(error) = release {
+        page.allow_casts.store(0, Ordering::Release);
+        return Err(format!(
+            "Down invoked; matching release could not be validated: {error}; outcome unknown"
+        ));
+    }
+    Ok(Some((
+        Outcome::EventsDispatched,
+        format!(
+            "Original ability events dispatched in {}ms; cast outcome unconfirmed",
+            started.elapsed().as_millis()
+        ),
+        Some(boundary.report()),
+    )))
+}
+
+fn finish(
+    page: &Page,
+    sequence: u64,
+    outcome: Outcome,
+    reason: &str,
+    proof: Option<Proof>,
+) -> Result<(), String> {
+    let reason: String = reason.chars().take(256).collect();
+    let reply = Reply {
+        version: VERSION,
+        sequence,
+        tick: unsafe { GetTickCount64() },
+        outcome,
+        reason,
+        proof,
+        identity: None,
+    };
+    let bytes = encode(&reply)?;
+    page.last_sequence.fetch_max(sequence, Ordering::AcqRel);
+    page.finish(&bytes)
+}
+
+fn process_created() -> Result<u64, String> {
+    let mut created = FILETIME::default();
+    let mut exit = FILETIME::default();
+    let mut kernel = FILETIME::default();
+    let mut user = FILETIME::default();
+    if unsafe {
+        GetProcessTimes(
+            GetCurrentProcess(),
+            &mut created,
+            &mut exit,
+            &mut kernel,
+            &mut user,
+        )
+    } == 0
+    {
+        return Err("Cannot verify process creation time".into());
+    }
+    Ok((u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime))
+}
+
+fn module() -> Result<&'static Module, String> {
+    MODULE
+        .get_or_init(|| {
+            let handle = unsafe { GetModuleHandleW(null()) };
+            if handle.is_null() {
+                return Err("Cannot resolve executable module".into());
+            }
+            let mut info = MODULEINFO::default();
+            if unsafe {
+                GetModuleInformation(
+                    GetCurrentProcess(),
+                    handle,
+                    &mut info,
+                    size_of::<MODULEINFO>() as u32,
+                )
+            } == 0
+            {
+                return Err("Cannot bound executable module".into());
+            }
+            let mut path = [0u16; 32768];
+            let len = unsafe { GetModuleFileNameW(handle, path.as_mut_ptr(), path.len() as u32) }
+                as usize;
+            if len == 0 || len >= path.len() {
+                return Err("Cannot identify executable file".into());
+            }
+            let path = String::from_utf16(&path[..len]).map_err(|_| "Invalid executable path")?;
+            let basename = path.rsplit(['\\', '/']).next().unwrap_or("");
+            let fixture = basename.eq_ignore_ascii_case("dcuo-native-fixture.exe");
+            let mut game = false;
+            if basename.eq_ignore_ascii_case("DCGAME.EXE") {
+                let metadata =
+                    std::fs::metadata(&path).map_err(|_| "Cannot inspect game executable")?;
+                if metadata.len() > 64 * 1024 * 1024 {
+                    return Err("Game executable exceeds hash bound".into());
+                }
+                let bytes = std::fs::read(&path).map_err(|_| "Cannot hash game executable")?;
+                game = format!("{:x}", Sha256::digest(&bytes))
+                    == "5138121473841e2edd43e68e71030e9e04044e814499a0c374b7a7480810642d";
+                if !game {
+                    return Err("Unsupported game executable build".into());
+                }
+                crate::image::verify_code(&bytes, info.lpBaseOfDll as usize, |address, size| {
+                    if size == 0 || size > 65536 {
+                        return Err("Code verification read exceeds bound".into());
+                    }
+                    let mut value = vec![0; size];
+                    let mut count = 0;
+                    if unsafe {
+                        ReadProcessMemory(
+                            GetCurrentProcess(),
+                            address as _,
+                            value.as_mut_ptr().cast(),
+                            size,
+                            &mut count,
+                        )
+                    } == 0
+                        || count != size
+                    {
+                        return Err("Cannot verify loaded executable code".into());
+                    }
+                    Ok(value)
+                })?;
+            }
+            if !fixture && !game {
+                return Err("Unsupported bridge executable".into());
+            }
+            Ok(Module {
+                base: info.lpBaseOfDll as usize,
+                size: info.SizeOfImage as usize,
+                fixture,
+                game,
+            })
+        })
+        .as_ref()
+        .map_err(Clone::clone)
+}
+
+fn read_u64(module: &Module, rva: usize, length: usize) -> Result<u64, String> {
+    if rva.checked_add(length).is_none_or(|end| end > module.size) || length > 8 {
+        return Err("Observation exceeds executable image".into());
+    }
+    let mut bytes = [0u8; 8];
+    let mut read = 0;
+    if unsafe {
+        ReadProcessMemory(
+            GetCurrentProcess(),
+            (module.base + rva) as *const c_void,
+            bytes.as_mut_ptr().cast(),
+            length,
+            &mut read,
+        )
+    } == 0
+        || read != length
+    {
+        return Err("Cannot read bounded thread observation".into());
+    }
+    Ok(u64::from_le_bytes(bytes))
+}
+
+fn capture_proof(module: &Module) -> Result<(Proof, Vec<u64>), String> {
+    let mut stack = [null_mut(); MAX_FRAMES];
+    let count =
+        unsafe { RtlCaptureStackBackTrace(0, MAX_FRAMES as u32, stack.as_mut_ptr(), null_mut()) }
+            as usize;
+    let absolute_frames: Vec<u64> = stack[..count.min(MAX_FRAMES)]
+        .iter()
+        .map(|ptr| *ptr as u64)
+        .collect();
+    let frames: Vec<u64> = stack[..count.min(MAX_FRAMES)]
+        .iter()
+        .filter_map(|ptr| {
+            let rva = (*ptr as usize).checked_sub(module.base)?;
+            (rva < module.size).then_some(rva as u64)
+        })
+        .collect();
+    let tid = unsafe { GetCurrentThreadId() };
+    let main_thread = if module.game {
+        read_u64(module, 0x20998c8, 8)? as u32
+    } else {
+        tid
+    };
+    let vm_depth = if module.game {
+        read_u64(module, 0x2183138, 4)? as u32
+    } else {
+        0
+    };
+    // This is observation evidence only. Native game calls remain disabled.
+    let top_level = module.game
+        && tid == main_thread
+        && vm_depth == 0
+        && matches!(frames.first(), Some(0x23b36f | 0x23b3a4))
+        && frames.get(1) == Some(&0xa2035f)
+        && frames.get(2) == Some(&0xa18805)
+        && read_u64(module, 0x20998c8, 8)? == u64::from(main_thread)
+        && read_u64(module, 0x2183138, 4)? == 0;
+    let top_level = if module.fixture {
+        let boundary: unsafe extern "system" fn() -> u32 =
+            unsafe { std::mem::transmute(export(module, b"DcuoFixtureBoundary\0")?) };
+        unsafe { boundary() == 1 }
+    } else {
+        top_level
+    };
+    Ok((
+        Proof {
+            process_id: unsafe { GetCurrentProcessId() },
+            callback_thread: tid,
+            main_thread,
+            top_level,
+            vm_depth,
+            frames,
+            fixture: module.fixture,
+        },
+        absolute_frames,
+    ))
+}
+
+fn export(module: &Module, name: &[u8]) -> Result<unsafe extern "system" fn() -> isize, String> {
+    if !module.fixture {
+        return Err("Fixture exports refused outside fixture process".into());
+    }
+    unsafe { GetProcAddress(module.base as HMODULE, name.as_ptr()) }
+        .ok_or_else(|| "Required fixture export unavailable".into())
+}
