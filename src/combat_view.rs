@@ -219,7 +219,7 @@ impl CombatView {
         if previous_allow && !self.allow_inputs {
             self.stop();
         }
-        ui.label("Input permission starts off. Ctrl+Alt+F8 requests foreground arming; Ctrl+Alt+F9 stops. No action is armed by editing a rule.");
+        ui.label("Input permission starts off. Ctrl+Shift+F8 requests foreground arming; Ctrl+Shift+F9 stops. No action is armed by editing a rule.");
         ui.horizontal(|ui| {
             ui.label("Display radius (game units)");
             ui.add(

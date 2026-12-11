@@ -115,13 +115,14 @@ impl Backend {
             .keys;
         let down = |code: u8| keys[usize::from(code) / 8] & (1 << (code % 8)) != 0;
         let ctrl = down(self.code(0xffe3)?) || down(self.code(0xffe4)?);
+        let shift = down(self.code(0xffe1)?) || down(self.code(0xffe2)?);
         let alt = down(self.code(0xffe9)?) || down(self.code(0xffea)?);
         let f8 = down(self.code(0xffc5)?);
         let f9 = down(self.code(0xffc6)?);
-        let arm = self
-            .arm
-            .update(ctrl && alt && f8 && !f9, !ctrl && !alt && !f8);
-        let stop = self.stop.update(ctrl && alt && f9, !ctrl && !alt && !f9);
+        let chord = super::shortcut_chord(ctrl, shift, alt);
+        let released = !ctrl && !shift && !alt;
+        let arm = self.arm.update(chord && f8 && !f9, released && !f8);
+        let stop = self.stop.update(chord && f9, released && !f9);
         if arm {
             self.refresh_mapping(true)?;
         }
@@ -135,7 +136,9 @@ impl Backend {
             .reply()
             .map_err(err)?
             .keys;
-        for symbol in [0xffe3, 0xffe4, 0xffe9, 0xffea, 0xffc5, 0xffc6] {
+        for symbol in [
+            0xffe3, 0xffe4, 0xffe1, 0xffe2, 0xffe9, 0xffea, 0xffc5, 0xffc6,
+        ] {
             let code = self.code(symbol)?;
             if keys[usize::from(code) / 8] & (1 << (code % 8)) != 0 {
                 return Ok(false);
@@ -219,12 +222,30 @@ impl Backend {
             .reply()
             .map_err(err)?;
         let mask = u16::from(pointer.mask);
+        let modifiers = self
+            .c
+            .get_modifier_mapping()
+            .map_err(err)?
+            .reply()
+            .map_err(err)?;
+        let mapping = self.keymap.borrow();
+        let mapping = mapping.as_ref().ok_or("Keyboard mapping unavailable")?;
+        let allowed = crate::broker_hotkey::num_lock_mask(
+            mapping.min,
+            mapping.width,
+            &mapping.symbols,
+            &modifiers.keycodes,
+        );
         let held = if button {
             mask & (1 << (8 + code.saturating_sub(1))) != 0
         } else {
             keys[usize::from(code) / 8] & (1 << (code % 8)) != 0
         };
-        if held || mask & 0xff != 0 {
+        let modifier_held = modifiers
+            .keycodes
+            .iter()
+            .any(|code| *code != 0 && keys[usize::from(*code) / 8] & (1 << (*code % 8)) != 0);
+        if held || modifier_held || mask & 0xff & !allowed != 0 {
             return Err("Requested input or keyboard modifiers conflict".into());
         }
         let (press, release) = if button {
@@ -262,6 +283,38 @@ impl Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    #[ignore = "requires explicitly opted-in private Xvfb display"]
+    fn isolated_arm_and_stop_shortcuts_require_ctrl_shift_and_release() {
+        assert_eq!(std::env::var("DCUO_COMBAT_XVFB").as_deref(), Ok("1"));
+        let mut backend = Backend::new().unwrap();
+        assert_eq!(backend.hotkeys().unwrap(), (false, false));
+        let keys = [backend.code(0xffe3).unwrap(), backend.code(0xffe1).unwrap()];
+        for (symbol, expected) in [(0xffc5, (true, false)), (0xffc6, (false, true))] {
+            let function = backend.code(symbol).unwrap();
+            for code in keys.into_iter().chain([function]) {
+                backend
+                    .c
+                    .xtest_fake_input(2, code, 0, backend.root, 0, 0, 0)
+                    .unwrap()
+                    .check()
+                    .unwrap();
+            }
+            assert_eq!(backend.hotkeys().unwrap(), expected);
+            assert_eq!(backend.hotkeys().unwrap(), (false, false));
+            assert!(!backend.arm_released().unwrap());
+            for code in [function].into_iter().chain(keys.into_iter().rev()) {
+                backend
+                    .c
+                    .xtest_fake_input(3, code, 0, backend.root, 0, 0, 0)
+                    .unwrap()
+                    .check()
+                    .unwrap();
+            }
+            assert!(backend.arm_released().unwrap());
+            assert_eq!(backend.hotkeys().unwrap(), (false, false));
+        }
+    }
     #[test]
     #[ignore = "requires explicitly opted-in private Xvfb display"]
     fn isolated_keyboard_and_mouse_pairs() {
@@ -350,6 +403,45 @@ mod tests {
             u16::from(b.c.query_pointer(b.root).unwrap().reply().unwrap().mask),
             0
         );
+        let toggle = |symbol| {
+            let key = b.code(symbol).unwrap();
+            for event in [2, 3] {
+                b.c.xtest_fake_input(event, key, 0, b.root, 0, 0, 0)
+                    .unwrap()
+                    .check()
+                    .unwrap();
+            }
+        };
+        // A verified independent Num Lock slot does not modify top-row digits.
+        // Caps Lock and physically held modifiers must still block delivery.
+        toggle(0xff7f);
+        assert_ne!(
+            u16::from(b.c.query_pointer(b.root).unwrap().reply().unwrap().mask) & 0xff,
+            0
+        );
+        b.send_pair(false, code, || Ok(())).unwrap();
+        let shift = b.code(0xffe1).unwrap();
+        b.c.xtest_fake_input(2, shift, 0, b.root, 0, 0, 0)
+            .unwrap()
+            .check()
+            .unwrap();
+        assert!(
+            b.send_pair(false, code, || Ok(()))
+                .unwrap_err()
+                .contains("conflict")
+        );
+        b.c.xtest_fake_input(3, shift, 0, b.root, 0, 0, 0)
+            .unwrap()
+            .check()
+            .unwrap();
+        toggle(0xffe5);
+        assert!(
+            b.send_pair(false, code, || Ok(()))
+                .unwrap_err()
+                .contains("conflict")
+        );
+        toggle(0xffe5);
+        toggle(0xff7f);
         // Synthetic physical-key conflict: the same key cannot be injected and
         // the user-held key must remain down until its owner releases it.
         b.c.xtest_fake_input(

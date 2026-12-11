@@ -20,17 +20,19 @@ impl Backend {
     }
     pub(super) fn hotkeys(&mut self) -> Result<(bool, bool), String> {
         let ctrl = down(VK_CONTROL);
+        let shift = down(VK_SHIFT);
         let alt = down(VK_MENU);
         let f8 = down(VK_F8);
         let f9 = down(VK_F9);
+        let chord = super::shortcut_chord(ctrl, shift, alt);
+        let released = !ctrl && !shift && !alt;
         Ok((
-            self.arm
-                .update(ctrl && alt && f8 && !f9, !ctrl && !alt && !f8),
-            self.stop.update(ctrl && alt && f9, !ctrl && !alt && !f9),
+            self.arm.update(chord && f8 && !f9, released && !f8),
+            self.stop.update(chord && f9, released && !f9),
         ))
     }
     pub(super) fn arm_released(&self) -> Result<bool, String> {
-        Ok(!down(VK_CONTROL) && !down(VK_MENU) && !down(VK_F8) && !down(VK_F9))
+        Ok(!down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_MENU) && !down(VK_F8) && !down(VK_F9))
     }
     pub(super) fn validate(&self, binding: &Binding) -> Result<(), String> {
         let pid = i32::try_from(binding.pid).map_err(|e| e.to_string())?;
@@ -75,7 +77,7 @@ impl Backend {
             || [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
                 .into_iter()
                 .any(down)
-            || [VK_CAPITAL, VK_NUMLOCK, VK_SCROLL]
+            || [VK_CAPITAL, VK_SCROLL]
                 .iter()
                 .any(|k| unsafe { GetKeyState(i32::from(*k)) & 1 != 0 })
         {

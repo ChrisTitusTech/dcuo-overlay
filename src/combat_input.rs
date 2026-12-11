@@ -86,7 +86,7 @@ impl Default for Status {
     fn default() -> Self {
         Self {
             state: State::Disarmed,
-            reason: "Disarmed; Ctrl+Alt+F8 arms, Ctrl+Alt+F9 stops".into(),
+            reason: "Disarmed; Ctrl+Shift+F8 arms, Ctrl+Shift+F9 stops".into(),
         }
     }
 }
@@ -152,6 +152,7 @@ impl Runtime {
     }
     /// Replaces the pending observation/intent; never queues an action backlog.
     pub fn update(&self, config: Config, snapshot: Option<Snapshot>, intent: Option<Intent>) {
+        let intent = snapshot.as_ref().and(intent);
         if let Ok(mut m) = self.shared.mailbox.lock() {
             let binding = snapshot.as_ref().map(|s| s.binding.clone());
             if m.authorization
@@ -216,12 +217,36 @@ fn publish(shared: &Shared, state: State, reason: impl Into<String>) {
             reason: reason.into(),
         };
         if m.status != status {
+            if std::env::var_os("DCUO_COMBAT_TRACE").as_deref() == Some(std::ffi::OsStr::new("1")) {
+                eprintln!("combat input: {:?}: {}", status.state, status.reason);
+            }
             m.status = status.clone();
             if m.events.len() == 32 {
                 m.events.pop_front();
             }
             m.events.push_back(status);
         }
+    }
+}
+fn trace_authorization_change(previous: Option<&Binding>, next: Option<&Binding>, config: bool) {
+    if std::env::var_os("DCUO_COMBAT_TRACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
+        return;
+    }
+    match (previous, next) {
+        (Some(a), Some(b)) => eprintln!(
+            "combat authorization change: config={config} session={} world={} owner={} pawn={} context={} profile={}",
+            a.session != b.session,
+            a.world != b.world,
+            a.owner != b.owner,
+            a.pawn != b.pawn,
+            a.context_generation != b.context_generation,
+            a.profile != b.profile,
+        ),
+        _ => eprintln!(
+            "combat authorization change: config={config} previous_snapshot={} next_snapshot={}",
+            previous.is_some(),
+            next.is_some()
+        ),
     }
 }
 #[derive(Default)]
@@ -238,6 +263,10 @@ impl Edge {
         self.previous = down;
         fire
     }
+}
+/// Never use Ctrl+Alt+Fn: X11 interprets it as a virtual-console switch.
+pub(super) fn shortcut_chord(ctrl: bool, shift: bool, alt: bool) -> bool {
+    ctrl && shift && !alt
 }
 /// Deliberately tighter than user-editable config: arbitrary desktop shortcuts
 /// and text/menu keys cannot become combat inputs.
@@ -334,7 +363,7 @@ fn observed<'a, T>(
 /// predicate. Known false cooldown/range/cue values may await future conditions;
 /// unknown/stale contracts cannot authorize arming or dispatch.
 fn arm_eligible(update: &Update, now: Instant) -> Result<(&Snapshot, &Action), String> {
-    use crate::combat::{Classification, Predicate};
+    use crate::combat::Predicate;
     let s = context_valid(update, now)?;
     let c = &update.config;
     for r in c.rules.iter().filter(|r| r.enabled) {
@@ -351,48 +380,16 @@ fn arm_eligible(update: &Update, now: Instant) -> Result<(&Snapshot, &Action), S
             || p.action.as_ref() != Some(&r.action)
             || observed(&p.ready, c, s, now).is_none()
             || observed(&p.eligible, c, s, now).is_none()
-            || observed(&p.range, c, s, now).is_none()
+            || (p.range.is_some() && observed(&p.range, c, s, now).is_none())
         {
             continue;
         }
-        if r.action.targeted {
-            let Some(key) = observed(&s.player.current_target, c, s, now) else {
-                continue;
-            };
-            if p.target.as_ref() != Some(key) {
-                continue;
-            }
-            let mut entities = s.entities.iter().filter(|e| e.key == *key);
-            let Some(e) = entities.next() else {
-                continue;
-            };
-            if entities.next().is_some()
-                || e.world != s.binding.world
-                || e.key.object_id == 0
-                || e.key.lifetime == 0
-                || observed(&e.membership, c, s, now) != Some(&true)
-                || observed(&e.classification, c, s, now) != Some(&Classification::Monster)
-                || observed(&e.hostile, c, s, now) != Some(&true)
-                || observed(&e.alive, c, s, now) != Some(&true)
-                || observed(&e.targetable, c, s, now) != Some(&true)
-            {
-                continue;
-            }
-            let (Some(player), Some(target)) = (
-                observed(&s.player.position, c, s, now),
-                observed(&e.position, c, s, now),
-            ) else {
-                continue;
-            };
-            if player.frame == 0
-                || player.frame != target.frame
-                || player.world != s.binding.world
-                || target.world != player.world
-                || player.xyz.iter().chain(&target.xyz).any(|v| !v.is_finite())
-            {
-                continue;
-            }
-        } else if p.target.is_some() || observed(&p.targetless, c, s, now) != Some(&true) {
+        // Arming is permission to evaluate, not a cast request. A target may
+        // enter/leave range while armed; only an intent with fresh target,
+        // relationship and position proofs can reach the dispatch guard.
+        if !r.action.targeted
+            && (p.target.is_some() || observed(&p.targetless, c, s, now) != Some(&true))
+        {
             continue;
         }
         match r.predicate {
@@ -410,6 +407,47 @@ fn arm_eligible(update: &Update, now: Instant) -> Result<(&Snapshot, &Action), S
     }
     Err("No enabled supported action has fresh exact action/context proof".into())
 }
+fn pending_intent<'a>(
+    update: &'a Update,
+    snapshot: &Snapshot,
+    consumed: &BTreeMap<u64, u64>,
+    now: Instant,
+) -> Result<Option<&'a Intent>, String> {
+    let Some(intent) = update.intent.as_ref().filter(|intent| {
+        consumed
+            .get(&intent.rule_id)
+            .is_none_or(|sequence| intent.sequence > *sequence)
+    }) else {
+        // Delivered/failed requests are consumed. Their later expiry is not a
+        // new failure and must not stop the armed cooldown-observation loop.
+        return Ok(None);
+    };
+    intent.validate(&update.config, snapshot, now)?;
+    primitive_valid(&intent.action)?;
+    Ok(Some(intent))
+}
+
+fn armed_context<'a>(
+    update: &'a Update,
+    deadline: &mut Option<Instant>,
+    now: Instant,
+) -> Result<Option<&'a Snapshot>, String> {
+    if update.snapshot.is_none() {
+        return if deadline.is_some_and(|deadline| now < deadline) {
+            Ok(None) // No snapshot means no dispatch, even during this grace.
+        } else {
+            Err("Fresh combat observation unavailable".into())
+        };
+    }
+    let snapshot = context_valid(update, now)?;
+    *deadline = Some(
+        snapshot
+            .expires_at
+            .min(snapshot.capture_start + Duration::from_millis(update.config.freshness_ms)),
+    );
+    Ok(Some(snapshot))
+}
+
 fn run(shared: Arc<Shared>) {
     let mut backend = match platform::Backend::new() {
         Ok(b) => b,
@@ -426,6 +464,7 @@ fn run(shared: Arc<Shared>) {
     let mut pending_arm: Option<Instant> = None;
     let mut lease: Option<Lease> = None;
     let mut consumed: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut context_deadline: Option<Instant> = None;
     loop {
         let (update, stop, shutdown) = match shared.mailbox.lock() {
             Ok(mut m) => {
@@ -444,6 +483,7 @@ fn run(shared: Arc<Shared>) {
             armed = false;
             lease = None;
             current = None;
+            context_deadline = None;
             publish(
                 &shared,
                 State::Stopped,
@@ -452,12 +492,25 @@ fn run(shared: Arc<Shared>) {
         }
         if let Some(u) = update {
             let fingerprint = serde_json::to_string(&u.config).ok();
-            let next_binding = u.snapshot.as_ref().map(|s| s.binding.clone());
+            // A failed optional capture does not establish a new session. Its
+            // authorization epoch still cancels in-flight dispatch, and below
+            // it inhibits all input until fresh same-context evidence returns.
+            let next_binding = u
+                .snapshot
+                .as_ref()
+                .map(|s| s.binding.clone())
+                .or_else(|| binding.clone());
             if config != fingerprint || binding != next_binding {
+                trace_authorization_change(
+                    binding.as_ref(),
+                    next_binding.as_ref(),
+                    config != fingerprint,
+                );
                 pending_arm = None;
                 armed = false;
                 lease = None;
                 consumed.clear();
+                context_deadline = None;
                 publish(
                     &shared,
                     State::Disarmed,
@@ -476,16 +529,23 @@ fn run(shared: Arc<Shared>) {
                 armed = false;
                 lease = None;
                 current = None;
+                context_deadline = None;
                 publish(&shared, State::Stopped, "Emergency Stop");
             }
             Ok((true, false)) => {
-                let focused = current
+                let focused = binding
                     .as_ref()
-                    .and_then(|u| u.snapshot.as_ref())
                     .ok_or_else(|| "Combat snapshot unavailable".to_string())
-                    .and_then(|s| backend.validate(&s.binding));
+                    .and_then(|binding| backend.validate(binding));
                 match focused {
-                    Ok(()) => pending_arm = Some(Instant::now() + Duration::from_secs(2)),
+                    Ok(()) => {
+                        pending_arm = Some(Instant::now() + Duration::from_secs(2));
+                        publish(
+                            &shared,
+                            State::Disarmed,
+                            "Arm requested; release the shortcut",
+                        );
+                    }
                     Err(e) => {
                         pending_arm = None;
                         publish(&shared, State::Blocked, e);
@@ -501,15 +561,21 @@ fn run(shared: Arc<Shared>) {
             _ => {}
         }
         if let Some(deadline) = pending_arm {
-            if Instant::now() >= deadline {
+            let focused = binding
+                .as_ref()
+                .ok_or_else(|| "Game binding unavailable".to_string())
+                .and_then(|binding| backend.validate(binding));
+            if let Err(error) = focused {
+                pending_arm = None;
+                publish(&shared, State::Blocked, error);
+            } else if Instant::now() >= deadline {
                 pending_arm = None;
                 publish(
                     &shared,
                     State::Blocked,
-                    "Arm shortcut was not released within two seconds",
+                    "Arm request expired; release shortcut and retry with valid gameplay context",
                 );
             } else if backend.arm_released().unwrap_or(false) {
-                pending_arm = None;
                 let result = current
                     .as_ref()
                     .ok_or_else(|| "Combat snapshot unavailable".to_string())
@@ -521,6 +587,7 @@ fn run(shared: Arc<Shared>) {
                     });
                 match result {
                     Ok(l) => {
+                        pending_arm = None;
                         lease = Some(l);
                         armed = true;
                         shared.stop.store(false, Ordering::Release);
@@ -529,7 +596,10 @@ fn run(shared: Arc<Shared>) {
                     Err(e) => {
                         armed = false;
                         lease = None;
-                        publish(&shared, State::Blocked, e);
+                        // A failed capture at key release is not a new arm
+                        // request. Wait only within this deliberate request's
+                        // original two-second deadline for fresh exact proof.
+                        publish(&shared, State::Disarmed, format!("Waiting to arm: {e}"));
                     }
                 }
             }
@@ -539,17 +609,26 @@ fn run(shared: Arc<Shared>) {
                 .as_ref()
                 .ok_or_else(|| "Observation unavailable".into())
                 .and_then(|u| {
-                    let (s, _) = arm_eligible(u, Instant::now())?;
-                    backend.validate(&s.binding)?;
                     let l = lease.as_ref().ok_or("Input lease missing")?;
                     if l.cancelled() || shared.stop.load(Ordering::Acquire) {
                         return Err("Stop requested".into());
                     }
-                    let Some(intent) = u.intent.as_ref() else {
+                    backend.validate(binding.as_ref().ok_or("Game binding unavailable")?)?;
+                    // Arming proved an exact action contract. While armed,
+                    // ordinary target/cooldown gaps inhibit new intents without
+                    // discarding that arm. Each pending intent still needs all
+                    // fresh action/target proofs and synchronous revalidation.
+                    let Some(s) = armed_context(u, &mut context_deadline, Instant::now())? else {
+                        publish(
+                            &shared,
+                            State::Armed,
+                            "Waiting for a fresh capture; inputs inhibited",
+                        );
                         return Ok(());
                     };
-                    intent.validate(&u.config, s, Instant::now())?;
-                    primitive_valid(&intent.action)?;
+                    let Some(intent) = pending_intent(u, s, &consumed, Instant::now())? else {
+                        return Ok(());
+                    };
                     if consumed
                         .get(&intent.rule_id)
                         .is_none_or(|seq| intent.sequence > *seq)
@@ -731,6 +810,50 @@ mod tests {
         assert!(arm_eligible(&u, now).is_err());
     }
     #[test]
+    fn armed_idle_context_can_wait_for_action_evidence_without_authorizing_input() {
+        let now = Instant::now();
+        let mut update = arm_fixture(now);
+        update.snapshot.as_mut().unwrap().player.actions.clear();
+        assert!(arm_eligible(&update, now).is_err());
+        let snapshot = context_valid(&update, now).unwrap();
+        assert!(
+            pending_intent(&update, snapshot, &BTreeMap::new(), now)
+                .unwrap()
+                .is_none()
+        );
+        update.snapshot.as_mut().unwrap().player.gameplay = None;
+        assert!(context_valid(&update, now).is_err());
+        let update = arm_fixture(now);
+        assert!(context_valid(&update, now + Duration::from_secs(1)).is_err());
+    }
+    #[test]
+    fn target_gap_can_arm_a_proven_binding_but_cannot_propose_or_dispatch() {
+        let now = Instant::now();
+        let mut update = arm_fixture(now);
+        update.config.rules[0].predicate = crate::combat::Predicate::TargetHostile;
+        update.config.rules[0].action.targeted = true;
+        let snapshot = update.snapshot.as_mut().unwrap();
+        let action = &mut snapshot.player.actions[0];
+        action.action = Some(update.config.rules[0].action.clone());
+        action.range = None;
+        action.targetless = None;
+        assert!(arm_eligible(&update, now).is_ok());
+        let snapshot = update.snapshot.as_ref().unwrap();
+        assert!(
+            crate::combat::Evaluator::default()
+                .evaluate(&update.config, snapshot, now)
+                .intent
+                .is_none()
+        );
+        assert!(
+            pending_intent(&update, snapshot, &BTreeMap::new(), now)
+                .unwrap()
+                .is_none()
+        );
+        update.snapshot.as_mut().unwrap().player.actions[0].action = None;
+        assert!(arm_eligible(&update, now).is_err());
+    }
+    #[test]
     fn stale_or_mixed_baseline_and_changed_mapping_cannot_arm() {
         let now = Instant::now();
         let mut u = arm_fixture(now);
@@ -748,7 +871,84 @@ mod tests {
         u.snapshot.as_mut().unwrap().binding.profile = "combat-observe-v1".into();
         assert!(arm_eligible(&u, now).is_err());
     }
+    #[test]
+    fn failed_capture_never_dispatches_or_extends_the_last_valid_context_deadline() {
+        let now = Instant::now();
+        let mut update = arm_fixture(now);
+        let mut deadline = None;
+        assert!(
+            armed_context(&update, &mut deadline, now)
+                .unwrap()
+                .is_some()
+        );
+        let expires = deadline.unwrap();
+        let saved = update.snapshot.take();
+        for ms in [50, 100, 200] {
+            assert!(
+                armed_context(&update, &mut deadline, now + Duration::from_millis(ms))
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(deadline, Some(expires));
+        }
+        assert!(armed_context(&update, &mut deadline, expires).is_err());
+        update.snapshot = saved;
+        update
+            .snapshot
+            .as_mut()
+            .unwrap()
+            .player
+            .gameplay
+            .as_mut()
+            .unwrap()
+            .value = false;
+        assert!(armed_context(&update, &mut deadline, now).is_err());
+        assert_eq!(deadline, Some(expires));
+        update
+            .snapshot
+            .as_mut()
+            .unwrap()
+            .player
+            .gameplay
+            .as_mut()
+            .unwrap()
+            .value = true;
+        assert!(armed_context(&update, &mut deadline, expires).is_err());
+    }
     static LEASE_TEST: Mutex<()> = Mutex::new(());
+    #[test]
+    fn consumed_intent_expiry_does_not_stop_the_armed_observation_loop() {
+        let now = Instant::now();
+        let mut update = arm_fixture(now);
+        let snapshot = update.snapshot.as_mut().unwrap();
+        let proof = &mut snapshot.player.actions[0];
+        for field in [&mut proof.ready, &mut proof.range, &mut proof.cue] {
+            field.as_mut().unwrap().value = true;
+        }
+        update.intent = crate::combat::Evaluator::default()
+            .evaluate(&update.config, snapshot, now)
+            .intent;
+        let snapshot = update.snapshot.as_ref().unwrap();
+        let intent = update.intent.as_ref().unwrap();
+        let mut consumed = BTreeMap::new();
+        assert!(
+            pending_intent(&update, snapshot, &consumed, now)
+                .unwrap()
+                .is_some()
+        );
+        let expired = intent.expires_at + Duration::from_millis(1);
+        assert!(arm_eligible(&update, expired).is_ok());
+        assert!(pending_intent(&update, snapshot, &consumed, expired).is_err());
+        consumed.insert(intent.rule_id, intent.sequence);
+        assert!(
+            pending_intent(&update, snapshot, &consumed, expired)
+                .unwrap()
+                .is_none()
+        );
+        // A newer request is still checked; consumption cannot bypass expiry.
+        update.intent.as_mut().unwrap().sequence += 1;
+        assert!(pending_intent(&update, snapshot, &consumed, expired).is_err());
+    }
     #[test]
     fn latest_mailbox_stop_and_join_do_not_depend_on_reader_or_desktop() {
         let _serial = LEASE_TEST.lock().unwrap();
@@ -841,6 +1041,13 @@ mod tests {
         assert!(!edge.update(false, true));
         assert!(edge.update(true, false));
         assert!(!edge.update(true, false));
+    }
+    #[test]
+    fn console_switch_chords_cannot_arm_or_stop_combat() {
+        assert!(shortcut_chord(true, true, false));
+        assert!(!shortcut_chord(true, false, true));
+        assert!(!shortcut_chord(true, true, true));
+        assert!(!shortcut_chord(false, true, false));
     }
     #[test]
     fn shortcuts_and_held_actions_are_rejected() {
