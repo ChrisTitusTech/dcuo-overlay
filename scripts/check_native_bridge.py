@@ -31,7 +31,7 @@ def line(process, timeout=10):
 
 
 def request(host, sequence, command, **fields):
-    payload = dict(version=3, sequence=sequence, command=dict(op=command, **fields))
+    payload = dict(version=4, sequence=sequence, command=dict(op=command, **fields))
     host.stdin.write((json.dumps(payload) + "\n").encode())
     host.stdin.flush()
     return line(host)
@@ -51,8 +51,9 @@ def cast(slot, tick, auto_target=False):
 
 
 def run_case(env, wine, nested=False, enable=True, expire=False,
-             targeting=False, select=False, guard=False, fail_slot=None):
-    fixture = host = None
+             targeting=False, select=False, guard=False, fail_slot=None,
+             background=False, allow_background=False):
+    fixture = host = sink = None
     with tempfile.TemporaryFile(mode="w+") as errors:
         try:
             args = [wine, str(BIN / "dcuo-native-fixture.exe"), "--lifetime-ms", "8000"]
@@ -69,6 +70,24 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
             dll = "Z:" + str(BIN / "dcuo_native_bridge.dll").replace("/", "\\")
             args = [wine, str(BIN / "dcuo-native-host.exe"), "--dll", dll,
                     "--xid" if not nested else "--pid", str(target["xid"] if not nested else target["pid"]), "--fixture"]
+            if background:
+                sink = subprocess.Popen(
+                    [wine, str(BIN / "dcuo-native-fixture.exe"), "--focus-sink",
+                     "--lifetime-ms", "15000"], env=env, stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+                sink_target = line(sink, 20)
+                assert sink_target["pid"] != target["pid"]
+
+                def assert_sink_foreground():
+                    sink.stdin.write(b"foreground\n")
+                    sink.stdin.flush()
+                    foreground = line(sink)
+                    assert foreground["foreground_pid"] == sink_target["pid"], foreground
+                    assert foreground["foreground_hwnd"] == sink_target["hwnd"], foreground
+
+                assert_sink_foreground()
+            if allow_background:
+                args.append("--allow-background")
             if enable:
                 args.append("--enable-casts")
             if targeting:
@@ -86,7 +105,19 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
             assert "target_selections=0" in observed["reason"], observed
             operation = "select_target" if select else "cast"
             expected_down = expected_up = 0
-            if guard:
+            if background:
+                assert_sink_foreground()
+                outcome = request(host, 2, operation,
+                                  cast=cast(2, observed["tick"] + 400, auto_target=select))
+                assert_sink_foreground()
+                expected = ("target_selected" if select else "events_dispatched") if allow_background else "guarded"
+                assert outcome["outcome"] == expected, outcome
+                observed = request(host, 3, "observe")
+                expected_down = expected_up = int(allow_background and not select)
+                assert f"down={expected_down} up={expected_up}" in observed["reason"], observed
+                assert f"target_selections={int(allow_background and select)}" in observed["reason"], observed
+                sequence = 4
+            elif guard:
                 guarded = request(host, 2, operation,
                                   cast=cast(2, observed["tick"] + 400, auto_target=select))
                 assert guarded["outcome"] == "guarded", guarded
@@ -115,7 +146,7 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
                 # absolute deadline rather than restarting it on each deferral.
                 deadline = observed["tick"] + 450
                 time.sleep(0.20)
-                payload = dict(version=3, sequence=2,
+                payload = dict(version=4, sequence=2,
                                command=dict(op=operation, cast=cast(2, deadline, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
@@ -135,11 +166,11 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
             elif nested:
                 # Keep the request pending at an unsafe boundary, then cancel
                 # before any callback is permitted to dispatch it.
-                payload = dict(version=3, sequence=2, command=dict(op=operation, cast=cast(2, observed["tick"] + 400, auto_target=select)))
+                payload = dict(version=4, sequence=2, command=dict(op=operation, cast=cast(2, observed["tick"] + 400, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
                 time.sleep(0.05)
-                host.stdin.write((json.dumps(dict(version=3, sequence=3, command=dict(op="stop"))) + "\n").encode())
+                host.stdin.write((json.dumps(dict(version=4, sequence=3, command=dict(op="stop"))) + "\n").encode())
                 host.stdin.flush()
                 replies = [line(host), line(host)]
                 assert {r["sequence"] for r in replies} == {2, 3}, replies
@@ -206,7 +237,8 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
             sequence += 1
             observed = request(host, sequence, "observe")
             assert f"down={expected_down} up={expected_up}" in observed["reason"], observed
-            selections = int(select and targeting and not nested and not guard)
+            selections = int(select and targeting and not nested and not guard
+                             and (not background or allow_background))
             assert f"target_selections={selections}" in observed["reason"], observed
             stopped = request(host, sequence + 1, "shutdown")
             assert stopped["outcome"] == "stopped", stopped
@@ -219,14 +251,15 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
             assert fixture.returncode == 0
             print(f"passed: nested={nested} enable={enable} expire={expire} "
                   f"targeting={targeting} select={select} stop_disarmed=True "
-                  f"guard={guard} fail_slot={fail_slot} down={expected_down} "
+                  f"guard={guard} fail_slot={fail_slot} background={background} "
+                  f"allow_background={allow_background} down={expected_down} "
                   f"up={expected_up} target_selections={selections}", flush=True)
         except Exception:
             errors.seek(0)
             print(errors.read()[-8000:], flush=True)
             raise
         finally:
-            for process in [host, fixture]:
+            for process in [host, fixture, sink]:
                 if process and process.poll() is None:
                     process.kill()
                     process.wait(timeout=5)
@@ -255,6 +288,10 @@ def main():
             run_case(env, wine, enable=False, targeting=True, select=True, guard=True)
             run_case(env, wine, fail_slot=2)
             run_case(env, wine, fail_slot=3)
+            for allow_background in [False, True]:
+                run_case(env, wine, background=True, allow_background=allow_background)
+                run_case(env, wine, enable=False, targeting=True, select=True,
+                         background=True, allow_background=allow_background)
         finally:
             subprocess.run(["wineserver", "-k"], env=env, check=False, timeout=10)
 

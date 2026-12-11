@@ -150,7 +150,7 @@ impl Backend {
         }
         Ok(true)
     }
-    pub(super) fn validate(&self, binding: &Binding) -> Result<(), String> {
+    pub(super) fn validate(&self, binding: &Binding, allow_background: bool) -> Result<(), String> {
         let pid = i32::try_from(binding.pid).map_err(err)?;
         let candidate = crate::process::candidate(pid).map_err(err)?;
         if candidate.identity.start_ticks != binding.process_start {
@@ -167,7 +167,11 @@ impl Backend {
             }
             *self.verified.borrow_mut() = Some(identity);
         }
-        crate::broker_hotkey::session_focused(pid)
+        if allow_background {
+            crate::broker_hotkey::selected_window(pid).map(|_| ())
+        } else {
+            crate::broker_hotkey::session_focused(pid)
+        }
     }
     pub(super) fn supported(&self, action: &Action) -> Result<(), String> {
         super::primitive_valid(action)

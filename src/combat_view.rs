@@ -456,7 +456,7 @@ impl CombatView {
                 start_requested = false;
             }
         });
-        ui.small("Runs without a cast-count or duration limit. Temporary interruptions pause inputs and retry after a cooldown. Ctrl+Shift+F9 turns combat off immediately.");
+        ui.small("Runs in the background without a cast-count or duration limit. Chat, menus and other temporary guards still pause actions. Ctrl+Shift+F9 turns combat off immediately.");
         if self.requested_on && self.status.state == State::Blocked {
             ui.label("Combat is held. Resolve the reported issue, then toggle off and on to explicitly reset it.");
         }
@@ -1087,7 +1087,7 @@ mod tests {
         assert!(text.contains("500.0"));
         assert!(text.contains("Current game target: unknown"));
         assert!(text.contains("Automatic combat (this session)"));
-        assert!(text.contains("Runs without a cast-count or duration limit"));
+        assert!(text.contains("Runs in the background without a cast-count or duration limit"));
         assert!(!view.experimental);
         assert!(view.experimental_start.is_none());
         assert!(view.evaluation.intent.is_none());

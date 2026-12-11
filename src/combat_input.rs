@@ -260,7 +260,7 @@ impl Runtime {
                 ));
                 m.status = Status {
                     state: State::Disarmed,
-                    reason: "Arm requested; waiting for focused fresh gameplay".into(),
+                    reason: "Arm requested; waiting for fresh validated gameplay".into(),
                 };
             }
         } else {
@@ -879,7 +879,7 @@ fn run(shared: Arc<Shared>) {
             publish(
                 &shared,
                 State::Disarmed,
-                "Arm requested; waiting for focused fresh gameplay",
+                "Arm requested; waiting for fresh validated gameplay",
             );
         }
         if pending_arm.is_some()
@@ -916,7 +916,7 @@ fn run(shared: Arc<Shared>) {
                 let focused = binding
                     .as_ref()
                     .ok_or_else(|| "Combat snapshot unavailable".to_string())
-                    .and_then(|binding| backend.validate(binding));
+                    .and_then(|binding| backend.validate(binding, shared.experimental));
                 match focused {
                     Ok(()) => {
                         let Some(epoch) =
@@ -957,7 +957,7 @@ fn run(shared: Arc<Shared>) {
             let focused = binding
                 .as_ref()
                 .ok_or_else(|| "Game binding unavailable".to_string())
-                .and_then(|binding| backend.validate(binding));
+                .and_then(|binding| backend.validate(binding, shared.experimental));
             if Instant::now() >= deadline {
                 pending_arm = None;
                 publish(
@@ -986,7 +986,7 @@ fn run(shared: Arc<Shared>) {
                             );
                         }
                         let (s, action) = arm_eligible(u, Instant::now())?;
-                        backend.validate(&s.binding)?;
+                        backend.validate(&s.binding, shared.experimental)?;
                         backend.supported(action)?;
                         if shared.experimental && !matches!(action.kind, ActionKind::Ability(2 | 3))
                         {
@@ -1014,7 +1014,7 @@ fn run(shared: Arc<Shared>) {
                                     || Instant::now() >= deadline
                                     || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
                                     || arm_generation != cancellation_generation()
-                                    || backend.validate(&s.binding).is_err()
+                                    || backend.validate(&s.binding, shared.experimental).is_err()
                             })
                             .inspect_err(|_| {
                                 pending_arm = None;
@@ -1074,7 +1074,10 @@ fn run(shared: Arc<Shared>) {
                     {
                         return Err("Stop requested".into());
                     }
-                    backend.validate(binding.as_ref().ok_or("Game binding unavailable")?)?;
+                    backend.validate(
+                        binding.as_ref().ok_or("Game binding unavailable")?,
+                        shared.experimental,
+                    )?;
                     if let Some(confirmation) = &pending {
                         confirmation.check_deadline(Instant::now())?;
                     }
@@ -1173,7 +1176,9 @@ fn run(shared: Arc<Shared>) {
                                         || shared.authorization_epoch.load(Ordering::Acquire)
                                             != epoch
                                         || Instant::now() >= candidate.expires_at
-                                        || backend.validate(&s.binding).is_err()
+                                        || backend
+                                            .validate(&s.binding, shared.experimental)
+                                            .is_err()
                                 })?;
                             native_action_result(outcome, &mut dispatch_started)?;
                             pending = Some(Confirmation::new(
@@ -1249,7 +1254,7 @@ fn run(shared: Arc<Shared>) {
                                     || shared.authorization_epoch.load(Ordering::Acquire)
                                         != authorization_epoch
                                     || Instant::now() >= intent.expires_at
-                                    || backend.validate(&s.binding).is_err()
+                                    || backend.validate(&s.binding, shared.experimental).is_err()
                             })?;
                         native_action_result(outcome, &mut dispatch_started)?;
                         let ActionKind::Ability(slot) = intent.action.kind else {

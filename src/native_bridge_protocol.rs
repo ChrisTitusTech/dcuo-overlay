@@ -7,16 +7,25 @@ use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 pub const MAX_PACKET: usize = 16 * 1024;
 pub const MAX_FRAMES: usize = 48;
 pub const MAX_DEADLINE_MS: u64 = 500;
-pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v3";
+pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v4";
 pub const MAPPING_PREFIX: &str = "Local\\DcuoNativeBridge-";
-pub const MAGIC: [u8; 8] = *b"DCUONB03";
+pub const MAGIC: [u8; 8] = *b"DCUONB04";
 pub const ALLOW_CASTS: u32 = 1;
 pub const ALLOW_TARGETING: u32 = 2;
 pub const ALLOW_EXPERIMENTAL_PAIR: u32 = 4;
+pub const ALLOW_BACKGROUND: u32 = 8;
+/// Desktop input and observation never inherit native background permission.
+/// Only an explicitly enabled experimental game bridge or owned fixture can.
+pub fn foreground_required(mode: u32, permissions: u32) -> bool {
+    permissions & ALLOW_BACKGROUND == 0
+        || !(mode == MODE_FIXTURE
+            || (mode == MODE_GAME && permissions & ALLOW_EXPERIMENTAL_PAIR != 0))
+}
+
 pub const IDLE: u32 = 0;
 pub const WRITING: u32 = 1;
 pub const PENDING: u32 = 2;
@@ -380,6 +389,28 @@ impl Page {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn background_permission_is_explicit_and_scoped_to_native_experiments() {
+        assert!(super::foreground_required(
+            super::MODE_GAME,
+            super::ALLOW_CASTS
+        ));
+        assert!(super::foreground_required(
+            super::MODE_GAME,
+            super::ALLOW_CASTS | super::ALLOW_BACKGROUND
+        ));
+        assert!(!super::foreground_required(
+            super::MODE_GAME,
+            super::ALLOW_CASTS | super::ALLOW_EXPERIMENTAL_PAIR | super::ALLOW_BACKGROUND
+        ));
+        assert!(!super::foreground_required(
+            super::MODE_FIXTURE,
+            super::ALLOW_CASTS | super::ALLOW_BACKGROUND
+        ));
+        assert!(super::foreground_required(super::MODE_OBSERVE, u32::MAX));
+        assert!(super::foreground_required(super::MODE_GAME, 0));
+    }
+
     use super::*;
     #[test]
     fn mailbox_has_one_request_and_preserves_cancellation() {

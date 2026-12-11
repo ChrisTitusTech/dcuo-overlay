@@ -2,7 +2,7 @@ use crate::mapping_nonce;
 use dcuo_companion::native_bridge_protocol::{
     ALLOW_CASTS, ALLOW_EXPERIMENTAL_PAIR, ALLOW_TARGETING, Cast, Command, MAX_FRAMES, MESSAGE_NAME,
     MODE_FIXTURE, MODE_GAME, MODE_OBSERVE, Outcome, Page, Proof, Reply, Request, VERSION, decode,
-    encode,
+    encode, foreground_required,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -317,6 +317,7 @@ fn process_request(
                     Some(proof),
                 )));
             }
+            check_foreground(page)?;
             let guard: unsafe extern "system" fn() -> u32 =
                 unsafe { std::mem::transmute(export(module, b"DcuoFixtureGuard\0")?) };
             if unsafe { guard() } != 0 {
@@ -437,6 +438,15 @@ fn host_alive(page: &Page) -> Result<(), String> {
     Ok(())
 }
 
+fn check_foreground(page: &Page) -> Result<(), String> {
+    if foreground_required(page.mode, page.allow_casts.load(Ordering::Acquire))
+        && unsafe { GetForegroundWindow() } != page.hwnd as _
+    {
+        return Err("Selected game is not foreground".into());
+    }
+    Ok(())
+}
+
 fn game_request(
     page: &Page,
     cast: &Cast,
@@ -461,9 +471,7 @@ fn game_request(
         check_context(page, cast, epoch)?;
         return Ok(None);
     }
-    if unsafe { GetForegroundWindow() } != page.hwnd as _ {
-        return Err("Selected game is not foreground".into());
-    }
+    check_foreground(page)?;
     let remaining = cast
         .deadline_tick
         .saturating_sub(unsafe { GetTickCount64() });
@@ -530,9 +538,7 @@ fn game_request(
             )));
         }
         host_alive(page)?;
-        if unsafe { GetForegroundWindow() } != page.hwnd as _ {
-            return Err("Game focus changed before target selection".into());
-        }
+        check_foreground(page)?;
         if [
             VK_SHIFT,
             VK_CONTROL,
@@ -615,9 +621,7 @@ fn game_request(
     }
     check_active(page, cast, epoch)?;
     host_alive(page)?;
-    if unsafe { GetForegroundWindow() } != page.hwnd as _ {
-        return Err("Game focus changed before native event".into());
-    }
+    check_foreground(page)?;
     let key = u16::from(b'0' + cast.slot.number());
     if [key, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
         .iter()

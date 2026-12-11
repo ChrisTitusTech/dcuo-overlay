@@ -14,7 +14,7 @@ fn main() {
 #[cfg(windows)]
 mod windows {
     use std::{
-        io::{self, Write},
+        io::{self, BufRead, Write},
         ptr::{null, null_mut},
         sync::atomic::{AtomicBool, AtomicU32, Ordering},
         time::{Duration, Instant},
@@ -118,11 +118,23 @@ mod windows {
             TOP_LEVEL.store(false, Ordering::Release);
         }
     }
+    fn report_foreground() {
+        let foreground = unsafe { GetForegroundWindow() };
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(foreground, &mut pid) };
+        println!(
+            "{}",
+            serde_json::json!({"foreground_pid":pid,"foreground_hwnd":foreground as usize})
+        );
+        let _ = io::stdout().flush();
+    }
     pub fn run() -> Result<(), String> {
         let mut lifetime_ms = 120_000u64;
+        let mut focus_sink = false;
         let mut args = std::env::args().skip(1);
         while let Some(argument) = args.next() {
             match argument.as_str() {
+                "--focus-sink" => focus_sink = true,
                 "--guard" => GUARDED.store(true, Ordering::Release),
                 "--fail-after-down" => FAIL_AFTER_DOWN.store(true, Ordering::Release),
                 "--nested-only" => NESTED_ONLY.store(true, Ordering::Release),
@@ -133,7 +145,7 @@ mod windows {
                         .parse()
                         .map_err(|_| "Invalid lifetime")?
                 }
-                _ => return Err("Expected [--nested-only] [--guard] [--fail-after-down] [--lifetime-ms 1..600000]".into()),
+                _ => return Err("Expected [--focus-sink] [--nested-only] [--guard] [--fail-after-down] [--lifetime-ms 1..600000]".into()),
             }
         }
         if !(1..=600_000).contains(&lifetime_ms) {
@@ -171,11 +183,26 @@ mod windows {
         if hwnd.is_null() {
             return Err(io::Error::last_os_error().to_string());
         }
+        // Private fixture windows only. Never focus an external window.
+        unsafe { SetForegroundWindow(hwnd) };
+        if unsafe { GetForegroundWindow() } != hwnd {
+            return Err("Could not foreground owned fixture window".into());
+        }
+        if focus_sink {
+            std::thread::spawn(|| {
+                for command in io::stdin().lock().lines() {
+                    if !matches!(command.as_deref(), Ok("foreground")) {
+                        break;
+                    }
+                    report_foreground();
+                }
+            });
+        }
         let xid =
             unsafe { GetPropW(hwnd, wide("__wine_x11_whole_window").as_ptr()) } as usize as u64;
         println!(
             "{}",
-            serde_json::json!({"fixture":true,"pid":unsafe {GetCurrentProcessId()},"tid":tid,"hwnd":hwnd as usize,"xid":xid,"nested_only":NESTED_ONLY.load(Ordering::Acquire)})
+            serde_json::json!({"fixture":true,"pid":unsafe {GetCurrentProcessId()},"tid":tid,"hwnd":hwnd as usize,"xid":xid,"nested_only":NESTED_ONLY.load(Ordering::Acquire),"focus_sink":focus_sink})
         );
         io::stdout().flush().map_err(|e| e.to_string())?;
         let deadline = Instant::now() + Duration::from_millis(lifetime_ms);

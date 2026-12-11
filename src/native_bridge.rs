@@ -99,8 +99,8 @@ fn command(
     if candidate.identity.start_ticks != binding.process_start {
         return Err("Selected process changed".into());
     }
-    // The managed desktop window may be a gamescope wrapper. Its focus guard
-    // remains in the desktop backend; native selection needs Wine's own XID.
+    // The managed desktop window may be a gamescope wrapper. Native background
+    // execution still binds that window's identity and Wine's own exact XID.
     crate::broker_hotkey::selected_window(pid)?;
     let loader = std::fs::read_link(format!("/proc/{pid}/exe")).map_err(|e| e.to_string())?;
     let parent = loader.parent().ok_or("Missing selected Wine directory")?;
@@ -200,7 +200,11 @@ fn command(
         command.arg("--enable-targeting");
     }
     if experimental {
-        command.args(["--enable-casts", "--experimental-ability-pair"]);
+        command.args([
+            "--enable-casts",
+            "--experimental-ability-pair",
+            "--allow-background",
+        ]);
     }
     Ok((command, xid))
 }
@@ -277,7 +281,11 @@ fn command(
         command.arg("--enable-targeting");
     }
     if experimental {
-        command.args(["--enable-casts", "--experimental-ability-pair"]);
+        command.args([
+            "--enable-casts",
+            "--experimental-ability-pair",
+            "--allow-background",
+        ]);
     }
     Ok((command, 0))
 }

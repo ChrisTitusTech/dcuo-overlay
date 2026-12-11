@@ -34,7 +34,7 @@ impl Backend {
     pub(super) fn arm_released(&self) -> Result<bool, String> {
         Ok(!down(VK_CONTROL) && !down(VK_SHIFT) && !down(VK_MENU) && !down(VK_F8) && !down(VK_F9))
     }
-    pub(super) fn validate(&self, binding: &Binding) -> Result<(), String> {
+    pub(super) fn validate(&self, binding: &Binding, allow_background: bool) -> Result<(), String> {
         let pid = i32::try_from(binding.pid).map_err(|e| e.to_string())?;
         let candidate = crate::process::candidate(pid).map_err(|e| e.to_string())?;
         if candidate.identity.start_ticks != binding.process_start {
@@ -51,7 +51,13 @@ impl Backend {
             }
             *self.verified.borrow_mut() = Some(identity);
         }
-        crate::broker_hotkey::session_focused(pid)
+        if allow_background {
+            // The native host pins the HWND, process and execution thread and
+            // revalidates them on connection and every callback.
+            Ok(())
+        } else {
+            crate::broker_hotkey::session_focused(pid)
+        }
     }
     pub(super) fn supported(&self, action: &Action) -> Result<(), String> {
         super::primitive_valid(action)

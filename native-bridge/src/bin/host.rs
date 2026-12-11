@@ -154,6 +154,7 @@ mod windows {
         casts: bool,
         targeting: bool,
         experimental: bool,
+        background: bool,
     }
     impl Options {
         fn parse() -> Result<Self, String> {
@@ -165,6 +166,7 @@ mod windows {
                 casts: false,
                 targeting: false,
                 experimental: false,
+                background: false,
             };
             let mut args = std::env::args_os().skip(1);
             while let Some(arg) = args.next() {
@@ -180,6 +182,7 @@ mod windows {
                     Some("--enable-casts") => options.casts = true,
                     Some("--enable-targeting") => options.targeting = true,
                     Some("--experimental-ability-pair") => options.experimental = true,
+                    Some("--allow-background") => options.background = true,
                     _ => return Err("Expected --dll ABSOLUTE_DLL (--pid PID | --xid XID) [--fixture] [--enable-casts]".into()),
                 }
             }
@@ -189,6 +192,8 @@ mod windows {
                 || options.pid == Some(0)
                 || options.xid == Some(0)
                 || (options.experimental && !options.casts)
+                || (options.background && (!options.fixture && !options.experimental))
+                || (options.background && !options.casts && !options.targeting)
             {
                 return Err(
                     "An absolute existing DLL and exactly one nonzero --pid or --xid are required"
@@ -477,6 +482,11 @@ mod windows {
                 }
                 | if options.experimental {
                     ALLOW_EXPERIMENTAL_PAIR
+                } else {
+                    0
+                }
+                | if options.background {
+                    ALLOW_BACKGROUND
                 } else {
                     0
                 },
