@@ -54,6 +54,27 @@ fn object_table_capture_change(before: &[u8], after: &[u8]) -> Result<bool, Stri
     Ok(before != after)
 }
 
+// A missing chain or missing selected actor is unknown, never evidence of an
+// empty selection. Include mode generation/class in the before/after proof.
+type CombatTarget = (usize, u32, usize, usize);
+fn coherent_target_state(
+    before: Option<CombatTarget>,
+    after: Option<CombatTarget>,
+    selected: Option<crate::combat::EntityKey>,
+) -> Option<Option<crate::combat::EntityKey>> {
+    let before = before?;
+    if Some(before) != after {
+        return None;
+    }
+    if before.3 == 0 {
+        Some(None)
+    } else {
+        selected
+            .filter(|key| key.lifetime == before.3 as u64)
+            .map(Some)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroundSpawnKind {
     Blue,
@@ -2041,7 +2062,7 @@ impl Reader {
             .insert((class, generation), supported);
         Ok(supported)
     }
-    fn combat_target(&self, owner: &Ownership) -> Result<(usize, usize), String> {
+    fn combat_target(&self, owner: &Ownership) -> Result<CombatTarget, String> {
         let controller = owner.objects[2].0;
         let pawn = owner.objects[3].0;
         self.field(
@@ -2052,8 +2073,31 @@ impl Reader {
             8,
         )?;
         let mode = self.ptr(add(controller, 0x7f8)?)?;
-        let class = self.object(mode)?.1;
+        let (mode_index, class, _) = self.object(mode)?;
         self.has_base(class, "DCTargetingModeBase")?;
+        let table = self.read(self.rva(OBJECTS_RVA)?, 16)?;
+        let objects = pointer(u64_at(&table, 0)?)?;
+        let count = u32_at(&table, 8)? as usize;
+        object_table_bounds(count, u32_at(&table, 12)? as usize)?;
+        for (address, index, expected_class) in [
+            (controller, owner.objects[2].1, owner.classes[2]),
+            (pawn, owner.objects[3].1, owner.classes[3]),
+            (mode, mode_index, class),
+        ] {
+            let (actual_index, actual_class, _) = self.object(address)?;
+            if index as usize >= count
+                || self.ptr(add(objects, index as usize * 8)?)? != address
+                || actual_index != index
+                || actual_class != expected_class
+            {
+                return Err("Current-target object lifetime changed".into());
+            }
+        }
+        if self.ptr(add(controller, 0x290)?)? != pawn
+            || u64_at(&self.read(add(pawn, 0x164)?, 8)?, 0)? != owner.world_pointer
+        {
+            return Err("Current-target player ownership changed".into());
+        }
         for (name, offset) in [
             ("Controller", 0x5c),
             ("Character", 0x64),
@@ -2073,7 +2117,12 @@ impl Reader {
             return Err("Unsupported current-target ownership or getter".into());
         }
         let target = u64_at(&self.read(add(mode, 0x70)?, 8)?, 0)?;
-        Ok((mode, if target == 0 { 0 } else { pointer(target)? }))
+        Ok((
+            mode,
+            mode_index,
+            class,
+            if target == 0 { 0 } else { pointer(target)? },
+        ))
     }
     fn combat_snapshot(
         &mut self,
@@ -2198,7 +2247,7 @@ impl Reader {
         let mut records = captured.records;
         records.sort_by(|a, b| {
             let rank = |record: &crate::combat_memory::Record| {
-                let selected = target.is_some_and(|(_, actor)| actor == record.actor);
+                let selected = target.is_some_and(|(_, _, _, actor)| actor == record.actor);
                 let distance = record
                     .position
                     .iter()
@@ -2221,7 +2270,7 @@ impl Reader {
                 object_id: record.entity_id,
                 lifetime: record.actor as u64,
             };
-            if target.is_some_and(|(_, actor)| actor == record.actor) {
+            if target.is_some_and(|(_, _, _, actor)| actor == record.actor) {
                 current_target = Some(Field {
                     value: key,
                     observed_at: started,
@@ -2377,6 +2426,50 @@ impl Reader {
                 });
             }
         }
+        // Relationship and ability postprocessing can take most of a capture.
+        // Recheck the chain only after those reads, and retain selected identity
+        // only while its object-table slot and entity identity still agree.
+        let selected = current_target.as_ref().map(|field| field.value);
+        let selected = selected.filter(|key| {
+            (|| -> Result<bool, String> {
+                let actor = pointer(key.lifetime)?;
+                Ok(
+                    self.ptr(add(objects, key.object_index as usize * 8)?)? == actor
+                        && self.object(actor)?.0 == key.object_index
+                        && u64_at(&self.read(add(actor, 0x68)?, 8)?, 0)? == key.object_id
+                        && u64_at(&self.read(add(actor, 0x164)?, 8)?, 0)? == owner.world_pointer,
+                )
+            })()
+            .unwrap_or(false)
+        });
+        let final_target = (|| -> Result<CombatTarget, String> {
+            let final_table = self.read(self.rva(OBJECTS_RVA)?, 16)?;
+            if object_table_capture_change(&table, &final_table)? {
+                return Err("Current-target object table changed during capture".into());
+            }
+            if u64_at(&self.read(add(pawn, 0x68)?, 8)?, 0)? != owner_id {
+                return Err("Current-target player entity changed".into());
+            }
+            self.combat_target(owner)
+        })()
+        .ok();
+        let target_state =
+            coherent_target_state(target, final_target, selected).map(|value| Field {
+                value,
+                observed_at: started,
+            });
+        if target_state
+            .as_ref()
+            .is_none_or(|field| field.value.is_none())
+        {
+            current_target = None;
+            // Evidence prepared against an interrupted selection cannot authorize
+            // a targeted cast, even if its earlier range calculation succeeded.
+            for action in &mut actions {
+                action.target = None;
+                action.range = None;
+            }
+        }
         let end = Instant::now();
         Ok(Snapshot {
             binding: Binding {
@@ -2417,6 +2510,7 @@ impl Reader {
                     observed_at: started,
                 }),
                 current_target,
+                target_state,
                 health: Some(Field {
                     value: f64::from(values[1] / values[0]),
                     observed_at: started,
@@ -2704,6 +2798,56 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn target_state_requires_coherent_chain_and_selected_lifetime() {
+        let empty = (0x10000, 7, 0x20000, 0);
+        let selected = (0x10000, 7, 0x20000, 0x30000);
+        let key = crate::combat::EntityKey {
+            object_index: 9,
+            object_id: 42,
+            lifetime: 0x30000,
+        };
+        assert_eq!(coherent_target_state(None, None, None), None);
+        assert_eq!(
+            coherent_target_state(Some(empty), Some(empty), None),
+            Some(None)
+        );
+        assert_eq!(
+            coherent_target_state(Some(selected), Some(selected), Some(key)),
+            Some(Some(key))
+        );
+        // A selected actor outside the bounded capture is unknown.
+        assert_eq!(
+            coherent_target_state(Some(selected), Some(selected), None),
+            None
+        );
+        let wrong_lifetime = crate::combat::EntityKey {
+            lifetime: 0x40000,
+            ..key
+        };
+        assert_eq!(
+            coherent_target_state(Some(selected), Some(selected), Some(wrong_lifetime)),
+            None
+        );
+        for changed in [
+            None,
+            Some(empty),
+            Some((0x40000, 7, 0x20000, 0x30000)),
+            Some((0x10000, 8, 0x20000, 0x30000)),
+            Some((0x10000, 7, 0x50000, 0x30000)),
+        ] {
+            assert_eq!(
+                coherent_target_state(Some(selected), changed, Some(key)),
+                None
+            );
+        }
+        assert_eq!(
+            coherent_target_state(Some(empty), Some(selected), Some(key)),
+            None
+        );
+        assert_eq!(coherent_target_state(Some(empty), None, None), None);
+    }
+
     #[test]
     fn name_growth_accepts_reserved_capacity_and_rejects_invalid_headers() {
         for (count, capacity) in [(3, 3), (247_905, 256_087), (500_000, 1_000_000)] {

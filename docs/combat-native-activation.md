@@ -229,6 +229,28 @@ not established by the earlier eight-cast test. Windows on a physical Windows
 desktop also remains untested. This is experimental slot 2/3 automation,
 with ordinary production activation still disabled.
 
+## Acknowledged target-selection recovery
+
+The installed loop previously treated every two-second confirmation timeout as
+an uncertain cast. A completed target-selection event could therefore latch the
+entire loop after an NPC vanished or its selected state was not observed. The
+repair separates a completed target watch from an outstanding ability result.
+
+The read-only capture now distinguishes unknown target state, a known empty
+slot and a selected lifetime. It rechecks the targeting mode, object membership,
+owner/world and selection after relationship/ability processing; missing actor
+records cannot establish an empty slot. Later selection planning requires a
+fresh explicitly empty slot, in addition to the native execution-time guard.
+
+Only a validated Completed target reply creates the recoverable watch. A newer
+coherent expected target confirms it, including late observation. A changed
+target is preserved and triggers cooldown/replanning. A capture begun after the
+original two-second deadline may prove the slot empty and trigger the same
+cooldown. Missing/stale facts wait without another input; interrupted gameplay
+requires fresh rearming. Off/Stop cancel recovery. A lost/partial native reply
+and every unconfirmed ability delivery/release/cooldown still latch a hold. No
+native ABI change or game restart is required for this companion-only repair.
+
 ## Native activity maintenance
 
 The enabled experimental combat session also sends one original MouseX axis

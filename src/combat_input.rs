@@ -645,6 +645,12 @@ struct Confirmation {
     sent: Instant,
     deadline: Instant,
 }
+#[derive(Debug, PartialEq, Eq)]
+enum ConfirmationProgress {
+    Waiting,
+    Confirmed,
+    Replan(&'static str),
+}
 impl Confirmation {
     fn new(snapshot: &Snapshot, kind: ConfirmationKind, sent: Instant) -> Self {
         Self {
@@ -656,30 +662,60 @@ impl Confirmation {
         }
     }
     fn check_deadline(&self, now: Instant) -> Result<(), String> {
-        if now >= self.deadline {
+        if self.requires_hold() && now >= self.deadline {
             return Err("Native postcondition timeout; experimental execution stopped".into());
         }
         Ok(())
     }
-    fn check(&self, config: &Config, snapshot: &Snapshot, now: Instant) -> Result<bool, String> {
+    /// A target watch exists only after a validated Completed acknowledgement.
+    /// No ability event or held input is pending in this case.
+    fn requires_hold(&self) -> bool {
+        matches!(self.kind, ConfirmationKind::Cooldown(_))
+    }
+    fn check(
+        &self,
+        config: &Config,
+        snapshot: &Snapshot,
+        now: Instant,
+    ) -> Result<ConfirmationProgress, String> {
         self.check_deadline(now)?;
         if snapshot.binding != self.binding {
             return Err("Native postcondition session changed".into());
         }
         if snapshot.sequence <= self.sequence || snapshot.capture_start <= self.sent {
-            return Ok(false);
+            return Ok(ConfirmationProgress::Waiting);
         }
         match self.kind {
             ConfirmationKind::Target(expected) => {
-                if snapshot.player.current_target.is_none() {
-                    return Ok(false);
+                let Some(current) = observed(&snapshot.player.target_state, config, snapshot, now)
+                else {
+                    return Ok(ConfirmationProgress::Waiting);
+                };
+                match current {
+                    Some(key) => {
+                        if observed(&snapshot.player.current_target, config, snapshot, now)
+                            != Some(key)
+                        {
+                            return Ok(ConfirmationProgress::Waiting);
+                        }
+                        if *key == expected {
+                            Ok(ConfirmationProgress::Confirmed)
+                        } else {
+                            Ok(ConfirmationProgress::Replan(
+                                "Target selection changed; preserving the fresh selected target and cooling down",
+                            ))
+                        }
+                    }
+                    None if snapshot.player.current_target.is_none()
+                        && now >= self.deadline
+                        && snapshot.capture_start >= self.deadline =>
+                    {
+                        Ok(ConfirmationProgress::Replan(
+                            "Target-selection confirmation timed out with a fresh empty target slot; cooling down before replanning",
+                        ))
+                    }
+                    None => Ok(ConfirmationProgress::Waiting),
                 }
-                let current = observed(&snapshot.player.current_target, config, snapshot, now)
-                    .ok_or("Selected target observation unknown or stale")?;
-                if *current != expected {
-                    return Err("Unexpected native selected target".into());
-                }
-                Ok(true)
             }
             ConfirmationKind::Cooldown(slot) => {
                 let mut matches = snapshot
@@ -688,15 +724,19 @@ impl Confirmation {
                     .iter()
                     .filter(|ability| ability.slot == slot);
                 let Some(ability) = matches.next() else {
-                    return Ok(false);
+                    return Ok(ConfirmationProgress::Waiting);
                 };
                 if matches.next().is_some() {
                     return Err("Native cooldown confirmation ambiguous".into());
                 }
                 let Some(cooldown) = observed(&ability.cooldown_ms, config, snapshot, now) else {
-                    return Ok(false);
+                    return Ok(ConfirmationProgress::Waiting);
                 };
-                Ok(*cooldown > 0)
+                Ok(if *cooldown > 0 {
+                    ConfirmationProgress::Confirmed
+                } else {
+                    ConfirmationProgress::Waiting
+                })
             }
         }
     }
@@ -792,7 +832,7 @@ fn run(shared: Arc<Shared>) {
             break;
         }
         if stop || pause {
-            if pending.is_some() {
+            if pending.as_ref().is_some_and(Confirmation::requires_hold) {
                 publish(
                     &shared,
                     State::Blocked,
@@ -835,7 +875,7 @@ fn run(shared: Arc<Shared>) {
                 .map(|s| s.binding.clone())
                 .or_else(|| binding.clone());
             if config != fingerprint || binding != next_binding {
-                if pending.is_some() {
+                if pending.as_ref().is_some_and(Confirmation::requires_hold) {
                     publish(
                         &shared,
                         State::Blocked,
@@ -897,7 +937,7 @@ fn run(shared: Arc<Shared>) {
             Ok((_, true)) => {
                 emergency_stop();
                 shared.stop.store(true, Ordering::Release);
-                if pending.is_some() {
+                if pending.as_ref().is_some_and(Confirmation::requires_hold) {
                     publish(
                         &shared,
                         State::Blocked,
@@ -946,7 +986,10 @@ fn run(shared: Arc<Shared>) {
                 }
             }
             Err(e) => {
-                let failure = guard_failure(pending.is_some(), false);
+                let failure = guard_failure(
+                    pending.as_ref().is_some_and(Confirmation::requires_hold),
+                    false,
+                );
                 pending_arm = None;
                 pending = None;
                 deliberate_request = false;
@@ -1064,7 +1107,7 @@ fn run(shared: Arc<Shared>) {
             }
         }
         if armed {
-            let confirmation_pending = pending.is_some();
+            let confirmation_pending = pending.as_ref().is_some_and(Confirmation::requires_hold);
             let mut dispatch_started = false;
             let valid: Result<(), String> = current
                 .as_ref()
@@ -1112,7 +1155,16 @@ fn run(shared: Arc<Shared>) {
                         return Ok(());
                     };
                     if let Some(confirmation) = &pending {
-                        if confirmation.check(&u.config, s, Instant::now())? {
+                        match confirmation.check(&u.config, s, Instant::now())? {
+                            ConfirmationProgress::Replan(reason) => return Err(reason.into()),
+                            ConfirmationProgress::Waiting => {
+                                publish(&shared, State::Executing, if confirmation.requires_hold() {
+                                    "Waiting for a fresh ability cooldown confirmation"
+                                } else {
+                                    "Waiting for fresh selected-target state; no new game actions"
+                                });
+                            }
+                            ConfirmationProgress::Confirmed => {
                             let reason = match confirmation.kind {
                                 ConfirmationKind::Cooldown(slot) => {
                                     format!("Confirmed native slot {slot} cooldown")
@@ -1123,6 +1175,7 @@ fn run(shared: Arc<Shared>) {
                             };
                             pending = None;
                             publish(&shared, State::Armed, reason);
+                            }
                         }
                         return Ok(());
                     }
@@ -1190,6 +1243,10 @@ fn run(shared: Arc<Shared>) {
                         return Ok(());
                     }
                     if u.config.auto_target && s.player.current_target.is_none() {
+                        if observed(&s.player.target_state, &u.config, s, Instant::now()) != Some(&None) {
+                            publish(&shared, State::Armed, "Waiting for an observed empty target slot; automatic selection inhibited");
+                            return Ok(());
+                        }
                         let epoch = shared.authorization_epoch.load(Ordering::Acquire);
                         if let Some(candidate) =
                             crate::combat_targeting::candidate(&u.config, s, Instant::now())?
@@ -1484,31 +1541,46 @@ mod tests {
             resources_ready: None,
             range_units: None,
         }];
-        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
+        assert_eq!(
+            pending.check(&update.config, &snapshot, fresh).unwrap(),
+            ConfirmationProgress::Waiting
+        );
         snapshot.sequence += 1;
         snapshot.capture_start = fresh;
         snapshot.capture_end = fresh;
-        assert!(pending.check(&update.config, &snapshot, fresh).unwrap());
+        assert_eq!(
+            pending.check(&update.config, &snapshot, fresh).unwrap(),
+            ConfirmationProgress::Confirmed
+        );
         snapshot.player.abilities[0]
             .cooldown_ms
             .as_mut()
             .unwrap()
             .value = 0;
-        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
+        assert_eq!(
+            pending.check(&update.config, &snapshot, fresh).unwrap(),
+            ConfirmationProgress::Waiting
+        );
         assert!(
             pending
                 .check(&update.config, &snapshot, now + Duration::from_secs(2))
                 .is_err()
         );
         snapshot.player.abilities[0].cooldown_ms = None;
-        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
+        assert_eq!(
+            pending.check(&update.config, &snapshot, fresh).unwrap(),
+            ConfirmationProgress::Waiting
+        );
         assert!(
             pending
                 .check(&update.config, &snapshot, now + Duration::from_secs(2))
                 .is_err()
         );
         snapshot.player.abilities[0].slot = 3;
-        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
+        assert_eq!(
+            pending.check(&update.config, &snapshot, fresh).unwrap(),
+            ConfirmationProgress::Waiting
+        );
         snapshot.player.abilities[0].slot = 2;
         snapshot
             .player
@@ -1517,7 +1589,7 @@ mod tests {
         assert!(pending.check(&update.config, &snapshot, fresh).is_err());
     }
     #[test]
-    fn target_confirmation_requires_fresh_exact_lifetime_and_never_accepts_a_different_target() {
+    fn acknowledged_target_timeout_replans_only_from_newer_known_empty_state() {
         use crate::combat::{EntityKey, Field};
         let now = Instant::now();
         let update = arm_fixture(now);
@@ -1528,33 +1600,127 @@ mod tests {
             lifetime: 3,
         };
         let pending = Confirmation::new(old, ConfirmationKind::Target(expected), now);
+        let late = now + Duration::from_secs(3);
+        assert!(!pending.requires_hold());
+        assert!(pending.check_deadline(late).is_ok());
         let mut snapshot = old.clone();
-        let fresh = now + Duration::from_millis(1);
+        snapshot.player.current_target = None;
+        // Old captures and unknown target state never authorize recovery or another call.
+        assert_eq!(
+            pending.check(&update.config, &snapshot, late).unwrap(),
+            ConfirmationProgress::Waiting
+        );
         snapshot.sequence += 1;
-        snapshot.capture_start = fresh;
-        snapshot.capture_end = fresh;
-        assert!(!pending.check(&update.config, &snapshot, fresh).unwrap());
-        snapshot.player.current_target = Some(Field {
-            value: expected,
+        snapshot.capture_start = late;
+        snapshot.capture_end = late;
+        assert_eq!(
+            pending.check(&update.config, &snapshot, late).unwrap(),
+            ConfirmationProgress::Waiting
+        );
+        snapshot.player.target_state = Some(Field {
+            value: None,
             observed_at: now,
         });
-        assert!(pending.check(&update.config, &snapshot, fresh).is_err());
-        snapshot.player.current_target.as_mut().unwrap().observed_at = fresh;
-        assert!(pending.check(&update.config, &snapshot, fresh).unwrap());
-        snapshot
-            .player
-            .current_target
-            .as_mut()
-            .unwrap()
-            .value
-            .lifetime += 1;
-        assert!(pending.check(&update.config, &snapshot, fresh).is_err());
-        snapshot.player.current_target = None;
-        assert!(
-            pending
-                .check(&update.config, &snapshot, now + Duration::from_secs(2))
-                .is_err()
+        assert_eq!(
+            pending.check(&update.config, &snapshot, late).unwrap(),
+            ConfirmationProgress::Waiting
         );
+        snapshot.player.target_state.as_mut().unwrap().observed_at = late;
+        assert!(matches!(
+            pending.check(&update.config, &snapshot, late).unwrap(),
+            ConfirmationProgress::Replan(_)
+        ));
+        assert_eq!(
+            guard_failure(pending.requires_hold(), false),
+            State::CoolingDown
+        );
+        // A fresh-enough field in a capture begun before the original deadline
+        // cannot establish the post-timeout empty state.
+        snapshot.capture_start = now + Duration::from_millis(1900);
+        snapshot.capture_end = pending.deadline;
+        snapshot.player.target_state.as_mut().unwrap().observed_at = pending.deadline;
+        assert_eq!(
+            pending
+                .check(&update.config, &snapshot, pending.deadline)
+                .unwrap(),
+            ConfirmationProgress::Waiting
+        );
+    }
+    #[test]
+    fn target_confirmation_accepts_late_exact_target_and_preserves_changed_target() {
+        use crate::combat::{EntityKey, Field};
+        let now = Instant::now();
+        let update = arm_fixture(now);
+        let old = update.snapshot.as_ref().unwrap();
+        let expected = EntityKey {
+            object_index: 1,
+            object_id: 2,
+            lifetime: 3,
+        };
+        let pending = Confirmation::new(old, ConfirmationKind::Target(expected), now);
+        let late = now + Duration::from_secs(3);
+        let mut snapshot = old.clone();
+        snapshot.sequence += 1;
+        snapshot.capture_start = late;
+        snapshot.capture_end = late;
+        snapshot.player.current_target = Some(Field {
+            value: expected,
+            observed_at: late,
+        });
+        snapshot.player.target_state = Some(Field {
+            value: Some(expected),
+            observed_at: late,
+        });
+        assert_eq!(
+            pending.check(&update.config, &snapshot, late).unwrap(),
+            ConfirmationProgress::Confirmed
+        );
+        let changed = EntityKey {
+            lifetime: 4,
+            ..expected
+        };
+        snapshot.player.current_target.as_mut().unwrap().value = changed;
+        // Inconsistent/partial captures remain unknown, never a successful confirmation.
+        assert_eq!(
+            pending.check(&update.config, &snapshot, late).unwrap(),
+            ConfirmationProgress::Waiting
+        );
+        snapshot.player.target_state.as_mut().unwrap().value = Some(changed);
+        assert!(matches!(
+            pending.check(&update.config, &snapshot, late).unwrap(),
+            ConfirmationProgress::Replan(_)
+        ));
+        snapshot.binding.owner += 1;
+        assert!(pending.check(&update.config, &snapshot, late).is_err());
+        assert_eq!(
+            guard_failure(pending.requires_hold(), false),
+            State::CoolingDown
+        );
+    }
+    #[test]
+    fn target_recovery_never_weakens_unknown_delivery_or_ability_confirmation_holds() {
+        let now = Instant::now();
+        let update = arm_fixture(now);
+        let old = update.snapshot.as_ref().unwrap();
+        let target = Confirmation::new(
+            old,
+            ConfirmationKind::Target(crate::combat::EntityKey {
+                object_index: 1,
+                object_id: 2,
+                lifetime: 3,
+            }),
+            now,
+        );
+        let cast = Confirmation::new(old, ConfirmationKind::Cooldown(2), now);
+        assert_eq!(
+            guard_failure(target.requires_hold(), false),
+            State::CoolingDown
+        );
+        assert_eq!(guard_failure(cast.requires_hold(), false), State::Blocked);
+        // Any uncertain transport after starting dispatch still latches even
+        // though no Completed target acknowledgement created a watch.
+        assert_eq!(guard_failure(false, true), State::Blocked);
+        assert!(cast.check_deadline(now + Duration::from_secs(3)).is_err());
     }
     #[test]
     fn native_guarded_ack_cools_down_but_completed_or_unknown_dispatch_stays_uncertain() {

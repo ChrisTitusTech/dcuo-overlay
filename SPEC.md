@@ -68,6 +68,17 @@ the same world and configured ability range; preserve an existing target. Invoke
 the original target-selection event, then require a fresh matching target before
 planning a cast. Merely choosing a candidate never authorizes an ability.
 
+The subsequent target-confirmation fix distinguishes unknown target observations
+from a proven empty slot. A validated completed target-selection acknowledgement
+may be reconciled automatically: accept a newer coherent observation of the
+expected target, preserve a changed target and cool down, or replan after a
+capture begun beyond the original two-second confirmation deadline proves empty.
+Missing/stale target data waits without another action; known context changes
+pause and require fresh rearming. A target watch alone cannot latch a permanent
+hold. Transport uncertainty and ability delivery/release/cooldown failures retain
+their hard holds. Off/Stop cancel recovery, and every later selection/cast still
+needs a new valid intent and native execution-time checks.
+
 The user approved experimental native slot 2/3 casts despite the remaining
 release-lifetime gap, removed the eight-attempt limit, then requested that the
 session toggle stay on through temporary guards. Keep requested-on intent

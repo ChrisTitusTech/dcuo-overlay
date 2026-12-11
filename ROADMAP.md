@@ -304,6 +304,15 @@ capture expiry and explicit Stop; raw timer/flag writes remain prohibited. Local
 installation requires the matching ABI5 host/DLL pair. Long-session and physical
 Windows acceptance remain separate gates.
 
+The next follow-up repairs target-selection confirmation recovery. Extend the
+shared read-only capture with explicit empty/selected/unknown target state,
+recheck its lifetime/ownership after capture, and reconcile only acknowledged
+completed target events from newer coherent observations. Regression checks must
+cover the lost-selection timeout, delayed expected target, changed/manual target,
+unknown/stale data, automatic fresh rearming and Stop, while unconfirmed casts,
+releases and transport continue to latch. Install the tested companion locally;
+no native protocol/helper change is needed.
+
 ### C0: Field feasibility and evidence contracts
 
 Inventory the exact-build current-world actor source, lifetime identity,

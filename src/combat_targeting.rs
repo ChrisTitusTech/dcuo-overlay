@@ -19,6 +19,9 @@ pub fn candidate(
     if snapshot.player.current_target.is_some() {
         return Ok(None);
     }
+    if field(config, snapshot, &snapshot.player.target_state, now)?.is_some() {
+        return Ok(None);
+    }
     let mut indices = std::collections::BTreeSet::new();
     let mut identities = std::collections::BTreeSet::new();
     if snapshot.entities.iter().any(|entity| {
@@ -167,6 +170,7 @@ mod tests {
             expires_at: now + Duration::from_millis(500),
             coverage: Coverage::Partial,
             player: Player {
+                target_state: f(None, now),
                 owner: f(1, now),
                 alive: f(true, now),
                 gameplay: f(true, now),
@@ -221,6 +225,19 @@ mod tests {
         snapshot.entities[0].hostile = f(false, now);
         snapshot.player.current_target = f(snapshot.entities[0].key, now);
         assert!(candidate(&config, &snapshot, now).unwrap().is_none());
+    }
+    #[test]
+    fn selection_requires_a_fresh_explicitly_empty_target_slot() {
+        let now = Instant::now();
+        let (config, mut snapshot) = fixture(now);
+        snapshot.player.target_state = None;
+        assert!(candidate(&config, &snapshot, now).is_err());
+        snapshot.player.target_state = f(None, now - Duration::from_millis(1));
+        assert!(candidate(&config, &snapshot, now).is_err());
+        snapshot.player.target_state = f(Some(snapshot.entities[0].key), now);
+        assert!(candidate(&config, &snapshot, now).unwrap().is_none());
+        snapshot.player.target_state = f(None, now);
+        assert!(candidate(&config, &snapshot, now).unwrap().is_some());
     }
     #[test]
     fn uncertain_unready_or_unsafe_candidates_are_rejected() {

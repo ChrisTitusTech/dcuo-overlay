@@ -43,6 +43,11 @@
   the game's original activity path before invoking it; do not patch idle timers
   or AFK flags. Keep activity permission session-only and subject to the same
   process, thread, gameplay, cancellation and uncertain-result guards.
+  The subsequent target-timeout fix authorizes automatic recovery after an
+  acknowledged completed target-selection event, using newer coherent target
+  and gameplay observations plus a cooldown. Empty, selected and unknown target
+  states must remain distinct. Transport uncertainty and unconfirmed ability
+  delivery/release/cooldown still latch a hold; Off/Stop cancel recovery.
 - Reject unsupported game builds and ambiguous profiles rather than guessing.
 - Track validity and API comparison per field. Never label all memory verified
   because character identity matched.

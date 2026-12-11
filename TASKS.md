@@ -306,6 +306,55 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
+### Target-selection confirmation recovery (2026-12-11, in progress)
+
+User requests fixing the target-confirmation timeout that stopped the installed
+loop after 62 confirmed casts, and local installation/relaunch guidance. Lead
+owns the shared observation contract, runtime/recovery tests, integration,
+documentation, local commits, installation and live operation. Do not weaken
+unknown native delivery or ability release/cooldown holds. Only a validated
+Completed target-selection acknowledgement creates a recoverable target watch.
+
+Shared interface: Player.target_state is Option<Field<Option<EntityKey>>>;
+outer None means unknown, a fresh field with None proves no selected target,
+and a fresh field with Some(key) proves that selected lifetime. Existing
+current_target remains the captured entity used by cast planning. Replan only
+after a newer coherent capture, retain fresh-target and in-process guards, keep
+one pending action, and cancel recovery on Off/Stop. No native ABI change.
+
+Worker target_state_reader (gpt-6.1-sol) owns only src/native.rs. Populate the
+new field from bounded, schema-validated coherent target reads, preserving
+unknown/missing versus known-empty and selected distinctions. Recheck selection
+and ownership through final capture; do not infer empty from absent actor records.
+Add focused synthetic coverage for unknown/empty/selected/change where practical.
+No shared module edits, live operations, Git or nested workers. Stop at tested
+decoder/report; lead alone installs and tests the game.
+
+Worker target_recovery_review (gpt-6.1-sol) independently reviews the completed
+runtime/target-state diff and regression coverage, read-only. Focus on completed
+acknowledgement versus unknown delivery, stale/unknown/empty distinctions,
+deadline preservation, owner/session changes, Stop and unchanged ability holds.
+No edits, live operations, Git or nested work; stop with actionable findings.
+
+Implemented the explicit target-state capture and completed-only reconciliation.
+Target timeouts no longer become hard holds: fresh expected targets confirm,
+changed targets are preserved through cooldown, and a capture begun after the
+original deadline can prove an empty slot for replanning. Missing/stale facts
+never prove empty. Context interruptions drop only acknowledged target watches
+and require fresh rearming; unconfirmed ability/transport results still latch.
+Native execution-time target guards, one pending action and Stop epochs remain.
+
+Regression checks cover lost target confirmation, late expected targets, manual
+target changes, unknown/stale/inconsistent states, original-deadline captures,
+ability/transport holds, explicit empty-slot planning, final read coherence and
+UI automatic rearm/Stop. All 448 workspace tests (12 opt-in ignored), 281
+headless tests, strict Linux/Windows GNU Clippy and optimized companion/probe
+build pass. Independent target_recovery_review found no actionable issues;
+worker-to-UI behavior is covered in separate synthetic pieces, with installed
+live validation next. Prior ABI5 fixture evidence applies unchanged to the
+unmodified native transport/protocol/helpers. Installation and live acceptance
+are pending; published packages are unchanged.
+
 ### Native activity maintenance (2026-12-11, implemented and locally validated)
 
 User requests continuing until AFK prevention is implemented. Lead owns shared

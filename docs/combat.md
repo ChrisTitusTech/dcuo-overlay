@@ -62,6 +62,14 @@ checks still gate every native action. Changing settings invalidates execution
 before recovery;
 resetting preferences turns combat off.
 
+Acknowledged target selections recover automatically if the chosen NPC vanishes
+or selection is not confirmed. A newer coherent capture must prove the selected
+target, a changed target, or an empty slot after the original two-second deadline.
+A changed target is preserved; an empty slot enters the normal cooldown before
+another fresh selection. Unknown target reads wait without another action. This
+target-only recovery does not clear uncertain native delivery, ability release
+or cooldown holds. Those still require an explicit reset.
+
 The same enabled session keeps the character active with a small original
 MouseX camera-axis event every 30 seconds, even while waiting for targets. It
 works without game focus and requires no desktop key broadcasts. The view may

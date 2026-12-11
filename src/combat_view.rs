@@ -1362,6 +1362,41 @@ mod tests {
         assert!(!view.runtime.as_ref().unwrap().test_has_arm_request());
     }
     #[test]
+    fn completed_target_replan_resumes_without_a_user_reset_and_stop_cancels_it() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let mut view = inert_experiment(Config::ability_test());
+        let ctx = egui::Context::default();
+        view.finish_configuration(view.config.clone(), true);
+        let original = observation(Instant::now());
+        poll_inert(&mut view, &ctx, Some(&original), false);
+        assert!(view.allow_inputs);
+        view.runtime.as_ref().unwrap().test_publish(
+            State::CoolingDown,
+            "Target-selection confirmation timed out with a fresh empty target slot; cooling down before replanning",
+        );
+        poll_inert(&mut view, &ctx, Some(&original), false);
+        assert!(view.automatic_combat_on());
+        assert!(!view.allow_inputs);
+        assert!(view.runtime.as_ref().unwrap().fault().is_none());
+        view.resume_at = Some(Instant::now() - Duration::from_millis(1));
+        poll_inert(&mut view, &ctx, Some(&original), false);
+        assert!(!view.allow_inputs);
+        let mut fresh = observation(Instant::now());
+        fresh.sequence = original.sequence + 1;
+        fresh.player.target_state = Some(Field {
+            value: None,
+            observed_at: fresh.capture_start,
+        });
+        poll_inert(&mut view, &ctx, Some(&fresh), false);
+        assert!(view.allow_inputs);
+        assert!(view.runtime.as_ref().unwrap().test_has_arm_request());
+        view.stop();
+        view.resume_at = Some(Instant::now() - Duration::from_secs(1));
+        poll_inert(&mut view, &ctx, Some(&fresh), false);
+        assert!(!view.automatic_combat_on());
+        assert!(!view.runtime.as_ref().unwrap().test_has_arm_request());
+    }
+    #[test]
     fn uncertain_result_stays_latched_across_recovery_updates_until_explicit_reset() {
         let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
         let mut view = inert_experiment(Config::ability_test());

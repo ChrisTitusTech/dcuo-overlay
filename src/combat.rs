@@ -76,6 +76,8 @@ pub struct Player {
     pub alive: Option<Field<bool>>,
     pub gameplay: Option<Field<bool>>,
     pub current_target: Option<Field<EntityKey>>,
+    /// Outer None is unknown; an observed None proves an empty selected-target slot.
+    pub target_state: Option<Field<Option<EntityKey>>>,
     pub health: Option<Field<f64>>,
     pub actions: Vec<ActionEvidence>,
 }
@@ -735,6 +737,7 @@ mod tests {
                 alive: f(true, now),
                 gameplay: f(true, now),
                 current_target: f(key, now),
+                target_state: f(Some(key), now),
                 health: None,
                 actions: vec![ActionEvidence {
                     action: Some(c.rules[0].action.clone()),
