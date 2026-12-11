@@ -1,8 +1,8 @@
 use crate::mapping_nonce;
 use dcuo_companion::native_bridge_protocol::{
     ALLOW_ACTIVITY, ALLOW_CASTS, ALLOW_EXPERIMENTAL_PAIR, ALLOW_TARGETING, Activity, Cast, Command,
-    MAX_FRAMES, MESSAGE_NAME, MODE_FIXTURE, MODE_GAME, MODE_OBSERVE, Outcome, Page, Proof, Reply,
-    Request, VERSION, decode, encode, foreground_required,
+    MAX_FRAMES, MESSAGE_NAME, MODE_FIXTURE, MODE_GAME, MODE_OBSERVE, Outcome, Page, Proof,
+    Recovery, Reply, Request, VERSION, decode, encode, foreground_required,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -19,7 +19,7 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, FILETIME, HANDLE, HMODULE},
+    Foundation::{CloseHandle, FILETIME, GetLastError, HANDLE, HMODULE},
     System::{
         DataExchange::GlobalGetAtomNameW,
         Diagnostics::Debug::{ReadProcessMemory, RtlCaptureStackBackTrace},
@@ -219,7 +219,6 @@ fn process_request(
     request: &Request,
     invocation: &mut Invocation,
 ) -> Result<Response, String> {
-    request.validate(unsafe { GetTickCount64() })?;
     if request.sequence <= page.last_sequence.load(Ordering::Acquire) {
         return Err("Replayed bridge request".into());
     }
@@ -227,8 +226,14 @@ fn process_request(
     // fresh no-invocation guard rejection.
     invocation.fresh = matches!(
         request.command,
-        Command::Cast { .. } | Command::SelectTarget { .. } | Command::Activity { .. }
+        Command::Cast { .. }
+            | Command::SelectTarget { .. }
+            | Command::Activity { .. }
+            | Command::Recover { .. }
     );
+    // Validate deadlines only after excluding replays. A fresh request which
+    // expires before dispatch is a known no-invocation result.
+    request.validate(unsafe { GetTickCount64() })?;
     if matches!(request.command, Command::Stop | Command::Shutdown) {
         page.allow_casts.store(0, Ordering::Release);
         page.cancel_epoch.fetch_add(1, Ordering::AcqRel);
@@ -253,6 +258,13 @@ fn process_request(
     }
     let (proof, _absolute_frames) = capture_proof(module)?;
     match &request.command {
+        Command::Recover { recovery } => recover(
+            page,
+            recovery,
+            request.cancel_epoch,
+            module,
+            &_absolute_frames,
+        ),
         Command::Observe => {
             let reason = if module.fixture {
                 let counts: unsafe extern "system" fn() -> u64 =
@@ -435,6 +447,104 @@ fn process_request(
         }
         Command::Stop | Command::Shutdown => unreachable!(),
     }
+}
+
+fn recover(
+    page: &Page,
+    recovery: &Recovery,
+    epoch: u64,
+    module: &Module,
+    frames: &[u64],
+) -> Result<Response, String> {
+    if page.allow_casts.load(Ordering::Acquire) & ALLOW_CASTS == 0
+        || (page.mode != MODE_FIXTURE
+            && (page.mode != MODE_GAME
+                || page.allow_casts.load(Ordering::Acquire) & ALLOW_EXPERIMENTAL_PAIR == 0))
+    {
+        return Err("Native recovery requires an enabled experimental session".into());
+    }
+    check_request_context(page, recovery.deadline_tick, epoch)?;
+    host_alive(page)?;
+    check_foreground(page)?;
+    let retired = recovery.retired;
+    if retired.process_id == page.host_process_id && retired.created == page.host_created {
+        return Err("Recovery cannot retire its own host".into());
+    }
+    // Killing a Wine launcher alone is not sufficient evidence. Query the
+    // actual Windows host identity and reject access errors or a live host.
+    let process = unsafe {
+        OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            retired.process_id,
+        )
+    };
+    if process.is_null() {
+        if unsafe { GetLastError() } != 87 {
+            return Err("Previous native host retirement is not proven".into());
+        }
+    } else {
+        let mut created = FILETIME::default();
+        let mut exit = FILETIME::default();
+        let mut kernel = FILETIME::default();
+        let mut user = FILETIME::default();
+        let known =
+            unsafe { GetProcessTimes(process, &mut created, &mut exit, &mut kernel, &mut user) }
+                != 0;
+        let tick = (u64::from(created.dwHighDateTime) << 32) | u64::from(created.dwLowDateTime);
+        let exited = unsafe { WaitForSingleObject(process, 0) } == 0;
+        unsafe { CloseHandle(process) };
+        if !known || (tick == retired.created && !exited) {
+            return Err("Previous native host is still active or unknown".into());
+        }
+    }
+    if module.fixture && page.mode == MODE_FIXTURE {
+        let ready: unsafe extern "system" fn() -> u32 =
+            unsafe { std::mem::transmute(export(module, b"DcuoFixtureRecovery\0")?) };
+        if unsafe { ready() } != 1 {
+            return Err("Fixture recovery is not quiescent".into());
+        }
+        check_request_context(page, recovery.deadline_tick, epoch)?;
+        let (proof, _) = capture_proof(module)?;
+        return Ok(Some((
+            Outcome::Recovered,
+            "Previous host retired; fixture inputs quiescent".into(),
+            Some(proof),
+        )));
+    }
+    if !module.game {
+        return Err("Unsupported native recovery build".into());
+    }
+    use dcuo_companion::native_game;
+    let frames: Vec<usize> = frames.iter().map(|p| *p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    if !boundary.safe() {
+        return Ok(None);
+    }
+    native_game::recovery::verify(module.base, &recovery.context, &recovery.slots, local_read)?;
+    let (_, frames) = capture_proof(module)?;
+    let frames: Vec<usize> = frames.iter().map(|p| *p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    if !boundary.safe() {
+        return Ok(None);
+    }
+    host_alive(page)?;
+    check_request_context(page, recovery.deadline_tick, epoch)?;
+    Ok(Some((
+        Outcome::Recovered,
+        "Previous host retired; released inputs, empty queue and ready abilities proven".into(),
+        Some(boundary.report()),
+    )))
 }
 
 fn check_active(page: &Page, cast: &Cast, epoch: u64) -> Result<(), String> {
@@ -919,6 +1029,7 @@ fn finish(
         reason,
         proof,
         identity: None,
+        host: None,
     };
     let bytes = encode(&reply)?;
     page.last_sequence.fetch_max(sequence, Ordering::AcqRel);

@@ -75,8 +75,9 @@ expected target, preserve a changed target and cool down, or replan after a
 capture begun beyond the original two-second confirmation deadline proves empty.
 Missing/stale target data waits without another action; known context changes
 pause and require fresh rearming. A target watch alone cannot latch a permanent
-hold. Transport uncertainty and ability delivery/release/cooldown failures retain
-their hard holds. Off/Stop cancel recovery, and every later selection/cast still
+hold. Transport uncertainty and ability delivery/release/cooldown failures require
+the separate read-only executor reconciliation below. Off/Stop cancel automatic
+rearming, and every later selection/cast still
 needs a new valid intent and native execution-time checks.
 
 Relationship checks prioritize living NPCs rather than letting nearby corpses
@@ -107,8 +108,9 @@ ability keys as a substitute.
 
 Keep one pending action and require release plus an exact-slot positive cooldown
 confirmation before another action. Unknown delivery/release or interrupted /
-expired postconditions latch a visible hold; neither fresh configuration nor
-automatic recovery clears it. Only a deliberate user reset may clear that hold. A structured native
+expired postconditions inhibit new inputs until executor retirement and the
+read-only quiescence/readiness proof below pass. Fresh configuration alone never
+clears uncertainty. A structured native
 acknowledgement that proves no original event was invoked is a recoverable guard;
 never infer that certainty from an error's human-readable text. ABI3 separates
 those preflight acknowledgements from replay, panic, partial and unknown results.
@@ -132,7 +134,8 @@ exact supported binding and complete native route, use the real local controller
 and preserve the native input-source mode. Activity shares the single executor
 and must wait for any pending target/cast confirmation. Its original deadline
 cannot outlive the authorizing capture. Require both a consumed-event return and
-an immediate idle-counter reset; uncertain outcomes latch a hold. Off, Stop and
+an immediate idle-counter reset; uncertain outcomes require read-only executor
+reconciliation. Off, Stop and
 emergency Stop revoke activity with combat. Chat, menus, death, stale captures
 and unsupported context inhibit it. Never patch idle counters or Away flags,
 restore permission at startup, or imply indefinite acceptance from a short test.
@@ -601,8 +604,16 @@ build, character/world transition, configuration changes and input errors cancel
 pending work and release executor-owned inputs. For the authorized native slot
 2/3 session, proven pre-dispatch interruptions enter a cooldown and automatically
 rearm only with fresh evidence while requested-on intent remains set. Uncertain
-native results stay latched and require an explicit reset. Off and emergency Stop
-always cancel recovery. Releases are cleanup and must remain possible when a new
+native results require reconciliation before new inputs: retire the previous
+native host, prove its Windows process lifetime has ended, and obtain a new
+top-level game-thread observation proving both slot inputs released, an empty
+input queue, normal gameplay and all enabled abilities ready with resources.
+Recovery observes only; it never replays an old intent, drains the queue or
+changes cooldowns. Wait at least one second between recovery attempts and require
+a newer coherent capture after successful proof. Unknown proof keeps waiting.
+Dispatch expiry cancels pending execution; a separate bounded acknowledgement
+wait preserves a valid late result. Off and emergency Stop always cancel
+automatic rearming. Releases are cleanup and must remain possible when a new
 press is forbidden. Show the waiting/hold reason separately from the on setting.
 
 Every hold has a deadline and watchdog independent of UI repaint and reader

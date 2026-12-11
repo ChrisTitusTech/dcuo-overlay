@@ -31,10 +31,16 @@ def line(process, timeout=10):
 
 
 def request(host, sequence, command, **fields):
-    payload = dict(version=5, sequence=sequence, command=dict(op=command, **fields))
+    payload = dict(version=6, sequence=sequence, command=dict(op=command, **fields))
     host.stdin.write((json.dumps(payload) + "\n").encode())
     host.stdin.flush()
-    return line(host)
+    response = line(host)
+    identity = response.get("host")
+    assert identity and identity["process_id"] and identity["created"], response
+    prior = getattr(host, "native_identity", identity)
+    assert identity == prior, response
+    host.native_identity = identity
+    return response
 
 
 def cast(slot, tick, auto_target=False):
@@ -146,7 +152,7 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
                 # absolute deadline rather than restarting it on each deferral.
                 deadline = observed["tick"] + 450
                 time.sleep(0.20)
-                payload = dict(version=5, sequence=2,
+                payload = dict(version=6, sequence=2,
                                command=dict(op=operation, cast=cast(2, deadline, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
@@ -157,7 +163,7 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
                 finally:
                     selector.close()
                 expired = line(host, 1)
-                assert expired["sequence"] == 2 and expired["outcome"] == "rejected", expired
+                assert expired["sequence"] == 2 and expired["outcome"] == "guarded", expired
                 assert "expired" in expired["reason"].lower(), expired
                 assert deadline <= expired["tick"] <= deadline + 150, expired
                 observed = request(host, 3, "observe")
@@ -166,11 +172,11 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
             elif nested:
                 # Keep the request pending at an unsafe boundary, then cancel
                 # before any callback is permitted to dispatch it.
-                payload = dict(version=5, sequence=2, command=dict(op=operation, cast=cast(2, observed["tick"] + 400, auto_target=select)))
+                payload = dict(version=6, sequence=2, command=dict(op=operation, cast=cast(2, observed["tick"] + 400, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
                 time.sleep(0.05)
-                host.stdin.write((json.dumps(dict(version=5, sequence=3, command=dict(op="stop"))) + "\n").encode())
+                host.stdin.write((json.dumps(dict(version=6, sequence=3, command=dict(op="stop"))) + "\n").encode())
                 host.stdin.flush()
                 replies = [line(host), line(host)]
                 assert {r["sequence"] for r in replies} == {2, 3}, replies
@@ -213,7 +219,7 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
                 replay = request(host, 3, "cast", cast=cast(2, observed["tick"] + 400))
                 assert replay["outcome"] == "rejected", replay
                 expired = request(host, 4, "cast", cast=cast(2, 1))
-                assert expired["outcome"] == "rejected", expired
+                assert expired["outcome"] == "guarded", expired
                 observed = request(host, 5, "observe")
                 assert "down=2 up=2" in observed["reason"], observed
                 expected_down = expected_up = 2
@@ -273,12 +279,14 @@ def activity(tick):
 
 def run_activity_case(env, wine, enable=True, background=False,
                       allow_background=False, guard=False, fail=False,
-                      nested=False, expire=False):
+                      nested=False, expire=False, delay_ms=0):
     fixture = host = sink = None
     with tempfile.TemporaryFile(mode="w+") as errors:
         try:
             args = [wine, str(BIN / "dcuo-native-fixture.exe"),
                     "--lifetime-ms", "8000"]
+            if delay_ms:
+                args.extend(["--delay-activity-ms", str(delay_ms)])
             for enabled, flag in [(guard, "--guard"), (fail, "--fail-activity"),
                                   (nested, "--nested-only")]:
                 if enabled:
@@ -322,7 +330,7 @@ def run_activity_case(env, wine, enable=True, background=False,
                 deadline = observed["tick"] + 450
                 if expire:
                     time.sleep(0.20)
-                payload = dict(version=5, sequence=2,
+                payload = dict(version=6, sequence=2,
                                command=dict(op="activity", activity=activity(deadline)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
@@ -334,13 +342,13 @@ def run_activity_case(env, wine, enable=True, background=False,
                     finally:
                         selector.close()
                     expired = line(host, 1)
-                    assert expired["outcome"] == "rejected", expired
+                    assert expired["outcome"] == "guarded", expired
                     assert "expired" in expired["reason"].lower(), expired
                     assert deadline <= expired["tick"] <= deadline + 150, expired
                     sequence = 3
                 else:
                     time.sleep(0.05)
-                    host.stdin.write((json.dumps(dict(version=5, sequence=3,
+                    host.stdin.write((json.dumps(dict(version=6, sequence=3,
                                      command=dict(op="stop"))) + "\n").encode())
                     host.stdin.flush()
                     replies = [line(host), line(host)]
@@ -412,13 +420,101 @@ def run_activity_case(env, wine, enable=True, background=False,
             assert fixture.returncode == 0
             print(f"passed activity: enable={enable} background={background} "
                   f"allow_background={allow_background} guard={guard} fail={fail} "
-                  f"nested={nested} expire={expire} activity={expected_count}", flush=True)
+                  f"nested={nested} expire={expire} delay_ms={delay_ms} activity={expected_count}", flush=True)
         except Exception:
             errors.seek(0)
             print(errors.read()[-8000:], flush=True)
             raise
         finally:
             for process in [host, fixture, sink]:
+                if process and process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=5)
+
+
+def recovery(tick, retired):
+    return dict(deadline_tick=tick, retired=retired, slots=["two", "three"],
+                context=activity(tick)["context"])
+
+
+def run_recovery_case(env, wine):
+    """A new host proves retirement and quiescence without original events."""
+    fixture = old = host = None
+    with tempfile.TemporaryFile(mode="w+") as errors:
+        try:
+            fixture = subprocess.Popen(
+                [wine, str(BIN / "dcuo-native-fixture.exe"),
+                 "--recovery-blocked", "--lifetime-ms", "8000"],
+                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                stderr=errors, bufsize=0)
+            target = line(fixture, 20)
+            dll = "Z:" + str(BIN / "dcuo_native_bridge.dll").replace("/", "\\")
+            args = [wine, str(BIN / "dcuo-native-host.exe"), "--dll", dll,
+                    "--xid", str(target["xid"]), "--fixture", "--enable-casts"]
+            old = subprocess.Popen(args, env=env, stdin=subprocess.PIPE,
+                                   stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+            old_hello = line(old)
+            retired = old_hello["host"]
+            assert retired["process_id"] and retired["created"], old_hello
+            request(old, 1, "observe")
+            host = subprocess.Popen(args, env=env, stdin=subprocess.PIPE,
+                                    stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+            hello = line(host)
+            assert hello["host"] != retired, hello
+            observed = request(host, 1, "observe")
+            alive = request(host, 2, "recover",
+                            recovery=recovery(observed["tick"] + 400, retired))
+            assert alive["outcome"] == "guarded", alive
+            stopped = request(old, 2, "shutdown")
+            assert stopped["outcome"] == "stopped", stopped
+            old.wait(timeout=5)
+            assert old.returncode == 0
+            observed = request(host, 3, "observe")
+            blocked = request(host, 4, "recover",
+                              recovery=recovery(observed["tick"] + 400, retired))
+            assert blocked["outcome"] == "guarded", blocked
+            fixture.stdin.write(b"ready\n")
+            fixture.stdin.flush()
+            assert line(fixture)["ready"]
+            observed = request(host, 5, "observe")
+            recovered = request(host, 6, "recover",
+                                recovery=recovery(observed["tick"] + 400, retired))
+            assert recovered["outcome"] == "recovered", recovered
+            assert recovered["proof"]["callback_thread"] == target["tid"], recovered
+            assert recovered["proof"]["top_level"], recovered
+            replay = request(host, 6, "recover",
+                             recovery=recovery(recovered["tick"] + 400, retired))
+            assert replay["outcome"] == "rejected", replay
+            observed = request(host, 7, "observe")
+            for counter in ["down=0 up=0", "target_selections=0", "activity=0"]:
+                assert counter in observed["reason"], observed
+            for sequence, slot in [(8, 2), (9, 3)]:
+                observed = request(host, sequence, "cast",
+                                   cast=cast(slot, observed["tick"] + 400))
+                assert observed["outcome"] == "events_dispatched", observed
+            stopped = request(host, 10, "stop")
+            blocked = request(host, 11, "recover",
+                              recovery=recovery(stopped["tick"] + 400, retired))
+            assert blocked["outcome"] == "guarded", blocked
+            observed = request(host, 12, "observe")
+            assert "down=2 up=2" in observed["reason"], observed
+            assert "target_selections=0" in observed["reason"], observed
+            assert "activity=0" in observed["reason"], observed
+            request(host, 13, "shutdown")
+            host.wait(timeout=5)
+            assert host.returncode == 0
+            final = line(fixture, 12)
+            fixture.wait(timeout=3)
+            assert final["down"] == final["up"] == 2, final
+            assert final["target_selections"] == final["activity"] == 0, final
+            assert fixture.returncode == 0
+            print("passed recovery: alive/blocked guards, retirement, read-only proof, replay, casts, Stop", flush=True)
+        except Exception:
+            errors.seek(0)
+            print(errors.read()[-8000:], flush=True)
+            raise
+        finally:
+            for process in [host, old, fixture]:
                 if process and process.poll() is None:
                     process.kill()
                     process.wait(timeout=5)
@@ -435,6 +531,7 @@ def main():
         subprocess.run([wine, "wineboot", "-u"], env=env, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, check=True, timeout=45)
         try:
+            run_recovery_case(env, wine)
             run_case(env, wine)
             run_case(env, wine, nested=True)
             run_case(env, wine, nested=True, expire=True)
@@ -452,6 +549,7 @@ def main():
                 run_case(env, wine, enable=False, targeting=True, select=True,
                          background=True, allow_background=allow_background)
             run_activity_case(env, wine)
+            run_activity_case(env, wine, delay_ms=600)
             run_activity_case(env, wine, enable=False)
             run_activity_case(env, wine, guard=True)
             run_activity_case(env, wine, fail=True)

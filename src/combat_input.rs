@@ -3,6 +3,7 @@
 //! OS delivery is not game acceptance. Only bounded taps are implemented;
 //! holds/chords remain blocked pending process-failure release evidence.
 use crate::combat::{Action, ActionKind, Binding, Config, Intent, Primitive, Snapshot};
+use crate::native_bridge_protocol as wire;
 use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
@@ -793,6 +794,35 @@ fn guard_failure(confirmation_pending: bool, dispatch_started: bool) -> State {
         State::CoolingDown
     }
 }
+fn recovery_slots(config: &Config) -> Result<Vec<wire::Slot>, String> {
+    let mut slots = Vec::new();
+    for rule in config.rules.iter().filter(|rule| rule.enabled) {
+        let slot = match rule.action.kind {
+            ActionKind::Ability(2) => wire::Slot::Two,
+            ActionKind::Ability(3) => wire::Slot::Three,
+            _ => return Err("Recovery supports only enabled ability slots 2/3".into()),
+        };
+        if !slots.contains(&slot) {
+            slots.push(slot);
+        }
+    }
+    if slots.is_empty() {
+        return Err("Recovery requires an enabled ability slot".into());
+    }
+    Ok(slots)
+}
+fn preserve_retired_host(
+    ticket: &mut Option<wire::HostIdentity>,
+    host: Option<wire::HostIdentity>,
+    uncertain: bool,
+) {
+    if uncertain && ticket.is_none() {
+        *ticket = host;
+    }
+}
+fn recovery_waiting(next: Option<Instant>, now: Instant) -> bool {
+    next.is_some_and(|next| now < next)
+}
 fn run(shared: Arc<Shared>) {
     let mut backend = match platform::Backend::new() {
         Ok(b) => b,
@@ -812,6 +842,9 @@ fn run(shared: Arc<Shared>) {
     let mut context_deadline: Option<Instant> = None;
     let mut native: Option<crate::native_bridge::Client> = None;
     let mut pending: Option<Confirmation> = None;
+    let mut retired_host: Option<wire::HostIdentity> = None;
+    let mut recovery_after: Option<Instant> = None;
+    let mut recovery_fresh_after: Option<Instant> = None;
     let mut next_activity: Option<Instant> = None;
     let mut deliberate_request = false;
     let mut arm_generation = cancellation_generation();
@@ -833,11 +866,19 @@ fn run(shared: Arc<Shared>) {
         }
         if stop || pause {
             if pending.as_ref().is_some_and(Confirmation::requires_hold) {
-                publish(
-                    &shared,
-                    State::Blocked,
-                    "Native confirmation interrupted; result requires explicit reset",
-                );
+                if shared.experimental {
+                    preserve_retired_host(
+                        &mut retired_host,
+                        native.as_ref().map(|client| client.host_identity()),
+                        true,
+                    );
+                } else {
+                    publish(
+                        &shared,
+                        State::Blocked,
+                        "Native confirmation interrupted; explicit reset required",
+                    );
+                }
             }
             native = None;
             pending_arm = None;
@@ -876,11 +917,19 @@ fn run(shared: Arc<Shared>) {
                 .or_else(|| binding.clone());
             if config != fingerprint || binding != next_binding {
                 if pending.as_ref().is_some_and(Confirmation::requires_hold) {
-                    publish(
-                        &shared,
-                        State::Blocked,
-                        "Session or configuration changed before native confirmation; explicit reset required",
-                    );
+                    if shared.experimental {
+                        preserve_retired_host(
+                            &mut retired_host,
+                            native.as_ref().map(|client| client.host_identity()),
+                            true,
+                        );
+                    } else {
+                        publish(
+                            &shared,
+                            State::Blocked,
+                            "Native confirmation interrupted; explicit reset required",
+                        );
+                    }
                 }
                 native = None;
                 trace_authorization_change(
@@ -938,11 +987,19 @@ fn run(shared: Arc<Shared>) {
                 emergency_stop();
                 shared.stop.store(true, Ordering::Release);
                 if pending.as_ref().is_some_and(Confirmation::requires_hold) {
-                    publish(
-                        &shared,
-                        State::Blocked,
-                        "Native confirmation interrupted by emergency Stop; explicit reset required",
-                    );
+                    if shared.experimental {
+                        preserve_retired_host(
+                            &mut retired_host,
+                            native.as_ref().map(|client| client.host_identity()),
+                            true,
+                        );
+                    } else {
+                        publish(
+                            &shared,
+                            State::Blocked,
+                            "Native confirmation interrupted; explicit reset required",
+                        );
+                    }
                 }
                 pending_arm = None;
                 pending = None;
@@ -986,10 +1043,19 @@ fn run(shared: Arc<Shared>) {
                 }
             }
             Err(e) => {
-                let failure = guard_failure(
-                    pending.as_ref().is_some_and(Confirmation::requires_hold),
-                    false,
-                );
+                let uncertain = pending.as_ref().is_some_and(Confirmation::requires_hold);
+                if shared.experimental {
+                    preserve_retired_host(
+                        &mut retired_host,
+                        native.as_ref().map(|client| client.host_identity()),
+                        uncertain,
+                    );
+                }
+                let failure = if retired_host.is_some() {
+                    State::CoolingDown
+                } else {
+                    guard_failure(uncertain, false)
+                };
                 pending_arm = None;
                 pending = None;
                 deliberate_request = false;
@@ -1040,6 +1106,14 @@ fn run(shared: Arc<Shared>) {
                             pending_arm = None;
                             return Err("Experimental session allows only ability slots 2/3".into());
                         }
+                        if recovery_fresh_after.is_some_and(|after| s.capture_start <= after) {
+                            return Err("Waiting for a newer capture after native recovery".into());
+                        }
+                        if retired_host.is_some()
+                            && recovery_waiting(recovery_after, Instant::now())
+                        {
+                            return Err("Waiting for native recovery cooldown".into());
+                        }
                         if native.is_none() {
                             shared.stop.store(false, Ordering::Release);
                             publish(
@@ -1072,6 +1146,69 @@ fn run(shared: Arc<Shared>) {
                                 "Native bridge ready; waiting for a fresh observation".into()
                             );
                         }
+                        if let Some(retired) = retired_host {
+                            let now = Instant::now();
+                            if recovery_waiting(recovery_after, now) {
+                                return Err("Waiting for native recovery cooldown".into());
+                            }
+                            recovery_after = Some(now + Duration::from_secs(1));
+                            let slots = recovery_slots(&u.config)?;
+                            let epoch = shared.authorization_epoch.load(Ordering::Acquire);
+                            let outcome = native
+                                .as_mut()
+                                .ok_or("Recovery bridge unavailable")?
+                                .recover(&s.binding, retired, &slots, || {
+                                    if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
+                                        emergency_stop();
+                                        shared.stop.store(true, Ordering::Release);
+                                    }
+                                    shared.stop.load(Ordering::Acquire)
+                                        || Instant::now() >= deadline
+                                        || shared.arm_epoch.load(Ordering::Acquire)
+                                            != active_arm_epoch
+                                        || arm_generation != cancellation_generation()
+                                        || shared.authorization_epoch.load(Ordering::Acquire)
+                                            != epoch
+                                        || backend
+                                            .validate(&s.binding, shared.experimental)
+                                            .is_err()
+                                });
+                            match outcome {
+                                Ok(crate::native_bridge::NativeActionResult::Completed) => {
+                                    retired_host = None;
+                                    recovery_fresh_after = Some(Instant::now());
+                                    if native
+                                        .as_ref()
+                                        .is_some_and(|client| client.needs_reconnect())
+                                    {
+                                        native = None;
+                                    }
+                                    return Err(
+                                        "Native recovery proven; waiting for a fresh observation"
+                                            .into(),
+                                    );
+                                }
+                                Ok(crate::native_bridge::NativeActionResult::Guarded(reason)) => {
+                                    // Expiry may have published Stop while
+                                    // draining this read-only result. Replace
+                                    // that revoked helper instead of waiting
+                                    // through the whole arm deadline.
+                                    if native
+                                        .as_ref()
+                                        .is_some_and(|client| client.needs_reconnect())
+                                    {
+                                        native = None;
+                                    }
+                                    return Err(format!("Native recovery waiting: {reason}"));
+                                }
+                                Err(error) => {
+                                    native = None;
+                                    return Err(format!(
+                                        "Native recovery observation unavailable: {error}"
+                                    ));
+                                }
+                            }
+                        }
                         reserve(Owner::Combat)
                     });
                 match result {
@@ -1090,7 +1227,14 @@ fn run(shared: Arc<Shared>) {
                         // request. Wait only within this deliberate request's
                         // original two-second deadline for fresh exact proof.
                         if pending_arm.is_some() {
-                            publish(&shared, State::Disarmed, format!("Waiting to arm: {e}"));
+                            publish(
+                                &shared,
+                                // Keep this bounded arm attempt alive. A
+                                // CoolingDown status makes CombatView pause
+                                // and discard the newly connected helper.
+                                State::Disarmed,
+                                format!("Waiting to arm: {e}"),
+                            );
                         } else {
                             publish(
                                 &shared,
@@ -1216,10 +1360,9 @@ fn run(shared: Arc<Shared>) {
                             State::Executing,
                             "Recording native activity to keep the character active",
                         );
+                        let client = native.as_mut().ok_or("Native activity bridge unavailable")?;
                         dispatch_started = true;
-                        let outcome = native
-                            .as_mut()
-                            .ok_or("Native activity bridge unavailable")?
+                        let outcome = client
                             .activity(&s.binding, activity_deadline, || {
                                 if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
                                     emergency_stop();
@@ -1290,10 +1433,9 @@ fn run(shared: Arc<Shared>) {
                                 State::Executing,
                                 "Selecting one native hostile target; awaiting fresh confirmation",
                             );
+                            let client = native.as_mut().ok_or("Native target bridge unavailable")?;
                             dispatch_started = true;
-                            let outcome = native
-                                .as_mut()
-                                .ok_or("Native target bridge unavailable")?
+                            let outcome = client
                                 .select_target(&u.config, &candidate, || {
                                     if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
                                         emergency_stop();
@@ -1369,10 +1511,9 @@ fn run(shared: Arc<Shared>) {
                         {
                             return Err("Experimental session allows only ability slots 2/3".into());
                         }
+                        let client = native.as_mut().ok_or("Native ability bridge unavailable")?;
                         dispatch_started = true;
-                        let outcome = native
-                            .as_mut()
-                            .ok_or("Native ability bridge unavailable")?
+                        let outcome = client
                             .cast(&u.config, intent, || {
                                 if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
                                     emergency_stop();
@@ -1405,6 +1546,18 @@ fn run(shared: Arc<Shared>) {
                     Ok(())
                 });
             if let Err(e) = valid {
+                if shared.experimental {
+                    preserve_retired_host(
+                        &mut retired_host,
+                        native.as_ref().map(|client| client.host_identity()),
+                        confirmation_pending
+                            || dispatch_started
+                            || pending.as_ref().is_some_and(Confirmation::requires_hold),
+                    );
+                    if retired_host.is_some() {
+                        recovery_after = Some(Instant::now() + Duration::from_secs(1));
+                    }
+                }
                 pending_arm = None;
                 pending = None;
                 deliberate_request = false;
@@ -1413,7 +1566,11 @@ fn run(shared: Arc<Shared>) {
                 native = None;
                 publish(
                     &shared,
-                    guard_failure(confirmation_pending, dispatch_started),
+                    if retired_host.is_some() {
+                        State::CoolingDown
+                    } else {
+                        guard_failure(confirmation_pending, dispatch_started)
+                    },
                     e,
                 );
             }
@@ -1450,6 +1607,54 @@ pub(crate) static LEASE_TEST: Mutex<()> = Mutex::new(());
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn retired_ticket_survives_clean_drops_and_unknown_recovery_hosts() {
+        let old = wire::HostIdentity {
+            process_id: 42,
+            created: 100,
+        };
+        let replacement = wire::HostIdentity {
+            process_id: 43,
+            created: 200,
+        };
+        let mut ticket = None;
+        preserve_retired_host(&mut ticket, Some(old), false);
+        assert_eq!(ticket, None);
+        preserve_retired_host(&mut ticket, Some(old), true);
+        preserve_retired_host(&mut ticket, None, false);
+        preserve_retired_host(&mut ticket, Some(replacement), true);
+        assert_eq!(ticket, Some(old));
+    }
+    #[test]
+    fn recovery_backoff_includes_the_full_second() {
+        let now = Instant::now();
+        let next = Some(now + Duration::from_secs(1));
+        assert!(recovery_waiting(next, now + Duration::from_millis(999)));
+        assert!(!recovery_waiting(next, now + Duration::from_secs(1)));
+        assert!(!recovery_waiting(None, now));
+    }
+    #[test]
+    fn recovery_slots_deduplicates_enabled_abilities_and_rejects_other_actions() {
+        let mut config = Config::ability_test();
+        let mut rule = config.rules[0].clone();
+        rule.enabled = true;
+        rule.action.kind = ActionKind::Ability(2);
+        config.rules = vec![rule.clone(), rule.clone()];
+        rule.action.kind = ActionKind::Ability(3);
+        config.rules.push(rule.clone());
+        assert_eq!(
+            recovery_slots(&config).unwrap(),
+            vec![wire::Slot::Two, wire::Slot::Three]
+        );
+        rule.action.kind = ActionKind::Attack;
+        rule.enabled = false;
+        config.rules.push(rule.clone());
+        assert!(recovery_slots(&config).is_ok());
+        config.rules.last_mut().unwrap().enabled = true;
+        assert!(recovery_slots(&config).is_err());
+        config.rules.clear();
+        assert!(recovery_slots(&config).is_err());
+    }
     fn arm_fixture(now: Instant) -> Update {
         use crate::combat::{ActionEvidence, Coverage, Field, Player, Predicate, Rule, Trigger};
         let f = |value| {

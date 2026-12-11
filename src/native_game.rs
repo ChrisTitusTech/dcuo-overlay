@@ -19,6 +19,8 @@ const MAX_BYTES: usize = 1024 * 1024;
 pub const PAIR_LIFETIME_PROVEN: bool = false;
 #[path = "native_activity.rs"]
 pub mod activity;
+#[path = "native_recovery.rs"]
+pub mod recovery;
 #[path = "native_target.rs"]
 pub mod target;
 

@@ -35,9 +35,11 @@ pub struct Client {
     replies: Receiver<Result<wire::Reply, String>>,
     reader: Option<JoinHandle<()>>,
     identity: wire::Identity,
+    host: wire::HostIdentity,
     sequence: u64,
     clock: (u64, Instant),
     experimental: bool,
+    permissions_revoked: bool,
 }
 fn packet(reader: &mut impl BufRead) -> Result<Option<wire::Reply>, String> {
     use std::io::Read;
@@ -372,6 +374,10 @@ impl Client {
         let result = (|| {
             let hello = hello?;
             hello.validate(0)?;
+            let host = hello
+                .host
+                .filter(|h| h.process_id != 0 && h.created != 0)
+                .ok_or("Native host lifetime identity missing")?;
             let identity = hello.identity.ok_or("Native helper identity missing")?;
             if identity.process_id == 0
                 || identity.thread_id == 0
@@ -396,19 +402,27 @@ impl Client {
             if selected.start_ticks != binding.process_start {
                 return Err("Selected game process changed during native startup".into());
             }
-            Ok((identity, hello.tick))
+            Ok((identity, host, hello.tick))
         })();
         match result {
-            Ok((identity, tick)) => {
+            Ok((identity, host, tick)) => {
+                if std::env::var_os("DCUO_NATIVE_TRACE").is_some() {
+                    eprintln!(
+                        "native host: pid={} created={}",
+                        host.process_id, host.created
+                    );
+                }
                 let mut client = Self {
                     child,
                     input,
                     replies,
                     reader: Some(reader),
                     identity,
+                    host,
                     sequence: 0,
                     clock: (tick, Instant::now()),
                     experimental,
+                    permissions_revoked: false,
                 };
                 client.observe_ready(&mut cancelled)?;
                 Ok(client)
@@ -422,6 +436,9 @@ impl Client {
         }
     }
     fn send(&mut self, command: wire::Command) -> Result<u64, String> {
+        if matches!(command, wire::Command::Stop | wire::Command::Shutdown) {
+            self.permissions_revoked = true;
+        }
         self.sequence = self
             .sequence
             .checked_add(1)
@@ -452,7 +469,9 @@ impl Client {
                     Ok(reply) => {
                         let reply = reply?;
                         reply.validate(sequence)?;
-                        if reply.identity.as_ref() != Some(&self.identity) {
+                        if reply.identity.as_ref() != Some(&self.identity)
+                            || reply.host != Some(self.host)
+                        {
                             return Err("Native helper identity changed".into());
                         }
                         self.clock = (reply.tick, Instant::now());
@@ -482,6 +501,105 @@ impl Client {
     }
     pub fn stop(&mut self) {
         let _ = self.send(wire::Command::Stop);
+    }
+    pub(crate) fn host_identity(&self) -> wire::HostIdentity {
+        self.host
+    }
+    pub(crate) fn needs_reconnect(&self) -> bool {
+        self.permissions_revoked
+    }
+    fn context(binding: &combat::Binding) -> wire::GameContext {
+        wire::GameContext {
+            session: binding.session,
+            generation: binding.context_generation,
+            world: binding.world,
+            pawn: binding.pawn,
+            owner: binding.owner,
+            target: 0,
+            target_id: 0,
+            target_index: 0,
+        }
+    }
+    pub(crate) fn recover(
+        &mut self,
+        binding: &combat::Binding,
+        retired: wire::HostIdentity,
+        slots: &[wire::Slot],
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<NativeActionResult, String> {
+        if !self.experimental || cancelled() {
+            return Ok(NativeActionResult::Guarded(
+                "Native recovery cancelled".into(),
+            ));
+        }
+        let expires = Instant::now() + Duration::from_millis(400);
+        let deadline_tick = self
+            .clock
+            .0
+            .checked_add(expires.duration_since(self.clock.1).as_millis() as u64)
+            .and_then(|t| t.checked_sub(2))
+            .ok_or("Native recovery deadline overflow")?;
+        let sequence = self.send(wire::Command::Recover {
+            recovery: wire::Recovery {
+                context: Self::context(binding),
+                retired,
+                slots: slots.to_vec(),
+                deadline_tick,
+            },
+        })?;
+        self.await_action(sequence, wire::Outcome::Recovered, expires, &mut cancelled)
+    }
+    /// Dispatch expiry cancels further execution, but does not erase a result
+    /// already executing on the game thread. Drain its typed acknowledgement
+    /// independently; a Stop acknowledgement is not the action's result.
+    fn await_action(
+        &mut self,
+        sequence: u64,
+        expected: wire::Outcome,
+        expires: Instant,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<NativeActionResult, String> {
+        let acknowledgement_deadline = Instant::now() + Duration::from_secs(3);
+        let mut stop_sequence = None;
+        loop {
+            if stop_sequence.is_none() && (cancelled() || Instant::now() >= expires) {
+                stop_sequence = Some(self.send(wire::Command::Stop)?);
+            }
+            if Instant::now() >= acknowledgement_deadline {
+                return Err("Native acknowledgement timed out; outcome unknown".into());
+            }
+            match self.replies.recv_timeout(Duration::from_millis(5)) {
+                Ok(reply) => {
+                    let reply = reply?;
+                    reply.validate(reply.sequence)?;
+                    if reply.identity.as_ref() != Some(&self.identity)
+                        || reply.host != Some(self.host)
+                    {
+                        return Err("Native helper lifetime identity changed".into());
+                    }
+                    if Some(reply.sequence) == stop_sequence
+                        && reply.outcome == wire::Outcome::Stopped
+                    {
+                        continue;
+                    }
+                    if reply.sequence < sequence {
+                        // A prior Stop response may follow its action result.
+                        if reply.outcome == wire::Outcome::Stopped {
+                            continue;
+                        }
+                        return Err("Unexpected earlier native action result".into());
+                    }
+                    reply.validate(sequence)?;
+                    self.clock = (reply.tick, Instant::now());
+                    if std::env::var_os("DCUO_NATIVE_TRACE").is_some() {
+                        eprintln!("native reply: {}", reply.reason);
+                    }
+                    return action_reply(reply.outcome, expected, reply.reason);
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(_) => return Err("Native helper disconnected; outcome unknown".into()),
+            }
+        }
     }
     pub(crate) fn activity(
         &mut self,
@@ -526,36 +644,14 @@ impl Client {
                 deadline_tick,
             },
         })?;
-        loop {
-            if cancelled() || Instant::now() >= expires_at {
-                self.stop();
-                return Err("Native activity cancelled or expired; outcome unknown".into());
-            }
-            match self.replies.recv_timeout(Duration::from_millis(5)) {
-                Ok(reply) => {
-                    let reply = reply?;
-                    if reply.sequence < sequence {
-                        continue;
-                    }
-                    reply.validate(sequence)?;
-                    if reply.identity.as_ref() != Some(&self.identity) {
-                        return Err("Native activity helper identity changed".into());
-                    }
-                    self.clock = (reply.tick, Instant::now());
-                    if std::env::var_os("DCUO_NATIVE_TRACE").is_some() {
-                        eprintln!("native reply: {}", reply.reason);
-                    }
-                    return action_reply(
-                        reply.outcome,
-                        wire::Outcome::ActivityRecorded,
-                        reply.reason,
-                    );
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(_) => return Err("Native activity helper disconnected; outcome unknown".into()),
-            }
-        }
+        self.await_action(
+            sequence,
+            wire::Outcome::ActivityRecorded,
+            expires_at,
+            &mut cancelled,
+        )
     }
+
     pub fn cast(
         &mut self,
         config: &combat::Config,
@@ -654,38 +750,14 @@ impl Client {
             Err(reason) => return Ok(NativeActionResult::Guarded(reason)),
         };
         let sequence = self.send(command)?;
-        loop {
-            if cancelled() || Instant::now() >= intent.expires_at {
-                self.stop();
-                return Err("Native cast cancelled or expired; outcome unknown".into());
-            }
-            match self.replies.recv_timeout(Duration::from_millis(5)) {
-                Ok(reply) => {
-                    let reply = reply?;
-                    if reply.sequence < sequence {
-                        continue;
-                    }
-                    reply.validate(sequence)?;
-                    if reply.identity.as_ref() != Some(&self.identity) {
-                        return Err("Native helper identity changed".into());
-                    }
-                    self.clock = (reply.tick, Instant::now());
-                    if std::env::var_os("DCUO_NATIVE_TRACE").is_some() {
-                        eprintln!("native reply: {}", reply.reason);
-                    }
-                    let expected = if checking {
-                        wire::Outcome::Observed
-                    } else if selecting {
-                        wire::Outcome::TargetSelected
-                    } else {
-                        wire::Outcome::EventsDispatched
-                    };
-                    return action_reply(reply.outcome, expected, reply.reason);
-                }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-                Err(_) => return Err("Native helper disconnected; outcome unknown".into()),
-            }
-        }
+        let expected = if checking {
+            wire::Outcome::Observed
+        } else if selecting {
+            wire::Outcome::TargetSelected
+        } else {
+            wire::Outcome::EventsDispatched
+        };
+        self.await_action(sequence, expected, intent.expires_at, &mut cancelled)
     }
 }
 impl Drop for Client {
@@ -711,6 +783,98 @@ impl Drop for Client {
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn late_action_ack_is_drained_after_stop_without_replaying() {
+        use super::*;
+        // Owned transport fixture, no game or desktop access. Stop replies
+        // before the original request to reproduce the actual ordering race.
+        let script = r#"
+import json, sys, threading, time
+version=int(sys.argv[1]); lock=threading.Lock()
+identity={'process_id':1,'thread_id':2,'created':3,'hwnd':4,'xid':5,'mode':1}
+host={'process_id':6,'created':7}
+def emit(seq,outcome):
+    with lock:
+        print(json.dumps(dict(version=version,sequence=seq,tick=1000,outcome=outcome,reason='owned fixture',proof=None,identity=identity,host=host)),flush=True)
+def delayed(seq):
+    time.sleep(.15)
+    emit(seq,'activity_recorded')
+for line in sys.stdin:
+    r=json.loads(line); op=r['command']['op']
+    if op=='activity': threading.Thread(target=delayed,args=(r['sequence'],)).start()
+    elif op=='stop': emit(r['sequence'],'stopped')
+    elif op=='shutdown': break
+"#;
+        let mut child = Command::new("python3")
+            .args(["-u", "-c", script, &wire::VERSION.to_string()])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = child.stdout.take().unwrap();
+        let (sender, replies) = mpsc::sync_channel(16);
+        let reader = thread::spawn(move || {
+            let mut output = BufReader::new(output);
+            while let Ok(Some(reply)) = packet(&mut output) {
+                sender.send(Ok(reply)).unwrap();
+            }
+        });
+        let mut client = Client {
+            child,
+            input,
+            replies,
+            reader: Some(reader),
+            identity: wire::Identity {
+                process_id: 1,
+                thread_id: 2,
+                created: 3,
+                hwnd: 4,
+                xid: 5,
+                mode: wire::MODE_GAME,
+            },
+            host: wire::HostIdentity {
+                process_id: 6,
+                created: 7,
+            },
+            sequence: 0,
+            clock: (1000, Instant::now()),
+            experimental: true,
+            permissions_revoked: false,
+        };
+        let sequence = client
+            .send(wire::Command::Activity {
+                activity: wire::Activity {
+                    context: wire::GameContext {
+                        session: 1,
+                        generation: 1,
+                        world: 2,
+                        pawn: 3,
+                        owner: 4,
+                        target: 0,
+                        target_id: 0,
+                        target_index: 0,
+                    },
+                    deadline_tick: 1050,
+                },
+            })
+            .unwrap();
+        assert_eq!(
+            client
+                .await_action(
+                    sequence,
+                    wire::Outcome::ActivityRecorded,
+                    Instant::now() + Duration::from_millis(30),
+                    || false
+                )
+                .unwrap(),
+            NativeActionResult::Completed
+        );
+        // Exactly one action and one cancellation; no second action/retry.
+        assert_eq!(client.sequence, 2);
+        assert!(client.needs_reconnect());
+    }
     #[test]
     fn explicit_no_invocation_ack_is_required_for_guard_recovery() {
         use super::*;

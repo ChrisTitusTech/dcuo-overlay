@@ -270,8 +270,13 @@ cooldown confirmation and immediate fault suppression. The later explicit user
 follow-up removes the eight-attempt cap: the session toggle may continue without
 a count or duration limit. The next follow-up retains the on setting through
 recoverable guards, cooling down and revalidating fresh state before automatic
-rearming. Uncertain native outcomes remain held until explicitly reset; Stop
-always cancels recovery. See
+rearming. The next follow-up authorizes automatic reconciliation of uncertain
+native outcomes: prove previous-host retirement, a new top-level game-thread
+boundary, both inputs released, empty queue, gameplay validity and enabled-slot
+readiness before fresh rearming. Recovery is read-only, retains unknown proof,
+waits at least one second between attempts and never replays an old intent.
+Dispatch expiry and acknowledgement waits are separate. Stop always cancels
+automatic rearming. See
 [native activation research](docs/combat-native-activation.md). No live native
 call is accepted by an address or vtable discovery alone.
 
@@ -301,7 +306,7 @@ ability dispatch, validate its exact route/binding and cancellation in isolation
 then verify idle resets and the normal Away-clear transition live. A periodic
 native MouseX impulse shares the executor and preserves gameplay guards, source
 capture expiry and explicit Stop; raw timer/flag writes remain prohibited. Local
-installation requires the matching ABI5 host/DLL pair. Long-session and physical
+installation now requires the matching ABI6 host/DLL pair. Long-session and physical
 Windows acceptance remain separate gates.
 
 The next follow-up repairs target-selection confirmation recovery. Extend the

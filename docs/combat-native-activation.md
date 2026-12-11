@@ -10,6 +10,37 @@ confirmations. Ordinary production activation stays disabled.
 
 ## Identified normal game path
 
+The December 11 stall-recovery follow-up uses ABI6. Fresh pre-dispatch expiry or
+cancellation is a typed no-invocation guard; replay remains rejected. Dispatch
+deadlines still expire with their source capture, while the client drains a
+typed result for a separate bounded three-second acknowledgement window. A Stop
+acknowledgement cannot substitute for the original action result.
+
+For uncertain delivery or interrupted cooldown confirmation, the companion
+retires the old executor and retains its Windows PID/creation identity. Recovery
+is read-only: the new hook proves that old host exited (or its PID was reused),
+a fresh top-level game-thread boundary, both slot held bits clear, original input
+queue indices empty, the original last-input byte cleared, gameplay/chat/UI idle
+and every enabled slot ready with resources. A final coherent reread and a newer
+companion capture precede fresh arming. Unknown proof waits with at least a
+one-second cooldown. Off/Stop cancel automatic rearming; no old intent is replayed.
+
+The recovery resolver shares the unchanged 70 ms / 8192-read / 1 MiB budget.
+Initial live interruption testing exposed duplicate event-plan traversal
+exhausting that budget. One exact ownership/input plan now supplies the route;
+both held bits are checked directly and the final union rereads all observed
+metadata and readiness fields. Each later cast still resolves its own slot ABI.
+The repaired live recovery resumed and confirmed both slot 2 and slot 3 cooldowns.
+
+Offline validation passes 464 workspace tests, 292 headless tests, strict Linux
+and Windows GNU Clippy, and 12 installer tests. All 26 isolated Wine/Xvfb cases
+pass, including previous-host-alive refusal, blocked-to-ready recovery, no
+original events during reconciliation, replay/Stop handling and a valid activity
+acknowledgement delayed 600 ms beyond its 400 ms dispatch window. An owned
+transport fixture also verifies Stop acknowledgement preceding the late original
+result without replay. This remains an experimental exact-build session, with
+production event lifetime and physical Windows acceptance still open.
+
 Exact client SHA-256:
 `5138121473841e2edd43e68e71030e9e04044e814499a0c374b7a7480810642d`.
 These observations do not apply to another build.
@@ -42,7 +73,10 @@ The new `native-bridge` workspace crate provides a Rust DLL, a Windows-side host
 and an owned synthetic fixture. The companion uses the host over bounded JSON
 pipes. A nonce-named shared mailbox permits one request at a time; requests retain
 an absolute deadline and cancellation epoch. Stop disables casts for that host.
-There is no retry after an unknown result. Host identity, process creation,
+An unknown result blocks new actions until a separate read-only reconciliation
+proves the old Windows host retired, a new top-level callback, released slot
+inputs, an empty queue, gameplay validity and enabled-slot cooldown/resource
+readiness. No old request is replayed. Host identity, process creation,
 selected HWND/XID and callback ownership are checked before processing.
 
 The DLL is loaded by `SetWindowsHookExW(WH_GETMESSAGE)` on one selected thread.
@@ -114,11 +148,12 @@ not physical Windows desktop, minimized/stalled game or general lifetime accepta
 
 ABI3 adds a structured `Guarded` acknowledgement for a fresh validated Cast or
 SelectTarget request that invoked no original event. The callback checks request
-validity and replay state before marking it fresh, then marks invocation before
+replay state before marking it fresh, then validates deadlines and marks invocation before
 crossing each original event boundary. A normal preflight error can therefore
 cool down and re-plan from fresh observations without being mistaken for a cast.
 Replay/invalid requests, callback panic, partial Down/Up and transport uncertainty
-remain rejected/unknown; the companion keeps those held. Human-readable error
+remain rejected/unknown; the companion inhibits inputs until separate read-only
+executor reconciliation succeeds. Human-readable error
 text is never used to decide invocation certainty. Local client failures before
 sending a request are likewise known no-invocation results.
 
@@ -151,10 +186,11 @@ After Down, Up is freshly resolved and invoked, including release cleanup after 
 stop or expiry. A fresh held-state read must show release. The companion then
 requires a newer, positive cooldown for that exact slot within two seconds before
 another action. Unknown delivery/release, absent cooldown change or interrupted
-confirmation latches a hold across later config/session updates; only an explicit
-reset may clear it. Menu/death/ownership/read gaps before dispatch pause
+confirmation requires read-only executor reconciliation across later config/session
+updates. Menu/death/ownership/read gaps before dispatch pause
 inputs and retain requested-on intent. Off and emergency Stop cancel recovery;
-no automatic retry is allowed after an uncertain native result.
+no new action is allowed after an uncertain result until retirement and fresh
+quiescence/readiness proof pass.
 
 When no target is selected, the pure planner chooses a fresh living, targetable,
 proven hostile NPC in range of an eligible ability. The bridge validates the
@@ -332,12 +368,12 @@ The script creates and removes a
 private Wine prefix and never selects a game process.
 
 For a local development installation, copy only `dcuo-native-host.exe` and the
-optimized Windows DLL (renamed `dcuo_native_bridge_v5.dll`) into a new immutable
+optimized Windows DLL (now renamed `dcuo_native_bridge_v6.dll`) into a new immutable
 subdirectory of `~/.local/libexec/dcuo-companion/native/`. Point `current` there
 using a symlink. Do not overwrite a DLL already loaded by Wine. The client
 resolves the directory once so the host and DLL come from the same installation.
 The fixture is not installed. An explicit `DCUO_NATIVE_BRIDGE_DIR` overrides the
-base directory for development. ABI5 helpers reject mismatched protocol versions.
+base directory for development. ABI6 helpers reject mismatched protocol versions.
 
 The installed companion uses the tested helper pair through `current`. Normal
 launcher startup stays disarmed. Open Combat, choose abilities and auto-targeting,
@@ -358,7 +394,8 @@ Combat surface shows ability toggles, auto-target control, the session toggle,
 Stop and the current stop reason. Ctrl+Shift+F9 is emergency Stop; Ctrl+Shift+F8
 can arm while session permission is enabled. No Ctrl+Alt shortcuts are registered.
 The application never restores focus. It may rearm after recoverable guards while requested on,
-but uncertain results stay held for an explicit reset. Ordinary launcher
+and reconciles uncertain results with the read-only retirement/readiness proof.
+Ordinary launcher
 startup keeps production activation disabled; permission is not saved.
 
 The local companion installer still owns only its documented executable,

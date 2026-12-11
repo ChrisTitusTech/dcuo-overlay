@@ -311,6 +311,10 @@ mod windows {
     fn emit(page: &Page, reply: &Reply) -> Result<(), String> {
         let mut reply = reply.clone();
         reply.identity = Some(identity(page));
+        reply.host = Some(dcuo_companion::native_bridge_protocol::HostIdentity {
+            process_id: page.host_process_id,
+            created: page.host_created,
+        });
         let mut output = io::stdout().lock();
         output
             .write_all(&encode(&reply)?)
@@ -327,6 +331,7 @@ mod windows {
             reason: reason.into(),
             proof: None,
             identity: None,
+            host: None,
         }
     }
     enum Input {
@@ -351,6 +356,7 @@ mod windows {
                                 mapping.page().cancel_epoch.fetch_add(1, Ordering::AcqRel);
                             }
                             Command::Shutdown => {
+                                mapping.page().allow_casts.store(0, Ordering::Release);
                                 mapping.page().cancel_epoch.fetch_add(1, Ordering::AcqRel);
                                 mapping.page().shutdown.store(1, Ordering::Release);
                             }
@@ -626,7 +632,7 @@ mod windows {
                                 mapping.page(),
                                 &reply(
                                     request.sequence,
-                                    Outcome::Rejected,
+                                    Outcome::Guarded,
                                     "Cancelled before submission",
                                 ),
                             )?;
@@ -635,7 +641,7 @@ mod windows {
                         if let Err(error) = request.validate(unsafe { GetTickCount64() }) {
                             emit(
                                 mapping.page(),
-                                &reply(request.sequence, Outcome::Rejected, error),
+                                &reply(request.sequence, Outcome::Guarded, error),
                             )?;
                             continue;
                         }

@@ -435,7 +435,7 @@ impl CombatView {
         ui.heading("Combat");
         ui.label(format!("{:?}: {}", self.status.state, self.status.reason));
         ui.colored_label(egui::Color32::GOLD,
-            "Experimental combat stays on through temporary guard cooldowns and resumes when fresh gameplay is valid. Uncertain native results remain held for an explicit reset; release lifetime is not fully proven.");
+            "Experimental combat stays on through temporary guards. After a stalled action it waits for the old executor to exit, released inputs, an empty queue and ready abilities before restarting. Release lifetime is not fully proven.");
         let ready = self.config.rules.is_empty() || experimental_rules_ready(&self.config).is_ok();
         let mut enabled = self.automatic_combat_on();
         let mut start_requested = false;
@@ -1393,6 +1393,48 @@ mod tests {
         view.stop();
         view.resume_at = Some(Instant::now() - Duration::from_secs(1));
         poll_inert(&mut view, &ctx, Some(&fresh), false);
+        assert!(!view.automatic_combat_on());
+        assert!(!view.runtime.as_ref().unwrap().test_has_arm_request());
+    }
+    #[test]
+    fn executor_recovery_keeps_its_bounded_arm_attempt_alive_until_proven() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let mut view = inert_experiment(Config::ability_test());
+        let ctx = egui::Context::default();
+        view.finish_configuration(view.config.clone(), true);
+        let original = observation(Instant::now());
+        poll_inert(&mut view, &ctx, Some(&original), false);
+        view.runtime.as_ref().unwrap().test_publish(
+            State::CoolingDown,
+            "Native executor disconnected; recovering",
+        );
+        poll_inert(&mut view, &ctx, Some(&original), false);
+        assert!(!view.allow_inputs);
+        view.resume_at = Some(Instant::now() - Duration::from_millis(1));
+        let mut fresh = observation(Instant::now());
+        fresh.sequence = original.sequence + 1;
+        poll_inert(&mut view, &ctx, Some(&fresh), false);
+        for reason in [
+            "Starting recovery bridge",
+            "Waiting for released inputs",
+            "Recovery proven; waiting for a fresh capture",
+        ] {
+            view.runtime
+                .as_ref()
+                .unwrap()
+                .test_publish(State::Disarmed, reason);
+            poll_inert(&mut view, &ctx, Some(&fresh), false);
+            assert!(view.allow_inputs);
+            assert!(view.resume_at.is_none());
+            assert!(view.automatic_combat_on());
+        }
+        view.runtime
+            .as_ref()
+            .unwrap()
+            .test_publish(State::Armed, "Armed after recovery");
+        poll_inert(&mut view, &ctx, Some(&fresh), false);
+        assert!(view.was_armed);
+        view.stop();
         assert!(!view.automatic_combat_on());
         assert!(!view.runtime.as_ref().unwrap().test_has_arm_request());
     }

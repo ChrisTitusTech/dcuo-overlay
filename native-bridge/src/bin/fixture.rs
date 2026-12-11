@@ -33,6 +33,8 @@ mod windows {
     static GUARDED: AtomicBool = AtomicBool::new(false);
     static FAIL_AFTER_DOWN: AtomicBool = AtomicBool::new(false);
     static FAIL_ACTIVITY: AtomicBool = AtomicBool::new(false);
+    static RECOVERY_BLOCKED: AtomicBool = AtomicBool::new(false);
+    static DELAY_ACTIVITY_MS: AtomicU32 = AtomicU32::new(0);
     static ACTIVITY: AtomicU32 = AtomicU32::new(0);
     static DOWN: AtomicU32 = AtomicU32::new(0);
     static UP: AtomicU32 = AtomicU32::new(0);
@@ -44,6 +46,11 @@ mod windows {
                 && !NESTED_ONLY.load(Ordering::Acquire)
                 && unsafe { GetCurrentThreadId() } == MAIN_THREAD.load(Ordering::Acquire),
         )
+    }
+    // Read-only proof: recovery never invokes an original input event.
+    #[unsafe(no_mangle)]
+    pub extern "system" fn DcuoFixtureRecovery() -> u32 {
+        u32::from(DcuoFixtureBoundary() == 1 && !RECOVERY_BLOCKED.load(Ordering::Acquire))
     }
     #[unsafe(no_mangle)]
     pub extern "system" fn DcuoFixtureGuard() -> u32 {
@@ -109,6 +116,9 @@ mod windows {
             return 0;
         }
         ACTIVITY.fetch_add(1, Ordering::AcqRel);
+        std::thread::sleep(Duration::from_millis(u64::from(
+            DELAY_ACTIVITY_MS.load(Ordering::Acquire),
+        )));
         i32::from(!FAIL_ACTIVITY.load(Ordering::Acquire))
     }
     #[unsafe(no_mangle)]
@@ -165,6 +175,12 @@ mod windows {
         while let Some(argument) = args.next() {
             match argument.as_str() {
                 "--focus-sink" => focus_sink = true,
+                "--recovery-blocked" => RECOVERY_BLOCKED.store(true, Ordering::Release),
+                "--delay-activity-ms" => {
+                    let delay: u32 = args.next().ok_or("Missing activity delay")?.parse().map_err(|_| "Invalid activity delay")?;
+                    if delay > 10_000 { return Err("Activity delay out of bounds".into()); }
+                    DELAY_ACTIVITY_MS.store(delay, Ordering::Release);
+                }
                 "--guard" => GUARDED.store(true, Ordering::Release),
                 "--fail-activity" => FAIL_ACTIVITY.store(true, Ordering::Release),
                 "--fail-after-down" => FAIL_AFTER_DOWN.store(true, Ordering::Release),
@@ -176,7 +192,7 @@ mod windows {
                         .parse()
                         .map_err(|_| "Invalid lifetime")?
                 }
-                _ => return Err("Expected [--focus-sink] [--nested-only] [--guard] [--fail-after-down] [--fail-activity] [--lifetime-ms 1..600000]".into()),
+                _ => return Err("Expected [--focus-sink] [--nested-only] [--guard] [--fail-after-down] [--fail-activity] [--recovery-blocked] [--delay-activity-ms 0..10000] [--lifetime-ms 1..600000]".into()),
             }
         }
         if !(1..=600_000).contains(&lifetime_ms) {
@@ -219,13 +235,18 @@ mod windows {
         if unsafe { GetForegroundWindow() } != hwnd {
             return Err("Could not foreground owned fixture window".into());
         }
-        if focus_sink {
+        {
             std::thread::spawn(|| {
                 for command in io::stdin().lock().lines() {
-                    if !matches!(command.as_deref(), Ok("foreground")) {
-                        break;
+                    match command.as_deref() {
+                        Ok("foreground") => report_foreground(),
+                        Ok("ready") => {
+                            RECOVERY_BLOCKED.store(false, Ordering::Release);
+                            println!("{}", serde_json::json!({"ready":true}));
+                            let _ = io::stdout().flush();
+                        }
+                        _ => break,
                     }
-                    report_foreground();
                 }
             });
         }

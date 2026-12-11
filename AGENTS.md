@@ -48,6 +48,12 @@
   and gameplay observations plus a cooldown. Empty, selected and unknown target
   states must remain distinct. Transport uncertainty and unconfirmed ability
   delivery/release/cooldown still latch a hold; Off/Stop cancel recovery.
+  The next explicit follow-up authorizes automatic recovery from stalled or
+  uncertain execution once the previous native host is proven retired, a new
+  top-level game-thread observation proves released inputs and an empty input
+  queue, and fresh enabled-slot cooldown/resource/gameplay checks pass. Never
+  blindly clear faults or replay old intents. Wait while any recovery proof is
+  unknown; Off/Stop cancel automatic rearming.
 - Reject unsupported game builds and ambiguous profiles rather than guessing.
 - Track validity and API comparison per field. Never label all memory verified
   because character identity matched.

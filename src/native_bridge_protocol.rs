@@ -7,13 +7,13 @@ use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-pub const VERSION: u32 = 5;
+pub const VERSION: u32 = 6;
 pub const MAX_PACKET: usize = 16 * 1024;
 pub const MAX_FRAMES: usize = 48;
 pub const MAX_DEADLINE_MS: u64 = 500;
-pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v5";
+pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v6";
 pub const MAPPING_PREFIX: &str = "Local\\DcuoNativeBridge-";
-pub const MAGIC: [u8; 8] = *b"DCUONB05";
+pub const MAGIC: [u8; 8] = *b"DCUONB06";
 pub const ALLOW_CASTS: u32 = 1;
 pub const ALLOW_TARGETING: u32 = 2;
 pub const ALLOW_EXPERIMENTAL_PAIR: u32 = 4;
@@ -110,8 +110,18 @@ pub enum Command {
     CheckTarget { cast: Cast },
     Activity { activity: Activity },
     CheckActivity { activity: Activity },
+    Recover { recovery: Recovery },
     Stop,
     Shutdown,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Recovery {
+    pub context: GameContext,
+    pub retired: HostIdentity,
+    pub slots: Vec<Slot>,
+    pub deadline_tick: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -128,6 +138,21 @@ impl Request {
     pub fn validate(&self, now_tick: u64) -> Result<(), String> {
         if self.version != VERSION || self.sequence == 0 {
             return Err("Unsupported protocol or zero sequence".into());
+        }
+        if let Command::Recover { recovery } = &self.command {
+            Activity {
+                context: recovery.context.clone(),
+                deadline_tick: recovery.deadline_tick,
+            }
+            .validate(now_tick)?;
+            if recovery.retired.process_id == 0
+                || recovery.retired.created == 0
+                || recovery.slots.is_empty()
+                || recovery.slots.len() > 2
+                || (recovery.slots.len() == 2 && recovery.slots[0] == recovery.slots[1])
+            {
+                return Err("Invalid native recovery proof request".into());
+            }
         }
         if let Command::Activity { activity } | Command::CheckActivity { activity } = &self.command
         {
@@ -185,6 +210,7 @@ pub enum Outcome {
     EventsDispatched,
     TargetSelected,
     ActivityRecorded,
+    Recovered,
     /// Fresh validated request; no original event was invoked. Never a replay
     /// or an uncertain/partial result. Safe to wait and re-plan from fresh data.
     Guarded,
@@ -201,7 +227,8 @@ pub struct Identity {
     pub xid: u64,
     pub mode: u32,
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct HostIdentity {
     pub process_id: u32,
     pub created: u64,
@@ -217,6 +244,8 @@ pub struct Reply {
     pub proof: Option<Proof>,
     #[serde(default)]
     pub identity: Option<Identity>,
+    #[serde(default)]
+    pub host: Option<HostIdentity>,
 }
 impl Reply {
     pub fn validate(&self, sequence: u64) -> Result<(), String> {
@@ -420,6 +449,49 @@ impl Page {
 #[cfg(test)]
 mod tests {
     #[test]
+    fn recovery_requires_fresh_roots_unique_slots_and_retired_host_identity() {
+        use super::*;
+        let recovery = Recovery {
+            context: GameContext {
+                session: 1,
+                generation: 1,
+                world: 2,
+                pawn: 3,
+                owner: 4,
+                target: 0,
+                target_id: 0,
+                target_index: 0,
+            },
+            retired: HostIdentity {
+                process_id: 5,
+                created: 6,
+            },
+            slots: vec![Slot::Two, Slot::Three],
+            deadline_tick: 1400,
+        };
+        let request = |recovery| Request {
+            version: VERSION,
+            sequence: 1,
+            cancel_epoch: 0,
+            command: Command::Recover { recovery },
+        };
+        assert!(request(recovery.clone()).validate(1000).is_ok());
+        assert!(request(recovery.clone()).validate(1400).is_err());
+        for case in 0..7 {
+            let mut invalid = recovery.clone();
+            match case {
+                0 => invalid.retired.process_id = 0,
+                1 => invalid.retired.created = 0,
+                2 => invalid.slots.clear(),
+                3 => invalid.slots = vec![Slot::Two, Slot::Two],
+                4 => invalid.context.target = 7,
+                5 => invalid.context.owner = 0,
+                _ => invalid.deadline_tick = 1501,
+            }
+            assert!(request(invalid).validate(1000).is_err(), "case {case}");
+        }
+    }
+    #[test]
     fn activity_requires_fresh_complete_context_and_never_a_target() {
         use super::*;
         let mut activity = Activity {
@@ -535,6 +607,7 @@ mod tests {
             reason: String::new(),
             proof: None,
             identity: None,
+            host: None,
         };
         assert!(reply.validate(2).is_err());
     }

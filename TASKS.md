@@ -1,5 +1,38 @@
 # Tasks
 
+## Automatic executor reconciliation (2026-12-11, in progress)
+
+- Fix activity deadline/acknowledgement races and safely reconcile uncertain
+  execution without replaying old intents. ABI 6 exposes native host identity;
+  read-only recovery proves its retirement, a top-level game-thread boundary,
+  released inputs, empty queue and fresh enabled-slot readiness before rearming.
+- Lead owns protocol, host/hook, client/runtime, integration, build/deployment,
+  live operation and commits. One live operator only.
+- Worker `native_recovery_plan`, `gpt-6.1-sol`: owns only new
+  `src/native_recovery.rs`, bounded read-only verifier and synthetic tests.
+  Interface: `verify(base, &GameContext, &[Slot], read) -> Result<(), String>`.
+  Stop after tests/report; no live operations, Git or nested delegation.
+- Worker `recovery_fixture`, `gpt-6.1-sol`: owns only
+  `native-bridge/src/bin/fixture.rs` and `scripts/check_native_bridge.py`.
+  Add isolated recovery/delayed-activity cases with unchanged original-call
+  counters during recovery. Shared protocol/export changes go through lead.
+  Stop after fixture validation/report; no live operations, Git or delegation.
+- Worker `runtime_reconciliation`, `gpt-6.1-sol`: owns only
+  `src/combat_input.rs`, automatic recovery ticket/backoff and runtime tests.
+  Lead supplies `Client::host_identity()` and read-only
+  `Client::recover(binding, retired, slots, cancelled)` with the existing
+  `NativeActionResult` result type. No live operations, Git or delegation.
+- Worker `native_recovery_plan` follows with a read-only review of the complete
+  integration, especially callback retirement, late replies and UI rearming.
+  Findings only; lead fixes shared code and owns final acceptance.
+- Implementation, independent integration review and regression checks passed:
+  464 workspace tests, 292 headless tests, strict Linux/Windows GNU Clippy,
+  optimized native/application builds, 12 installer tests and 26 isolated cases.
+- First live helper interruption preserved the recovery ticket and caught an
+  aggregate read-budget issue. Removing duplicate event-plan traversal preserved
+  all guards/budgets; automatic reconciliation then resumed confirmed slot 2/3
+  casts. Final installed-build sustained/interruption verification is in progress.
+
 ## Current status
 
 Phase 0 acceptance remains open. The managed companion displays exact API

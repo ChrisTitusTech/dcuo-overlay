@@ -79,7 +79,7 @@ target, a changed target, or an empty slot after the original two-second deadlin
 A changed target is preserved; an empty slot enters the normal cooldown before
 another fresh selection. Unknown target reads wait without another action. This
 target-only recovery does not clear uncertain native delivery, ability release
-or cooldown holds. Those still require an explicit reset.
+or cooldown holds. Those use the separate native reconciliation below.
 
 The same enabled session keeps the character active with a small original
 MouseX camera-axis event every 30 seconds, even while waiting for targets. It
@@ -87,15 +87,21 @@ works without game focus and requires no desktop key broadcasts. The view may
 shift slightly; character movement is not part of this activity event. Off/Stop
 disable it, and gameplay guards such as chat, menus or death also pause it.
 The native activity result must confirm both consumption and an idle-counter
-reset. Unsupported bindings/routes inhibit the event; unknown delivery remains
-held for an explicit reset. This permission is never saved across app starts.
+reset. Unsupported bindings/routes inhibit the event; unknown delivery waits
+for native reconciliation. This permission is never saved across app starts.
 
 A native preflight rejection that explicitly confirms no original event was
 invoked enters the normal cooldown and re-plans from fresh state (ABI3).
-An unconfirmed native invocation, release or interrupted/expired confirmation is
-held with the toggle still on. Automatic retries and healthy later samples do
-not erase that uncertainty. Resolve the reported issue, then explicitly toggle
-off/on to reset it. Do not blindly retry an unknown result. Ctrl+Shift+F9 and
+An unconfirmed native invocation, release or interrupted/expired confirmation
+enters recovery with the toggle still on. The old native host must exit; a new
+top-level game-thread observation must prove both ability inputs released, the
+input queue empty, chat/menus closed, normal gameplay and every enabled slot
+off cooldown with resources. Recovery sends no game input and never replays an
+old request. Attempts are separated by at least one second, and a newer coherent
+capture is required after successful proof before casting resumes. Unknown or
+unsafe state keeps waiting. A dispatch deadline remains fixed; the client drains
+its acknowledgement separately so a late valid result is not discarded.
+Ctrl+Shift+F9 and
 Stop game inputs turn combat off and cancel queued recovery. Requested-on intent
 and permission are never saved; restarting the ordinary launcher stays off.
 
@@ -122,7 +128,8 @@ exact-slot cooldown must arrive within two seconds before any further action.
 The prepared rules request a cast once on each observed ready cycle. A confirmed
 cooldown/resource-unavailable interval rearms the next cycle; unknown data does
 not. Repeated UI frames never repeat the same intent. An ignored request with no
-observed readiness transition is not retried continuously. The native declared
+observed readiness transition enters the reconciliation above before a new
+ready-cycle attempt. The native declared
 range is 2500 game units; the prepared rules use a smaller 2400-unit limit with
 an additional uncertainty margin.
 
