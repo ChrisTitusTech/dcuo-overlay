@@ -15,10 +15,12 @@ ability cooldown/resource observations and a guarded combat executor. The local
 test profile targets key 2 Birds' Blitz and key 3 Gravity Well. Full combat and
 cross-platform live acceptance remain open; released packages are unchanged.
 
-The subsequent local test exposed reader/arming failures and did not establish
-automatic cast acceptance. The user now requests ability activation without
-broadcasting desktop keys. Key-based live testing is stopped. Native activation
-is a research track with no installed executor; see the
+Earlier local tests exposed reader/arming failures. The bounded native follow-up
+now confirms both slot cooldowns, repeated slot 2 cycles and automatic hostile
+target acquisition; general combat acceptance remains open. The user requested
+ability activation without broadcasting desktop keys. Key-based live testing is
+stopped. Native activation has an installed guarded prototype and a session-only
+experimental executor; see the
 [identified native path and remaining contracts](docs/combat-native-activation.md).
 
 ## Objective
@@ -30,8 +32,9 @@ fields that have equivalent API representations.
 
 Extend the companion with a Combat surface that reads nearby monsters, evaluates
 their range and current combat conditions, and can send configured attack,
-block, dodge and ability inputs through ordinary desktop controls. Keep game
-observation read-only and execution separately testable and explicitly enabled.
+block, dodge and ability actions through separately guarded execution. The current
+slot 2/3 test uses original native game events without desktop key broadcasts.
+Keep game observation read-only and execution separately testable and explicitly enabled.
 
 ## Initial scope
 
@@ -50,12 +53,28 @@ observation read-only and execution separately testable and explicitly enabled.
 
 Memory access remains read-only. The December 10 combat design supersedes the
 earlier blanket exclusion of gameplay automation only for the combat inputs
-defined below. Combat does not use injection or game-memory writes. The existing
+defined below. The user subsequently authorized the in-process hook bridge;
+existing readers remain read-only and the bridge calls original game events,
+without raw game-memory patches. The existing
 Broker search investigation retains its separate constraints. Purchases, sales,
 cancellations, unrelated automation and automatic system security changes remain
 outside scope. The user's follow-up authorizes implementing the workflow and
 local deployment for testing, including the specified 2/3 ability profile.
 Publication remains separate.
+
+The later session explicitly requests automatic hostile-NPC selection when no
+target is selected. Select only a fresh living, targetable, proven hostile NPC in
+the same world and configured ability range; preserve an existing target. Invoke
+the original target-selection event, then require a fresh matching target before
+planning a cast. Merely choosing a candidate never authorizes an ability.
+
+The user also approved bounded experimental native slot 2/3 casts despite the
+remaining release-lifetime gap. This is an explicit session-only exception:
+one attempt at a time, at most eight attempts per experimental runtime, fresh
+held-state release verification and positive native cooldown confirmation before
+continuing. Stop on unknown release, no cooldown change, focus/context loss or
+Stop. Ordinary startup retains the closed production gate; experimental permission
+and cast budget are never saved. Do not infer general combat acceptance.
 
 ## Architecture
 

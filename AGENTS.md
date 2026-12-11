@@ -19,6 +19,11 @@
   Prove loading, execution-thread, argument, lifetime and teardown contracts in
   isolation before a live call. Existing observation readers stay read-only;
   combat execution uses the game's original events, without desktop key broadcasts.
+  The later session explicitly authorizes automatic selection of a hostile NPC
+  in range and bounded experimental native slot 2/3 casts despite the unresolved
+  release-lifetime requirement. This exception is session-only: one attempt at a
+  time, stop on unconfirmed release or no cooldown change, and keep ordinary
+  production activation disabled until its acceptance gates pass.
 - Reject unsupported game builds and ambiguous profiles rather than guessing.
 - Track validity and API comparison per field. Never label all memory verified
   because character identity matched.

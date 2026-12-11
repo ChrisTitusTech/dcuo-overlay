@@ -254,14 +254,19 @@ Exit: recorded encounters reproduce expected totals and duration, source overlap
 does not double count events, and log rotation/session changes are handled.
 Estimates remain labeled. Group metrics and other unproven sources remain deferred.
 
-## Nearby-monster and automatic-combat track (planned)
+## Nearby-monster and automatic-combat track (in progress)
 
 December 10 transport follow-up: desktop-key testing did not establish cast
 acceptance. The user requested and authorized a native activation bridge. Rust
 host/DLL transport, bounded IPC, exact loaded-code checks, isolated fixture
 dispatch/cancellation/teardown, and live read-only main-thread/boundary observation
-now pass. The complete event lifetime/release contract and live cast acceptance
-remain unproven; activation is disabled in UI, runtime and DLL. See
+now pass. Live native slot 2/3 release/cooldown confirmation, repeated slot 2
+cycles and automatic target acquisition passed in the bounded experimental path.
+The complete event lifetime/release contract remains unproven; ordinary
+activation remains disabled. The user approved a bounded session-only native
+experiment and automatic selection of a
+hostile NPC in range. That path requires one pending action, target/release/
+cooldown confirmation, a finite cast budget and immediate fault suppression. See
 [native activation research](docs/combat-native-activation.md). No live native
 call is accepted by an address or vtable discovery alone.
 

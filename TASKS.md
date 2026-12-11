@@ -306,7 +306,80 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
-### Combat specification redesign (2026-12-10)
+### Conditional auto-fire and native target acquisition (2026-12-11, bounded acceptance)
+
+The user requests slot 2/3 firing when ready/off cooldown and a hostile target is
+available, explicitly chooses automatic acquisition of a hostile NPC in range,
+and authorizes bounded session-only experimental casts despite the unresolved
+release-lifetime gate. One action at a time; stop on unconfirmed release or absent
+cooldown change. This does not authorize permanently claiming lifetime safety.
+
+Implemented pure nearest-eligible-NPC selection, exact original
+UpdateLockTarget(Actor*) plans, ABI2 cast/target permission separation, and
+session-only experimental arming/budget/confirmation. Default production remains
+disabled. Existing targets are preserved. The execution evaluator pauses while
+the runtime waits for confirmation so a different ready ability is not consumed
+without dispatch. Worker ownership: autofire_rules owns pure planner/target plan
+and runtime; native_host_fixture owns synthetic fixture/harness; activation_lifetime
+provides offline call contracts; activation_transport_research reviews integration.
+Lead owns shared interfaces, native transport, UI/application, live operations,
+documentation and commits. No worker performs live operations.
+
+Initial read-only/live preflight attempts stopped before any ability invocation:
+metadata resolution exceeded its count/byte budget, Windows image-region path
+annotations differed from raw VirtualQueryEx metadata, and external-reader
+per-read identity queries exceeded the in-process deadline. Corrected those
+integration faults while preserving full predicate checks and the 70 ms deadline.
+Native metadata permits 8192 reads/1 MiB; individual reads remain at most 4096.
+The in-process guard uses a bounded local read adapter after the DLL's independent
+process/build/thread proof; external readers retain their existing identity checks.
+
+Eight private Wine fixture cases pass, covering independent targeting permission,
+one selection, no ability events in target-only mode, duplicate/replay rejection,
+deferred cancellation/expiry and Stop. Live target-only testing preserved an
+already-selected target and did not invoke selection; this is not acquisition
+acceptance. Later live native selection did acquire a hostile target and a newer
+snapshot confirmed its exact identity. Both slot 2 Birds' Blitz and slot 3 Gravity
+Well dispatched original events, showed held bit 0 -> 1 -> 0 and received fresh
+positive cooldown confirmations. A subsequent loop repeated slot 2 cooldown
+cycles and replacement hostile acquisition without desktop ability keys. The
+final bounded loop completed eight native pairs (seven slot 2, one slot 3), five
+confirmed target acquisitions and all eight release/cooldown confirmations, then
+stopped on its exhausted budget. The final cooldown confirmation is recorded in
+the budget-stop reason. Both the game and companion remained running; no further
+actions were sent after that stop.
+
+Corrected map/combat generation coupling and transient baseline handling: map
+capture failures no longer invalidate combat identity. Missing readings inhibit
+inputs for at most two seconds from the last complete baseline; known unsafe
+values still stop immediately, and incomplete samples never renew the deadline.
+Postcondition confirmation waits within its original two-second limit and never
+permits overlapping dispatch. The evaluator does not consume another ready
+ability while awaiting confirmation. A superseded auto-target configuration
+invalidates dispatch through the authorization epoch and newest-mailbox check.
+
+The optimized companion is installed byte-for-byte through the ownership-aware
+upgrader. The matching immutable ABI2 helper pair is selected through the local
+native/current symlink. Default startup remains disabled; explicit
+--experimental-combat is session-only and bounded to eight attempts. Helper
+release packaging/rollback, complete lifetime safety, general combat C4 and native
+Windows live-game acceptance remain open.
+
+Local commits: d0f757e records the pure target planner and cooldown arbitration;
+eed290c records ABI2 targeting, bounded experimental native execution, context
+recovery and integration fixes.
+
+Validation: 426 workspace tests passed (12 explicit opt-ins ignored), 273 headless
+tests passed, eight private Wine fixture cases passed, strict all-targets Clippy
+passed for Linux and Windows GNU, and formatting/diff checks passed. Optimized
+companion and helper builds passed. Installed companion and both helpers match
+their optimized build bytes. The managed companion window is normal X11 with
+override_redirect=false. Local live evidence remains private and uncommitted;
+no raw game memory or proprietary binaries were added to Git. The companion is
+left open at its deliberate budget stop; another bounded session requires an
+explicit restart, and a fault/unknown result must not be blindly retried.
+
+### Historical specification-only milestone
 
 Authorized phase: specification/planning only. The user clarified that actions
 mean configurable automatic attack, block, dodge and ability inputs. No current

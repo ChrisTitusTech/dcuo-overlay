@@ -3,8 +3,10 @@
 The December 10 follow-up authorizes implementing and locally validating a native
 bridge instead of broadcasting desktop keys. The Rust bridge now loads through
 a thread-specific Windows message hook. Isolated dispatch tests and live
-observation passed. No live ability event was invoked. Automatic casting stays
-blocked because the complete event lifetime/release contract remains unproven.
+observation passed. The user subsequently approved bounded, session-only native
+casts despite the remaining release-lifetime gap, and automatic hostile-NPC
+selection. Live slot 2/3 casts and target acquisition now have fresh observation
+confirmations. Ordinary production activation stays disabled.
 
 ## Identified normal game path
 
@@ -61,8 +63,8 @@ Static analysis found a concrete thread/boundary candidate. Initialization store
 loop. The frame routine calls the engine tick, synchronizes, then enters message
 pump `0x23b350` from `0xa2035a`. However, the same pump also runs from nested waits
 and shutdown paths. An unrestricted message hook is therefore insufficient:
-future validation must match both the recorded main-loop thread and the actual
-top-level frame boundary, rejecting nested/reentrant callbacks. The selected
+the bridge matches both the recorded main-loop thread and the actual top-level
+frame boundary, rejecting nested/reentrant callbacks. The selected
 window's owning thread now matches the stored identity in a live read-only bridge
 observation. Four consecutive optimized-build observations matched main thread,
 VM depth zero and stack RVAs `0x23b36f`, `0xa2035f`, `0xa18805`. Shutdown returned
@@ -81,20 +83,71 @@ off and no intent constructed.
 The pure `native_game` resolver validates object-table identities, class/owner
 chains, dispatcher and UFunction ABI, semantic script digests, read budgets and
 stable rereads. Its fixtures are synthetic. `Check` validates without invoking;
-it does not bypass the full target/chat/readiness/range guard. Live full dispatch
-validation was not completed: the selected target/controlled pawn changed during
-the follow-up sample. No substitute target was used to authorize a cast.
+it does not bypass the full target/chat/readiness/range guard. Live preflight now
+passes for the selected process and supported slot 2/3 profile. The resolver allows
+8192 reads / 1 MiB total, at most 4096 bytes per read, within the original 70 ms
+budget. The DLL uses a bounded local reader after its independent process, loaded
+code and thread proof; external readers retain their existing identity checks.
+Windows mapping comparison accounts for the verified image path annotation while
+requiring identical address ranges, permissions and other region metadata.
+
+## Session-only experimental acceptance
+
+`--experimental-combat` is an explicit, nonpersistent exception. It permits only
+slots 2/3, at most eight attempts per runtime, one pending action at a time. A
+fresh exact-build baseline and focused game are required to arm. Each dispatch
+rechecks gameplay/chat/menu state, owner, hostile target, range, cooldown,
+resources, binding and deadline. No desktop ability keys are broadcast.
+
+After Down, Up is freshly resolved and invoked, including release cleanup after a
+stop or expiry. A fresh held-state read must show release. The companion then
+requires a newer, positive cooldown for that exact slot within two seconds before
+another action. Unknown release, absent cooldown change, unexpected target,
+focus loss, known menu/death state or changed ownership/session stops execution.
+There is no retry after an unknown result and no automatic rearm after a stop.
+
+When no target is selected, the pure planner chooses a fresh living, targetable,
+proven hostile NPC in range of an eligible ability. The bridge validates the
+current targeting mode and original inherited `UpdateLockTarget(Actor*)` event,
+with one eight-byte object parameter in aligned storage. It invokes that event
+once, then requires a fresh matching selected target before casting. Existing
+targets are preserved. Permission for selection is distinct from cast permission.
+
+Live local observations on December 11 confirmed:
+
+- Birds' Blitz slot 2: original Down/Up events, held bit 0 -> 1 -> 0, followed by
+  a fresh positive cooldown. Repeated cooldown cycles also passed.
+- Gravity Well slot 3: the same native release and exact-slot cooldown checks.
+- Automatic hostile-target acquisition: the original selection event followed
+  by a fresh matching target, then a confirmed native cast.
+- Final bounded loop: eight pairs (seven slot 2, one slot 3), five confirmed target
+  acquisitions, all releases and cooldowns confirmed, followed by a budget stop.
+  No further input was sent after the stop; the game remained running.
+
+These are client activation observations, not proof of server damage or the
+complete lifetime contract. No general attack/block/dodge or native Windows
+live-game acceptance follows from them.
+
+Transient optional capture failures previously caused false disarms. Combat
+identity now uses its own epoch, independent of map-location capture validity.
+The experimental runtime inhibits all inputs during missing/stale baseline
+readings for at most two seconds from the last valid capture. Incomplete readings
+never renew that deadline; known unsafe values stop immediately. Every new
+dispatch still requires fresh observations within the configured 500 ms window
+and full synchronous native revalidation. Postcondition deadlines do not extend
+during missing readings.
 
 ## Unresolved release contract
 
-`PAIR_LIFETIME_PROVEN` remains false. The UI cannot grant execution permission,
-the runtime refuses arming and the DLL refuses live activation. Production combat
-backends no longer send desktop ability taps. The candidate game event call is
-behind this closed gate; fixture dispatch alone does not open it.
+`PAIR_LIFETIME_PROVEN` remains false. Ordinary startup cannot grant execution
+permission or arm, and the DLL rejects casts without the separate experimental
+permission. Production combat backends no longer send desktop ability taps. Only
+the user's session-only exception enables the bounded path described above;
+fixture dispatch alone does not open the production gate.
 
 Down can call other game code before returning. Re-resolving Up afterward may
 fail, leaving release incomplete; calling a cached pointer instead lacks a proven
-lifetime guarantee. Neither is acceptable. Reflected input types confirm PRESS=1,
+lifetime guarantee. This remains a production blocker despite the explicitly accepted session risk. Reflected input types confirm PRESS=1,
 TAP=2, REPEAT=4 and RELEASE=6. TAP still sets held input state and has no proven
 self-release. A standalone Up can prime a selection and start a timer instead of
 queueing a cast; another Up is conditional on unresolved mode/timer semantics and
@@ -106,7 +159,7 @@ destruction entries check destruction flags before invoking virtual methods
 without checking that counter. No release guarantee follows from being on the
 main thread or retaining controller pointers.
 
-Before any live call, establish all of:
+Before production activation, establish all of:
 
 - A safe execution point on the actual UE3 game thread, including reentrancy and
   loading/garbage-collection behavior. The reflected dispatcher mutates shared VM
@@ -120,9 +173,10 @@ Before any live call, establish all of:
   before unloading. Validate loading, dispatch and teardown against an isolated
   fixture before considering the game.
 
-Rust's Windows GNU target, MinGW and Wine work locally. Lifetime/release and live
-ability/cooldown acceptance remain open. Windows on a physical Windows desktop
-also remains untested. This is a guarded prototype, not working automatic combat.
+Rust's Windows GNU target, MinGW and Wine work locally. The complete lifetime /
+release guarantee remains open. Windows on a physical Windows desktop also
+remains untested. This is working bounded experimental slot 2/3 automation,
+with ordinary production activation still disabled.
 
 ## Reproduction
 
@@ -134,15 +188,35 @@ DCUO_NATIVE_ISOLATED=1 xvfb-run -a python3 scripts/check_native_bridge.py
 cargo build --release -p dcuo-native-bridge --target x86_64-pc-windows-gnu
 ```
 
-Four fixture cases passed: paired slot 2/3 events, nested-boundary cancellation,
+Eight fixture cases passed, including target-only permission and selection,
+selection cancellation/expiry, paired slot 2/3 events, nested-boundary cancellation,
 deferred absolute-deadline expiry, and disabled casting. Replay and expired
 requests reject; fresh casts after Stop reject for both slots without changing
 event counts. Fixture and host exit cleanly. The script creates and removes a
 private Wine prefix and never selects a game process.
 
-For a local development installation, place only `dcuo-native-host.exe` and
-`dcuo_native_bridge.dll` from the optimized Windows build in
-`~/.local/libexec/dcuo-companion/native/`. The fixture is not installed. An explicit
-`DCUO_NATIVE_BRIDGE_DIR` overrides that directory for development. The local
-companion installer still owns only its documented executable, launcher and icon;
-native helper packaging/rollback is a separate incomplete release gate.
+For a local development installation, copy only `dcuo-native-host.exe` and the
+optimized Windows DLL (renamed `dcuo_native_bridge_v2.dll`) into a new immutable
+subdirectory of `~/.local/libexec/dcuo-companion/native/`. Point `current` there
+using a symlink. Do not overwrite a DLL already loaded by Wine. The client
+resolves the directory once so the host and DLL come from the same installation.
+The fixture is not installed. An explicit `DCUO_NATIVE_BRIDGE_DIR` overrides the
+base directory for development. ABI2 helpers reject mismatched protocol versions.
+
+The installed companion uses the tested helper pair through `current`. To start
+another explicitly bounded test with the current game process:
+
+```sh
+~/.local/bin/dcuo-companion --experimental-combat --pid <game-pid>
+```
+
+Return focus to normal gameplay within the initial 30-second arm request. The
+Combat surface shows the session-only permission, auto-target control, arm button
+and current stop reason. Ctrl+Shift+F9 is emergency Stop; Ctrl+Shift+F8 can arm
+within the remaining budget. No Ctrl+Alt shortcuts are registered. The application
+does not restore focus or rearm itself after interruption. Ordinary launcher
+startup keeps production activation disabled; permission and budget are not saved.
+
+The local companion installer still owns only its documented executable,
+launcher and icon; native helper packaging/rollback is a separate incomplete
+release gate. Released packages are unchanged.
