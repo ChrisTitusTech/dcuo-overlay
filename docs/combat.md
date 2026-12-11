@@ -3,8 +3,10 @@
 Open the normal DCUO Companion and select **Combat**. The supported native
 experiment is available there; no command-line flag or start hotkey is required.
 Ordinary startup stays disarmed. The release-lifetime guarantee is still
-unresolved, so execution remains an explicit session-only experiment limited to
-eight attempts. See [native activation evidence and limits](combat-native-activation.md).
+unresolved, so execution remains an explicit session-only experiment. The user
+removed the previous eight-attempt cap: it runs while toggled on, with no
+cast-count or session-duration limit. See
+[native activation evidence and limits](combat-native-activation.md).
 
 The experimental Combat tab reads the selected game's loaded NPCs, positions,
 health and independently available native hostility/targetability. Relationship
@@ -29,25 +31,28 @@ affected action. The existing exact-build gate remains mandatory.
 1. Open **Combat** in the installed companion. Check the loaded ability names,
    cooldowns and resource states against the game.
 2. Choose Birds' Blitz (2), Gravity Well (3), or both. With no saved rules,
-   **Start experimental combat** loads the tested preset. **Load slot 2/3 preset**
+   turning on automatic combat loads the tested preset. **Load slot 2/3 preset**
    explicitly replaces existing rules when needed. Advanced rules and diagnostics
    remain available in a collapsed section.
 3. Choose whether to **Automatically select a hostile NPC in range**. Existing
    game targets are preserved. A selected hostile target is required before each
    ability; the companion confirms any automatic selection with a fresh read.
-4. Click **Start experimental combat**, then return to normal gameplay with chat
-   and menus closed within 30 seconds. This grants transient permission for that
+4. Turn on **Automatic combat (this session)**, then return to normal gameplay
+   with chat and menus closed within 30 seconds. This grants transient permission for that
    start. Missing observations never authorize input or extend the deadline.
-5. Click **Stop combat**, **Stop game inputs**, or press **Ctrl+Shift+F9** to stop.
+5. Turn the toggle off, click **Stop combat** / **Stop game inputs**, or press
+   **Ctrl+Shift+F9** to stop.
    Changing focus, pausing, disconnecting or editing configuration also stops
-   execution. Click Start again deliberately after correcting the context.
+   execution. Turn the toggle off and on deliberately after correcting a blocked
+   context; execution does not retry faults automatically.
 
-The remaining-attempt counter is shared by both abilities. Stop, configuration
-edits, preset changes and resetting preferences never replenish the budget.
-At zero attempts the app stays stopped until an explicit restart. Permission and
+There is no cast-count or duration limit after arming. Per-cast readiness,
+release/cooldown confirmation and expiring dispatch deadlines still apply.
+Turning off cancels pending arming and inhibits further casts. Permission and
 arming are never saved; restarting the ordinary launcher never starts combat.
 Unknown release or no confirmed cooldown change stops the loop without retry.
-Do not blindly restart after an unknown result.
+A blocked state stays visible with its reason; toggle off/on deliberately to
+request a new start after correcting it. Do not blindly retry an unknown result.
 
 The existing command remains an optional shortcut to open Combat with observations
 and the preset prepared, while staying disarmed:
@@ -95,10 +100,12 @@ Birds' Blitz's short cooldown finished before the sampling window; its complete
 countdown was not observed in that run.
 
 The bounded native follow-up confirmed both ability releases and cooldowns. Its
-final live loop completed eight pairs (seven Birds' Blitz, one Gravity Well) and
-five automatic hostile-target acquisitions, then stopped at its budget limit.
-The game remained running. Existing read-only readers were unchanged; execution
-used original game events without desktop ability broadcasts.
+earlier bounded live loop completed eight pairs (seven Birds' Blitz, one Gravity
+Well) and
+five automatic hostile-target acquisitions, then stopped at its former budget
+limit. The game remained running. That evidence does not establish long-session
+acceptance for the later continuous toggle. Existing read-only readers were
+unchanged; execution used original game events without desktop ability broadcasts.
 
 Passive line of sight, server damage and the complete object lifetime/release
 contract remain unproven. The exact-build production lifetime gate remains

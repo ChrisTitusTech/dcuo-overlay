@@ -266,7 +266,9 @@ The complete event lifetime/release contract remains unproven; ordinary
 activation remains disabled. The user approved a bounded session-only native
 experiment and automatic selection of a
 hostile NPC in range. That path requires one pending action, target/release/
-cooldown confirmation, a finite cast budget and immediate fault suppression. See
+cooldown confirmation and immediate fault suppression. The later explicit user
+follow-up removes the eight-attempt cap: the session toggle may continue without
+a count or duration limit until disabled or stopped by a safety guard. See
 [native activation research](docs/combat-native-activation.md). No live native
 call is accepted by an address or vtable discovery alone.
 
@@ -278,9 +280,9 @@ are complete. The initial specification-only stop was superseded by the user's
 full-workflow/local-deployment request and explicit 2/3 ability test. C0-C4 retain
 their evidence gates. Local test installation does not complete C4 or authorize
 publication; unsupported actions remain disabled. The normal Combat surface now
-exposes explicit bounded experimental Start/Stop, ability and auto-target toggles,
-and remaining attempts without requiring a special launcher. Per-session budget
-and permission rules remain unchanged.
+exposes an explicit session-only automatic-combat toggle, Stop, ability and
+auto-target controls without requiring a special launcher. Startup stays off;
+per-action deadlines, release/cooldown checks and fault suppression remain.
 
 ### C0: Field feasibility and evidence contracts
 

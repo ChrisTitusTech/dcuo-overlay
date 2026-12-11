@@ -38,7 +38,7 @@ Usage: dcuo-companion [--smoke-seconds SECONDS] [--position X Y]
   --world ID              Reference world ID (saved preference, otherwise 2).
   --api-base URL          Reference service (saved preference, otherwise https://dcuo.bot/api).
   --combat                Open the 2/3 ability test profile; input starts disarmed.
-  --experimental-combat   Session-only native experiment; at most 8 casts, confirmation required.
+  --experimental-combat   Session-only native combat; runs until stopped, confirmation required.
   --help                  Show help.
 ";
 

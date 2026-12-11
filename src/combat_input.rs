@@ -7,7 +7,7 @@ use std::{
     collections::{BTreeMap, VecDeque},
     sync::{
         Arc, Condvar, Mutex,
-        atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering},
+        atomic::{AtomicBool, AtomicU8, Ordering},
     },
     thread::{self, JoinHandle},
     time::{Duration, Instant},
@@ -108,7 +108,6 @@ struct Mailbox {
 }
 struct Shared {
     experimental: bool,
-    casts_remaining: AtomicU32,
     authorization_epoch: std::sync::atomic::AtomicU64,
     mailbox: Mutex<Mailbox>,
     wake: Condvar,
@@ -125,16 +124,15 @@ impl Default for Runtime {
 }
 impl Runtime {
     pub fn new() -> Self {
-        Self::create(false, 0)
+        Self::create(false)
     }
     /// Session-only exception, never persisted or enabled by the normal constructor.
-    pub fn new_experimental(max_casts: u32) -> Self {
-        Self::create(true, max_casts.clamp(1, 8))
+    pub fn new_experimental() -> Self {
+        Self::create(true)
     }
-    fn create(experimental: bool, max_casts: u32) -> Self {
+    fn create(experimental: bool) -> Self {
         let shared = Arc::new(Shared {
             experimental,
-            casts_remaining: AtomicU32::new(max_casts),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
@@ -203,17 +201,11 @@ impl Runtime {
         }
         self.shared.wake.notify_one();
     }
-    pub fn casts_remaining(&self) -> Option<u32> {
-        self.shared
-            .experimental
-            .then(|| self.shared.casts_remaining.load(Ordering::Acquire))
-    }
     #[cfg(all(test, feature = "window"))]
-    pub(crate) fn experimental_without_worker(remaining: u32) -> Self {
+    pub(crate) fn experimental_without_worker() -> Self {
         Self {
             shared: Arc::new(Shared {
                 experimental: true,
-                casts_remaining: AtomicU32::new(remaining),
                 authorization_epoch: std::sync::atomic::AtomicU64::new(0),
                 mailbox: Mutex::new(Mailbox::default()),
                 wake: Condvar::new(),
@@ -551,12 +543,6 @@ fn armed_context_with_gap<'a>(
     Ok(Some(snapshot))
 }
 
-fn spend_cast(remaining: &AtomicU32) -> Result<(), String> {
-    remaining
-        .fetch_update(Ordering::AcqRel, Ordering::Acquire, |n| n.checked_sub(1))
-        .map(|_| ())
-        .map_err(|_| "Experimental cast budget exhausted".into())
-}
 #[derive(Clone, Copy)]
 enum ConfirmationKind {
     Target(crate::combat::EntityKey),
@@ -804,12 +790,6 @@ fn run(shared: Arc<Shared>) {
                                     .into(),
                             );
                         }
-                        if shared.experimental
-                            && shared.casts_remaining.load(Ordering::Acquire) == 0
-                        {
-                            pending_arm = None;
-                            return Err("Experimental cast budget exhausted".into());
-                        }
                         let (s, action) = arm_eligible(u, Instant::now())?;
                         backend.validate(&s.binding)?;
                         backend.supported(action)?;
@@ -924,14 +904,6 @@ fn run(shared: Arc<Shared>) {
                                 }
                             };
                             pending = None;
-                            if shared.experimental
-                                && shared.casts_remaining.load(Ordering::Acquire) == 0
-                            {
-                                return Err(
-                                    "Experimental cast budget exhausted after confirmed cooldown"
-                                        .into(),
-                                );
-                            }
                             publish(&shared, State::Armed, reason);
                         }
                         return Ok(());
@@ -1044,9 +1016,6 @@ fn run(shared: Arc<Shared>) {
                             && !matches!(intent.action.kind, ActionKind::Ability(2 | 3))
                         {
                             return Err("Experimental session allows only ability slots 2/3".into());
-                        }
-                        if shared.experimental {
-                            spend_cast(&shared.casts_remaining)?;
                         }
                         native
                             .as_mut()
@@ -1289,11 +1258,10 @@ mod tests {
         );
     }
     #[test]
-    fn session_budget_is_consumed_before_attempt_and_arm_request_is_explicit_and_cleared_by_stop() {
+    fn arm_request_is_atomic_with_permission_keeps_its_deadline_and_is_cleared_by_stop() {
         let _serial = LEASE_TEST.lock().unwrap();
         let shared = Arc::new(Shared {
             experimental: true,
-            casts_remaining: AtomicU32::new(2),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
@@ -1324,16 +1292,12 @@ mod tests {
                 update.snapshot.as_ref().unwrap().binding
             );
         }
-        spend_cast(&shared.casts_remaining).unwrap();
         let update = arm_fixture(Instant::now());
         runtime.update(update.config.clone(), update.snapshot.clone(), None);
         let mut next = update.snapshot.unwrap();
         next.binding.session += 1;
         runtime.update(update.config, Some(next), None);
-        assert_eq!(shared.casts_remaining.load(Ordering::Acquire), 1);
-        spend_cast(&shared.casts_remaining).unwrap();
-        assert!(spend_cast(&shared.casts_remaining).is_err());
-        assert_eq!(shared.casts_remaining.load(Ordering::Acquire), 0);
+        assert!(shared.authorization_epoch.load(Ordering::Acquire) >= 2);
         runtime.stop();
         assert!(shared.mailbox.lock().unwrap().arm_request.is_none());
     }
@@ -1612,7 +1576,6 @@ mod tests {
         let _serial = LEASE_TEST.lock().unwrap();
         let shared = Arc::new(Shared {
             experimental: false,
-            casts_remaining: AtomicU32::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
@@ -1733,7 +1696,6 @@ mod tests {
     fn status_queue_is_bounded_and_latest_mailbox_replaces() {
         let shared = Shared {
             experimental: false,
-            casts_remaining: AtomicU32::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),

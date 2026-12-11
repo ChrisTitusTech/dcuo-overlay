@@ -68,18 +68,21 @@ the same world and configured ability range; preserve an existing target. Invoke
 the original target-selection event, then require a fresh matching target before
 planning a cast. Merely choosing a candidate never authorizes an ability.
 
-The user also approved bounded experimental native slot 2/3 casts despite the
-remaining release-lifetime gap. This is an explicit session-only exception:
-one attempt at a time, at most eight attempts per experimental runtime, fresh
-held-state release verification and positive native cooldown confirmation before
-continuing. Stop on unknown release, no cooldown change, focus/context loss or
-Stop. Ordinary startup retains the closed production gate; experimental permission
-and cast budget are never saved. Do not infer general combat acceptance.
-The normal companion exposes the bounded experiment through an explicit Combat
-Start button, ability toggles, auto-target selection, Stop and remaining attempts.
-Start grants only transient permission and one original 30-second focus/context
-request; no command-line flag is required. Stop, edits and resetting preferences
-reuse the same runtime/budget. Ordinary launcher startup never arms automatically.
+The user approved experimental native slot 2/3 casts despite the remaining
+release-lifetime gap, then explicitly removed the eight-attempt limit. The
+session combat toggle runs without a cast-count or duration limit while enabled.
+Keep one attempt at a time, fresh held-state release verification and a positive
+native cooldown confirmation before continuing. Stop on unknown release, no
+cooldown change, focus/context loss or Stop; faults never trigger automatic
+rearming/retry. Production acceptance remains closed and session permission is
+never saved. Do not infer general combat or long-session acceptance.
+
+The normal companion exposes the experiment through an explicit **Automatic
+combat (this session)** toggle, ability toggles, auto-target selection and Stop.
+Turning on grants transient permission and one original 30-second focus/context
+request; no command-line flag is required. Turning off, editing configuration
+or resetting preferences revokes permission and cancels pending work. Ordinary
+launcher startup never arms automatically.
 
 ## Architecture
 

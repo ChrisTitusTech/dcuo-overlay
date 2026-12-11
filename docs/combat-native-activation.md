@@ -93,10 +93,10 @@ requiring identical address ranges, permissions and other region metadata.
 
 ## Session-only experimental acceptance
 
-The Combat screen's **Start experimental combat** button (or the optional
+The Combat screen's **Automatic combat (this session)** toggle (or the optional
 `--experimental-combat` developer flag) is an explicit, nonpersistent exception.
-It permits only
-slots 2/3, at most eight attempts per runtime, one pending action at a time. A
+The user removed the earlier eight-attempt cap. It permits only slots 2/3,
+with no cast-count/session-duration limit and one pending action at a time. A
 fresh exact-build baseline and focused game are required to arm. Each dispatch
 rechecks gameplay/chat/menu state, owner, hostile target, range, cooldown,
 resources, binding and deadline. No desktop ability keys are broadcast.
@@ -122,7 +122,7 @@ Live local observations on December 11 confirmed:
 - Gravity Well slot 3: the same native release and exact-slot cooldown checks.
 - Automatic hostile-target acquisition: the original selection event followed
   by a fresh matching target, then a confirmed native cast.
-- Final bounded loop: eight pairs (seven slot 2, one slot 3), five confirmed target
+- Earlier bounded validation loop: eight pairs (seven slot 2, one slot 3), five confirmed target
   acquisitions, all releases and cooldowns confirmed, followed by a budget stop.
   No further input was sent after the stop; the game remained running.
 
@@ -176,8 +176,9 @@ Before production activation, establish all of:
   fixture before considering the game.
 
 Rust's Windows GNU target, MinGW and Wine work locally. The complete lifetime /
-release guarantee remains open. Windows on a physical Windows desktop also
-remains untested. This is working bounded experimental slot 2/3 automation,
+release guarantee remains open. Long-session continuous-combat acceptance is
+not established by the earlier eight-cast test. Windows on a physical Windows
+desktop also remains untested. This is experimental slot 2/3 automation,
 with ordinary production activation still disabled.
 
 ## Reproduction
@@ -207,21 +208,22 @@ base directory for development. ABI2 helpers reject mismatched protocol versions
 
 The installed companion uses the tested helper pair through `current`. Normal
 launcher startup stays disarmed. Open Combat, choose abilities and auto-targeting,
-then click **Start experimental combat** and return to the game within 30 seconds.
-Stop, edits and preference resets retain the same remaining-attempt budget.
-Permission is not saved. The advanced developer command remains available for
-another explicitly bounded test with the current game process:
+then turn on **Automatic combat (this session)** and return to the game within
+30 seconds. It continues until toggled off or stopped by a safety guard; every
+cast still requires release/cooldown confirmation. Stop, edits and preference
+resets revoke permission. Permission is not saved. The advanced developer command remains available for
+another explicit experimental session with the current game process:
 
 ```sh
 ~/.local/bin/dcuo-companion --experimental-combat --pid <game-pid>
 ```
 
 Return focus to normal gameplay within the initial 30-second arm request. The
-Combat surface shows ability toggles, auto-target control, Start/Stop buttons,
-remaining attempts and the current stop reason. Ctrl+Shift+F9 is emergency Stop; Ctrl+Shift+F8 can arm
-within the remaining budget. No Ctrl+Alt shortcuts are registered. The application
+Combat surface shows ability toggles, auto-target control, the session toggle,
+Stop and the current stop reason. Ctrl+Shift+F9 is emergency Stop; Ctrl+Shift+F8
+can arm while session permission is enabled. No Ctrl+Alt shortcuts are registered. The application
 does not restore focus or rearm itself after interruption. Ordinary launcher
-startup keeps production activation disabled; permission and budget are not saved.
+startup keeps production activation disabled; permission is not saved.
 
 The local companion installer still owns only its documented executable,
 launcher and icon; native helper packaging/rollback is a separate incomplete

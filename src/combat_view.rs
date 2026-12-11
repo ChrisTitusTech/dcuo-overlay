@@ -54,7 +54,7 @@ impl CombatView {
     }
     pub fn new_experimental(config: Config, runtime_enabled: bool) -> Self {
         let mut view = Self::new(config, false);
-        view.runtime = runtime_enabled.then(|| Runtime::new_experimental(8));
+        view.runtime = runtime_enabled.then(Runtime::new_experimental);
         view.runtime_enabled = runtime_enabled;
         view.experimental = true;
         view
@@ -86,15 +86,12 @@ impl CombatView {
             return Err("Connect to the game before starting combat".into());
         }
         experimental_rules_ready(&self.config)?;
-        if self.remaining_attempts() == 0 {
-            return Err("Session limit reached; combat stays stopped".into());
-        }
         self.stop();
         if !self.experimental {
-            // One experimental runtime per application lifetime. Stop, config
-            // edits and preference resets must never replenish its budget.
+            // Retain one executor for the application's experimental session;
+            // Stop and configuration edits revoke permission, never auto-rearm.
             self.runtime = None;
-            self.runtime = Some(Runtime::new_experimental(8));
+            self.runtime = Some(Runtime::new_experimental());
             self.experimental = true;
         }
         self.experimental_start = Some(Instant::now() + Duration::from_secs(30));
@@ -104,15 +101,8 @@ impl CombatView {
         };
         Ok(())
     }
-    fn remaining_attempts(&self) -> u32 {
-        if self.experimental {
-            self.runtime
-                .as_ref()
-                .and_then(Runtime::casts_remaining)
-                .unwrap_or(0)
-        } else {
-            8
-        }
+    fn automatic_combat_on(&self) -> bool {
+        self.allow_inputs || self.experimental_start.is_some()
     }
     pub fn replace_config(&mut self, config: Config) {
         self.stop();
@@ -331,39 +321,37 @@ impl CombatView {
         ui.heading("Combat");
         ui.label(format!("{:?}: {}", self.status.state, self.status.reason));
         ui.colored_label(egui::Color32::GOLD,
-            "Experimental combat: up to 8 casts per app session. Release lifetime is not fully proven; execution stops if release or cooldown cannot be confirmed.");
+            "Experimental combat runs until turned off or a safety guard stops it. Release lifetime is not fully proven; every cast must confirm release and cooldown.");
         let ready = self.config.rules.is_empty() || experimental_rules_ready(&self.config).is_ok();
-        let active = self.experimental_start.is_some()
-            || (self.allow_inputs && !matches!(self.status.state, State::Blocked | State::Stopped));
+        let mut enabled = self.automatic_combat_on();
         let mut start_requested = false;
         ui.horizontal_wrapped(|ui| {
-            start_requested = ui
-                .add_enabled(
-                    self.runtime_enabled
-                        && !self.inhibited
-                        && ready
-                        && !active
-                        && self.remaining_attempts() > 0,
-                    egui::Button::new("Start experimental combat"),
-                )
-                .clicked();
+            let response = ui.add_enabled(
+                enabled || (self.runtime_enabled && !self.inhibited && ready),
+                egui::Checkbox::new(&mut enabled, "Automatic combat (this session)"),
+            );
+            if response.changed() {
+                if enabled {
+                    start_requested = true;
+                } else {
+                    self.stop();
+                }
+            }
             if ui.button("Stop combat").clicked() {
                 self.stop();
+                start_requested = false;
             }
-            ui.label(format!(
-                "{} of 8 attempts remaining",
-                self.remaining_attempts()
-            ));
         });
-        ui.small("Start, then return to normal gameplay within 30 seconds. Ctrl+Shift+F9 stops immediately. No hotkey is needed to start.");
-        if self.remaining_attempts() == 0 {
-            ui.label("Session limit reached. Combat stays stopped until the app is restarted.");
-        } else if self.inhibited {
-            ui.label("Connect to the game and resume observations to start combat.");
+        ui.small("Turn on, then return to normal gameplay within 30 seconds. Runs without a cast-count or duration limit. Ctrl+Shift+F9 stops immediately.");
+        if self.allow_inputs && matches!(self.status.state, State::Blocked | State::Stopped) {
+            ui.label("Combat is stopped. Turn the toggle off and on to request a fresh start.");
+        }
+        if self.inhibited {
+            ui.label("Connect to the game and resume observations to enable combat.");
         }
         ui.horizontal_wrapped(|ui| {
             if self.config.rules.is_empty() {
-                ui.label("Start loads Birds' Blitz (2) and Gravity Well (3).");
+                ui.label("Turning on loads Birds' Blitz (2) and Gravity Well (3).");
             } else {
                 for slot in [2, 3] {
                     if let Some(rule) = self
@@ -984,8 +972,8 @@ mod tests {
         assert!(text.contains("relationship unknown"));
         assert!(text.contains("500.0"));
         assert!(text.contains("Current game target: unknown"));
-        assert!(text.contains("Start experimental combat"));
-        assert!(text.contains("8 of 8 attempts remaining"));
+        assert!(text.contains("Automatic combat (this session)"));
+        assert!(text.contains("Runs without a cast-count or duration limit"));
         assert!(!view.experimental);
         assert!(view.experimental_start.is_none());
         assert!(view.evaluation.intent.is_none());
@@ -1077,16 +1065,77 @@ mod tests {
         view.evaluate_execution(Some(&snapshot), now + Duration::from_millis(300), true);
         assert!(view.execution_evaluation.intent.is_none());
     }
-    fn inert_experiment(config: Config, remaining: u32) -> CombatView {
+    fn inert_experiment(config: Config) -> CombatView {
         let mut view = CombatView::new(config, false);
         view.runtime_enabled = true;
         view.experimental = true;
-        view.runtime = Some(Runtime::experimental_without_worker(remaining));
+        view.runtime = Some(Runtime::experimental_without_worker());
         view
     }
     #[test]
+    fn checkbox_enables_the_session_and_turning_it_off_cancels_active_permission() {
+        let mut view = inert_experiment(Config::default());
+        let ctx = egui::Context::default();
+        let render = |view: &mut CombatView, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1600., 1200.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| view.show(ui, None),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let click = |view: &mut CombatView| {
+            let output = render(view, vec![]);
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::epaint::Shape::Text(text)
+                        if text.galley.text() == "Automatic combat (this session)" =>
+                    {
+                        Some(text.pos + text.galley.size() * 0.5)
+                    }
+                    _ => None,
+                })
+                .expect("Combat toggle is visible");
+            for pressed in [true, false] {
+                let _ = render(
+                    view,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::default(),
+                        },
+                    ],
+                );
+            }
+        };
+        assert!(!view.automatic_combat_on());
+        click(&mut view);
+        assert!(view.automatic_combat_on());
+        assert!(view.experimental_start.is_some());
+        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        assert!(view.allow_inputs);
+        click(&mut view);
+        assert!(!view.automatic_combat_on());
+        assert!(!view.allow_inputs);
+        assert!(view.experimental_start.is_none());
+        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        assert!(!view.automatic_combat_on());
+    }
+    #[test]
     fn explicit_start_survives_preset_save_then_waits_for_observations_and_stop_cancels_it() {
-        let mut view = inert_experiment(Config::default(), 8);
+        let mut view = inert_experiment(Config::default());
         assert!(!view.allow_inputs);
         assert!(view.experimental_start.is_none());
         let before = view.config.clone();
@@ -1106,39 +1155,38 @@ mod tests {
         view.stop();
         view.poll(&ctx, Some(&observation(Instant::now())), false);
         assert!(!view.allow_inputs);
-        assert_eq!(view.remaining_attempts(), 8);
+
         view.finish_configuration(view.config.clone(), true);
         assert!(view.experimental_start.is_some());
         view.stop();
         assert!(view.experimental_start.is_none());
     }
     #[test]
-    fn restart_preset_edits_and_preferences_reset_preserve_used_budget_and_target_choice() {
+    fn stop_edits_and_preferences_reset_revoke_toggle_without_changing_target_choice() {
         let mut config = Config::ability_test();
         config.auto_target = false;
-        let mut view = inert_experiment(config, 3);
+        let mut view = inert_experiment(config);
         view.finish_configuration(view.config.clone(), true);
         assert!(!view.config.auto_target);
-        assert_eq!(view.remaining_attempts(), 3);
+
         let before = view.config.clone();
         view.config.rules[0].enabled = false;
         view.finish_configuration(before, false);
         assert!(view.experimental_start.is_none());
         assert!(!view.allow_inputs);
-        assert_eq!(view.remaining_attempts(), 3);
+
         view.load_ability_preset();
         assert!(!view.config.auto_target);
         view.replace_config(Config::default());
         view.finish_configuration(view.config.clone(), true);
         assert!(view.experimental_start.is_some());
         assert!(!view.config.auto_target);
-        assert_eq!(view.remaining_attempts(), 3);
+
         view.stop();
-        assert_eq!(view.remaining_attempts(), 3);
     }
     #[test]
     fn pause_or_disconnect_cancels_pending_ui_start_and_does_not_rearm_on_resume() {
-        let mut view = inert_experiment(Config::ability_test(), 3);
+        let mut view = inert_experiment(Config::ability_test());
         let ctx = egui::Context::default();
         view.finish_configuration(view.config.clone(), true);
         assert!(view.experimental_start.is_some());
@@ -1147,10 +1195,10 @@ mod tests {
         assert!(view.experimental_start.is_none());
         view.poll(&ctx, Some(&observation(Instant::now())), false);
         assert!(!view.allow_inputs);
-        assert_eq!(view.remaining_attempts(), 3);
+
         // The explicit CLI convenience still waits for its first connection,
         // then follows the same cancellation rules after that connection.
-        let mut cli = inert_experiment(Config::ability_test(), 3);
+        let mut cli = inert_experiment(Config::ability_test());
         cli.enable_experimental_session();
         cli.poll(&ctx, None, true);
         assert!(cli.experimental_start.is_some());
@@ -1161,15 +1209,8 @@ mod tests {
         assert!(!cli.allow_inputs);
     }
     #[test]
-    fn exhausted_disconnected_preview_and_expired_start_cannot_grant_permission() {
-        let mut view = inert_experiment(Config::ability_test(), 0);
-        assert!(view.begin_experimental_session().is_err());
-        view.load_ability_preset();
-        view.replace_config(Config::ability_test());
-        assert!(view.begin_experimental_session().is_err());
-        assert_eq!(view.remaining_attempts(), 0);
-        assert!(view.experimental_start.is_none());
-        let mut view = inert_experiment(Config::ability_test(), 3);
+    fn disconnected_preview_and_expired_start_cannot_grant_permission() {
+        let mut view = inert_experiment(Config::ability_test());
         view.inhibited = true;
         assert!(view.begin_experimental_session().is_err());
         assert!(!view.allow_inputs);
@@ -1214,12 +1255,11 @@ mod tests {
                 }
             }
             let expected = config.rules.clone();
-            let mut view = inert_experiment(config, 3);
+            let mut view = inert_experiment(config);
             view.finish_configuration(view.config.clone(), true);
             assert_eq!(view.config.rules, expected);
             assert!(view.experimental_start.is_none(), "case {case}");
             assert!(!view.allow_inputs);
-            assert_eq!(view.remaining_attempts(), 3);
         }
         let mut config = Config::ability_test();
         config.rules.push(example_rule(3, ActionKind::Attack));

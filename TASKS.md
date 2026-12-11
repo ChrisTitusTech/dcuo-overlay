@@ -306,6 +306,39 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
+### Continuous session combat toggle (2026-12-11)
+
+User explicitly removes the eight-attempt cap and requests indefinite combat
+while toggled on. This supersedes the historical eight-attempt UI/runtime below;
+it does not waive release/cooldown, focus/context or cancellation guards. Lead
+owns combat_input.rs, combat_view.rs, application help, documentation, validation,
+local installation and commits. Offline read-only worker continuous_combat_review
+(gpt-6.1-sol) reviews cap removal, toggle cancellation, preserved guards and helper
+compatibility. No worker performs live operations.
+
+Removed the cast-budget policy and remaining-attempt UI. Automatic combat is an
+explicit session-only toggle: turn on for one original 30-second initial arm
+request, then continue indefinitely while conditions remain valid; turn off to
+cancel. Stop, edits, pause/disconnect and faults retain existing suppression and
+deliberate-rearm behavior. A fault remains visibly blocked until corrected;
+there is no automatic retry. Native ABI2 dispatch/helper interfaces and the
+production lifetime gate are unchanged. New actual-checkbox interaction coverage
+uses an inert worker to prove toggle-on permission and toggle-off cancellation.
+Validation: 432 workspace tests passed (12 explicit opt-ins ignored), 273
+headless tests passed, strict all-targets Clippy passed for Linux and Windows
+GNU, and formatting/diff checks passed. The actual checkbox test initially
+exposed an unapplied test-render texture delta; fixed the inert harness cleanup,
+then the interaction test and full suite passed. Native dispatch/helper code is
+unchanged and reuses earlier live/fixture evidence. This change does not claim
+extended live-session or general lifetime acceptance.
+
+The optimized companion build passed and the ownership-aware upgrader installed
+it byte-for-byte. The existing immutable ABI2 helpers match the tested build.
+The previous task-owned companion closed normally; the updated normal companion
+opened to Combat with its toggle off. Normal X11 window properties and no startup
+arming/execution were verified. The desktop launcher has no experimental-start
+flag. No additional live casts were sent during this update.
+
 ### Companion combat integration (2026-12-11)
 
 User requests streamlining and installing the accepted bounded native workflow

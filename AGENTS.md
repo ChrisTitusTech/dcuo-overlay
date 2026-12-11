@@ -24,6 +24,10 @@
   release-lifetime requirement. This exception is session-only: one attempt at a
   time, stop on unconfirmed release or no cooldown change, and keep ordinary
   production activation disabled until its acceptance gates pass.
+  The subsequent follow-up removes the eight-attempt session cap: an explicit
+  session combat toggle may run without a cast-count or duration limit until
+  disabled or a safety guard stops it. Keep one pending action and all release,
+  cooldown, freshness, context and cancellation checks; do not auto-retry faults.
 - Reject unsupported game builds and ambiguous profiles rather than guessing.
 - Track validity and API comparison per field. Never label all memory verified
   because character identity matched.
