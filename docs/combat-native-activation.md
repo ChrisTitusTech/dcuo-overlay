@@ -251,6 +251,15 @@ requires fresh rearming. Off/Stop cancel recovery. A lost/partial native reply
 and every unconfirmed ability delivery/release/cooldown still latch a hold. No
 native ABI change or game restart is required for this companion-only repair.
 
+Local validation installed and restarted the companion on the existing game
+process. The bounded watch reached 65 release/cooldown-confirmed casts, 21 target
+confirmations and eight activity events without a hard hold. The original
+two-second target timeout reproduced naturally, entered cooldown from a newer
+known-empty capture, automatically reacquired a target and resumed casting.
+Later inspection recorded 24 confirmed casts after that recovery without a user
+reset. Synthetic regression tests separately cover stale/unknown state, late
+matching targets, changed targets, Stop and unchanged ability/transport holds.
+
 ## Native activity maintenance
 
 The enabled experimental combat session also sends one original MouseX axis

@@ -306,7 +306,7 @@ An isolated five-second Combat UI smoke test rendered the disabled permission
 and explicit blocker, then exited normally without inputs. The live managed
 window is on the game monitor and can be obscured by the fullscreen game.
 
-### Target-selection confirmation recovery (2026-12-11, in progress)
+### Target-selection confirmation recovery (2026-12-11, installed and live validated)
 
 User requests fixing the target-confirmation timeout that stopped the installed
 loop after 62 confirmed casts, and local installation/relaunch guidance. Lead
@@ -354,6 +354,24 @@ worker-to-UI behavior is covered in separate synthetic pieces, with installed
 live validation next. Prior ABI5 fixture evidence applies unchanged to the
 unmodified native transport/protocol/helpers. Installation and live acceptance
 are pending; published packages are unchanged.
+
+Committed the repair as 9283e8c, upgraded the owned local executable
+byte-for-byte and closed/restarted the previous held companion normally. The
+same game process and unchanged ABI5 helper pair remained running. No user
+relaunch is needed; the restarted companion is enabled. All 12 local-installer
+tests passed. The initial read-only probe confirmed the new coherent selected
+state and ordinary transient readiness/range inhibition.
+
+The bounded live watch reached 65 release/cooldown-confirmed casts (52 slot 2,
+13 slot 3), 21 confirmed hostile selections and eight activity events with zero
+hard holds. The exact target-confirmation timeout reproduced naturally: a
+newer empty-slot capture entered CoolingDown, automatic fresh rearming acquired
+a target again and casts resumed without reset. A subsequent full-run inspection
+recorded 24 further confirmed casts after that recovery (18 slot 2, six slot 3)
+and eight further target confirmations, still without a hard hold. Temporary
+preflight gameplay guards also recovered. This proves the repaired live path;
+general ability-pair lifetime, physical Windows and long-session acceptance
+remain separate. No desktop keys, game patches or helper ABI changes were used.
 
 ### Native activity maintenance (2026-12-11, implemented and locally validated)
 
