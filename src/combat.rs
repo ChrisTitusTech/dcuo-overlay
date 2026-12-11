@@ -172,6 +172,7 @@ pub struct Rule {
 pub struct Config {
     pub version: u64,
     pub enabled: bool,
+    pub auto_target: bool,
     pub display_radius: f64,
     pub freshness_ms: u64,
     pub maximum_skew_ms: u64,
@@ -183,6 +184,7 @@ impl Default for Config {
         Self {
             version: 1,
             enabled: false,
+            auto_target: false,
             display_radius: 5000.,
             freshness_ms: 500,
             maximum_skew_ms: 200,
@@ -195,6 +197,7 @@ impl Config {
     pub fn ability_test() -> Self {
         let mut config = Self {
             enabled: true,
+            auto_target: true,
             ..Default::default()
         };
         for (id, slot, name) in [(1, 2, "Birds' Blitz"), (2, 3, "Gravity Well")] {
@@ -472,7 +475,7 @@ fn suppress(out: &mut Evaluation, rule_id: Option<u64>, reason: impl Into<String
         reason: reason.into(),
     });
 }
-fn base_valid(c: &Config, s: &Snapshot, now: Instant) -> Result<(), String> {
+pub(crate) fn base_valid(c: &Config, s: &Snapshot, now: Instant) -> Result<(), String> {
     c.validate()?;
     if !c.enabled {
         return Err("combat disabled".into());
@@ -503,7 +506,7 @@ fn base_valid(c: &Config, s: &Snapshot, now: Instant) -> Result<(), String> {
     }
     Ok(())
 }
-fn field<'a, T>(
+pub(crate) fn field<'a, T>(
     c: &Config,
     s: &Snapshot,
     f: &'a Option<Field<T>>,
@@ -855,6 +858,81 @@ mod tests {
                 .intent
                 .is_some()
         );
+    }
+    #[test]
+    fn ability_autofire_waits_arbitrates_and_requires_proven_new_ready_cycles() {
+        let now = Instant::now();
+        let (_, mut snapshot) = fixture(now);
+        let mut config = Config::ability_test();
+        for rule in &mut config.rules {
+            rule.minimum_interval_ms = 50;
+        }
+        let target = snapshot.player.current_target.clone();
+        let proof = snapshot.player.actions[0].clone();
+        snapshot.player.actions = config
+            .rules
+            .iter()
+            .map(|rule| ActionEvidence {
+                action: Some(rule.action.clone()),
+                kind: rule.action.kind,
+                ..proof.clone()
+            })
+            .collect();
+        let mut evaluator = Evaluator::default();
+        let mut next = |snapshot: &mut Snapshot, elapsed_ms| {
+            snapshot.sequence += 1;
+            evaluator.evaluate(&config, snapshot, now + Duration::from_millis(elapsed_ms))
+        };
+
+        // Ready abilities wait for a current target instead of consuming their entries.
+        snapshot.player.current_target = None;
+        assert!(next(&mut snapshot, 0).intent.is_none());
+        snapshot.player.current_target = target.clone();
+        for action in &mut snapshot.player.actions {
+            action.ready = f(false, now);
+        }
+        assert!(next(&mut snapshot, 1).intent.is_none());
+        for action in &mut snapshot.player.actions {
+            action.ready = f(true, now);
+        }
+        assert_eq!(
+            next(&mut snapshot, 2).intent.unwrap().action.kind,
+            ActionKind::Ability(2)
+        );
+
+        // Arbitration does not consume Gravity Well while Birds' Blitz wins.
+        snapshot.player.actions[0].ready = None;
+        assert_eq!(
+            next(&mut snapshot, 3).intent.unwrap().action.kind,
+            ActionKind::Ability(3)
+        );
+        snapshot.player.actions[0].ready = f(true, now);
+        snapshot.player.current_target = None;
+        assert!(next(&mut snapshot, 60).intent.is_none());
+        snapshot.player.current_target = target;
+        assert!(next(&mut snapshot, 61).intent.is_none());
+
+        // Neither a lost target nor unknown readiness permits unconfirmed retry spam.
+        for action in &mut snapshot.player.actions {
+            action.ready = None;
+        }
+        assert!(next(&mut snapshot, 62).intent.is_none());
+        for action in &mut snapshot.player.actions {
+            action.ready = f(true, now);
+        }
+        assert!(next(&mut snapshot, 63).intent.is_none());
+
+        // Each slot rearms independently only after an observed not-ready cycle.
+        for (index, slot, elapsed) in [(1, 3, 64), (0, 2, 66)] {
+            snapshot.player.actions[index].ready = f(false, now);
+            assert!(next(&mut snapshot, elapsed).intent.is_none());
+            snapshot.player.actions[index].ready = f(true, now);
+            assert_eq!(
+                next(&mut snapshot, elapsed + 1).intent.unwrap().action.kind,
+                ActionKind::Ability(slot)
+            );
+        }
+        assert!(next(&mut snapshot, 120).intent.is_none());
     }
     #[test]
     fn native_range_exit_rearms_but_unknown_range_does_not() {

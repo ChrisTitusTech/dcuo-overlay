@@ -10,6 +10,7 @@ pub mod combat_dispatch;
 pub mod combat_input;
 pub mod combat_memory;
 pub mod combat_relationship;
+pub mod combat_targeting;
 #[cfg(feature = "window")]
 pub mod combat_view;
 pub mod discovery;
