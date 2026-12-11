@@ -45,6 +45,16 @@ it would avoid replacing game files or using a renderer callback. Imports alone
 do not prove that Wine loads it correctly or that its callback is a safe place
 to invoke game functions. A loader thread must never invoke ability functions.
 
+Static analysis found a concrete thread/boundary candidate. Initialization stores
+`GetCurrentThreadId` at image RVA `0x20998c8`; its caller also runs the outer frame
+loop. The frame routine calls the engine tick, synchronizes, then enters message
+pump `0x23b350` from `0xa2035a`. However, the same pump also runs from nested waits
+and shutdown paths. An unrestricted message hook is therefore insufficient:
+future validation must match both the recorded main-loop thread and the actual
+top-level frame boundary, rejecting nested/reentrant callbacks. The selected
+window's owning thread has not yet been tied to that stored identity in a live
+read-only bridge observation.
+
 Before any live call, establish all of:
 
 - A safe execution point on the actual UE3 game thread, including reentrancy and
