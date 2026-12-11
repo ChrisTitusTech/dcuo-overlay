@@ -9,6 +9,26 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NativeActionResult {
+    Completed,
+    Guarded(String),
+}
+fn action_reply(
+    outcome: wire::Outcome,
+    expected: wire::Outcome,
+    reason: String,
+) -> Result<NativeActionResult, String> {
+    if outcome == expected {
+        Ok(NativeActionResult::Completed)
+    } else if outcome == wire::Outcome::Guarded {
+        Ok(NativeActionResult::Guarded(reason))
+    } else {
+        Err(format!(
+            "Native cast blocked: {reason}; invocation outcome not proven"
+        ))
+    }
+}
 pub struct Client {
     child: Child,
     input: ChildStdin,
@@ -458,9 +478,11 @@ impl Client {
         config: &combat::Config,
         intent: &combat::Intent,
         mut cancelled: impl FnMut() -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<NativeActionResult, String> {
         if !crate::native_game::PAIR_LIFETIME_PROVEN && !self.experimental {
-            return Err("Native activation blocked: lifetime/release contract unvalidated".into());
+            return Ok(NativeActionResult::Guarded(
+                "Native activation blocked: lifetime/release contract unvalidated".into(),
+            ));
         }
         self.request_action(config, intent, false, false, &mut cancelled)
     }
@@ -469,9 +491,11 @@ impl Client {
         config: &combat::Config,
         intent: &combat::Intent,
         mut cancelled: impl FnMut() -> bool,
-    ) -> Result<(), String> {
+    ) -> Result<NativeActionResult, String> {
         if !config.auto_target {
-            return Err("Automatic target selection is disabled".into());
+            return Ok(NativeActionResult::Guarded(
+                "Automatic target selection is disabled".into(),
+            ));
         }
         self.request_action(config, intent, true, false, &mut cancelled)
     }
@@ -482,7 +506,10 @@ impl Client {
         intent: &combat::Intent,
         cancelled: impl FnMut() -> bool,
     ) -> Result<(), String> {
-        self.request_action(config, intent, false, true, cancelled)
+        match self.request_action(config, intent, false, true, cancelled)? {
+            NativeActionResult::Completed => Ok(()),
+            NativeActionResult::Guarded(reason) => Err(reason),
+        }
     }
     fn request_action(
         &mut self,
@@ -491,52 +518,59 @@ impl Client {
         selecting: bool,
         checking: bool,
         mut cancelled: impl FnMut() -> bool,
-    ) -> Result<(), String> {
-        let target = intent
-            .target
-            .ok_or("Native cast requires a selected target")?;
-        let slot = match intent.action.kind {
-            combat::ActionKind::Ability(2) => wire::Slot::Two,
-            combat::ActionKind::Ability(3) => wire::Slot::Three,
-            _ => return Err("Native executor supports ability slots 2/3 only".into()),
+    ) -> Result<NativeActionResult, String> {
+        let command = (|| {
+            let target = intent
+                .target
+                .ok_or("Native cast requires a selected target")?;
+            let slot = match intent.action.kind {
+                combat::ActionKind::Ability(2) => wire::Slot::Two,
+                combat::ActionKind::Ability(3) => wire::Slot::Three,
+                _ => return Err("Native executor supports ability slots 2/3 only".into()),
+            };
+            let remaining = intent
+                .expires_at
+                .checked_duration_since(self.clock.1)
+                .ok_or("Native intent expired")?;
+            let deadline_tick = self
+                .clock
+                .0
+                .checked_add(remaining.as_millis() as u64)
+                .and_then(|t| t.checked_sub(2))
+                .ok_or("Native deadline overflow")?;
+            if cancelled() {
+                return Err("Native request cancelled".into());
+            }
+            let b = &intent.binding;
+            let cast = wire::Cast {
+                slot,
+                context: wire::GameContext {
+                    session: b.session,
+                    generation: b.context_generation,
+                    world: b.world,
+                    pawn: b.pawn,
+                    owner: b.owner,
+                    target: target.lifetime,
+                    target_id: target.object_id,
+                    target_index: target.object_index,
+                },
+                config: config.clone(),
+                rule_id: intent.rule_id,
+                deadline_tick,
+            };
+            Ok::<_, String>(if checking {
+                wire::Command::Check { cast }
+            } else if selecting {
+                wire::Command::SelectTarget { cast }
+            } else {
+                wire::Command::Cast { cast }
+            })
+        })();
+        let command = match command {
+            Ok(command) => command,
+            Err(reason) => return Ok(NativeActionResult::Guarded(reason)),
         };
-        let remaining = intent
-            .expires_at
-            .checked_duration_since(self.clock.1)
-            .ok_or("Native intent expired")?;
-        let deadline_tick = self
-            .clock
-            .0
-            .checked_add(remaining.as_millis() as u64)
-            .and_then(|t| t.checked_sub(2))
-            .ok_or("Native deadline overflow")?;
-        if cancelled() {
-            return Err("Native request cancelled".into());
-        }
-        let b = &intent.binding;
-        let cast = wire::Cast {
-            slot,
-            context: wire::GameContext {
-                session: b.session,
-                generation: b.context_generation,
-                world: b.world,
-                pawn: b.pawn,
-                owner: b.owner,
-                target: target.lifetime,
-                target_id: target.object_id,
-                target_index: target.object_index,
-            },
-            config: config.clone(),
-            rule_id: intent.rule_id,
-            deadline_tick,
-        };
-        let sequence = self.send(if checking {
-            wire::Command::Check { cast }
-        } else if selecting {
-            wire::Command::SelectTarget { cast }
-        } else {
-            wire::Command::Cast { cast }
-        })?;
+        let sequence = self.send(command)?;
         loop {
             if cancelled() || Instant::now() >= intent.expires_at {
                 self.stop();
@@ -556,18 +590,14 @@ impl Client {
                     if std::env::var_os("DCUO_NATIVE_TRACE").is_some() {
                         eprintln!("native reply: {}", reply.reason);
                     }
-                    return if reply.outcome
-                        == if checking {
-                            wire::Outcome::Observed
-                        } else if selecting {
-                            wire::Outcome::TargetSelected
-                        } else {
-                            wire::Outcome::EventsDispatched
-                        } {
-                        Ok(())
+                    let expected = if checking {
+                        wire::Outcome::Observed
+                    } else if selecting {
+                        wire::Outcome::TargetSelected
                     } else {
-                        Err(format!("Native cast blocked: {}", reply.reason))
+                        wire::Outcome::EventsDispatched
                     };
+                    return action_reply(reply.outcome, expected, reply.reason);
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(_) => return Err("Native helper disconnected; outcome unknown".into()),
@@ -598,6 +628,40 @@ impl Drop for Client {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn explicit_no_invocation_ack_is_required_for_guard_recovery() {
+        use super::*;
+        let reason = "Dispatch target outside declared range".to_string();
+        assert_eq!(
+            action_reply(
+                wire::Outcome::Guarded,
+                wire::Outcome::EventsDispatched,
+                reason.clone()
+            )
+            .unwrap(),
+            NativeActionResult::Guarded(reason.clone())
+        );
+        // Identical human-readable text is not proof that a rejected request
+        // invoked nothing (e.g. replay/partial invocation/failed release).
+        assert!(
+            action_reply(
+                wire::Outcome::Rejected,
+                wire::Outcome::EventsDispatched,
+                reason.clone()
+            )
+            .is_err()
+        );
+        assert_eq!(
+            action_reply(
+                wire::Outcome::EventsDispatched,
+                wire::Outcome::EventsDispatched,
+                reason
+            )
+            .unwrap(),
+            NativeActionResult::Completed
+        );
+    }
+
     use super::*;
     #[test]
     fn output_is_bounded_and_requires_a_complete_record() {
@@ -686,11 +750,16 @@ mod tests {
                 thread::sleep(Duration::from_millis(100));
                 continue;
             };
-            client
+            let result = client
                 .select_target(&config, &intent, || {
                     crate::broker_hotkey::session_focused(pid).is_err()
                 })
                 .unwrap();
+            assert_eq!(
+                result,
+                NativeActionResult::Completed,
+                "No target event occurred"
+            );
             for _ in 0..10 {
                 thread::sleep(Duration::from_millis(100));
                 let after = reader.sample().unwrap();
@@ -772,11 +841,12 @@ mod tests {
             })
             .expect("Native preflight failed; no ability invoked");
         println!("Native preflight passed; requesting exactly one experimental slot 2 pair");
-        client
+        let result = client
             .cast(&config, &intent, || {
                 crate::broker_hotkey::session_focused(pid).is_err()
             })
             .expect("Experimental pair failed or release unconfirmed; STOP");
+        assert_eq!(result, NativeActionResult::Completed, "No cast occurred");
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut confirmed = false;
         while Instant::now() < deadline {

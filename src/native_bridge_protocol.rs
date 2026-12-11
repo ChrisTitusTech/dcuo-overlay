@@ -7,13 +7,13 @@ use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const MAX_PACKET: usize = 16 * 1024;
 pub const MAX_FRAMES: usize = 48;
 pub const MAX_DEADLINE_MS: u64 = 500;
-pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v2";
+pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v3";
 pub const MAPPING_PREFIX: &str = "Local\\DcuoNativeBridge-";
-pub const MAGIC: [u8; 8] = *b"DCUONB02";
+pub const MAGIC: [u8; 8] = *b"DCUONB03";
 pub const ALLOW_CASTS: u32 = 1;
 pub const ALLOW_TARGETING: u32 = 2;
 pub const ALLOW_EXPERIMENTAL_PAIR: u32 = 4;
@@ -146,6 +146,9 @@ pub enum Outcome {
     Observed,
     EventsDispatched,
     TargetSelected,
+    /// Fresh validated request; no original event was invoked. Never a replay
+    /// or an uncertain/partial result. Safe to wait and re-plan from fresh data.
+    Guarded,
     Rejected,
     Stopped,
 }

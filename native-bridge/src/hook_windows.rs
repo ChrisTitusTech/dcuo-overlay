@@ -178,13 +178,26 @@ fn handle_message(atom: u16) -> Result<(), String> {
         Ok(request) => request,
         Err(reason) => return finish(page, 0, Outcome::Rejected, &reason, None),
     };
-    let result = catch_unwind(AssertUnwindSafe(|| process_request(page, &request)));
+    let mut invocation = Invocation::default();
+    let result = catch_unwind(AssertUnwindSafe(|| {
+        process_request(page, &request, &mut invocation)
+    }));
     match result {
         Ok(Ok(Some((outcome, reason, proof)))) => {
             finish(page, request.sequence, outcome, &reason, proof)
         }
         Ok(Ok(None)) => page.defer(),
-        Ok(Err(reason)) => finish(page, request.sequence, Outcome::Rejected, &reason, None),
+        Ok(Err(reason)) => finish(
+            page,
+            request.sequence,
+            if invocation.fresh && !invocation.started {
+                Outcome::Guarded
+            } else {
+                Outcome::Rejected
+            },
+            &reason,
+            None,
+        ),
         Err(_) => finish(
             page,
             request.sequence,
@@ -196,11 +209,26 @@ fn handle_message(atom: u16) -> Result<(), String> {
 }
 
 type Response = Option<(Outcome, String, Option<Proof>)>;
-fn process_request(page: &Page, request: &Request) -> Result<Response, String> {
+#[derive(Default)]
+struct Invocation {
+    fresh: bool,
+    started: bool,
+}
+fn process_request(
+    page: &Page,
+    request: &Request,
+    invocation: &mut Invocation,
+) -> Result<Response, String> {
     request.validate(unsafe { GetTickCount64() })?;
     if request.sequence <= page.last_sequence.load(Ordering::Acquire) {
         return Err("Replayed bridge request".into());
     }
+    // A replay can refer to an already executed request: never report it as a
+    // fresh no-invocation guard rejection.
+    invocation.fresh = matches!(
+        request.command,
+        Command::Cast { .. } | Command::SelectTarget { .. }
+    );
     if matches!(request.command, Command::Stop | Command::Shutdown) {
         page.allow_casts.store(0, Ordering::Release);
         page.cancel_epoch.fetch_add(1, Ordering::AcqRel);
@@ -275,8 +303,8 @@ fn process_request(page: &Page, request: &Request) -> Result<Response, String> {
                     epoch,
                     module,
                     &_absolute_frames,
-                    activate,
-                    selecting,
+                    (activate, selecting),
+                    invocation,
                 );
             }
             if page.mode != MODE_FIXTURE || !module.fixture {
@@ -289,6 +317,11 @@ fn process_request(page: &Page, request: &Request) -> Result<Response, String> {
                     Some(proof),
                 )));
             }
+            let guard: unsafe extern "system" fn() -> u32 =
+                unsafe { std::mem::transmute(export(module, b"DcuoFixtureGuard\0")?) };
+            if unsafe { guard() } != 0 {
+                return Err("Fixture preflight guard rejected; no events invoked".into());
+            }
             if selecting {
                 let boundary: unsafe extern "system" fn() -> u32 =
                     unsafe { std::mem::transmute(export(module, b"DcuoFixtureBoundary\0")?) };
@@ -298,6 +331,7 @@ fn process_request(page: &Page, request: &Request) -> Result<Response, String> {
                 }
                 let select: unsafe extern "system" fn(u64) -> u32 =
                     unsafe { std::mem::transmute(export(module, b"DcuoFixtureSelectTarget\0")?) };
+                invocation.started = true;
                 if unsafe { select(cast.context.target) } != 1 {
                     return Err("Fixture rejected target selection".into());
                 }
@@ -316,6 +350,7 @@ fn process_request(page: &Page, request: &Request) -> Result<Response, String> {
             let dispatch: unsafe extern "system" fn(u32, u32) -> u32 =
                 unsafe { std::mem::transmute(export(module, b"DcuoFixtureDispatch\0")?) };
             check_active(page, cast, epoch)?;
+            invocation.started = true;
             let down = unsafe { dispatch(cast.slot.number() as u32, 1) };
             // A paired fixture release is mandatory even if cancellation arrives after down.
             let up = unsafe { dispatch(cast.slot.number() as u32, 6) };
@@ -408,9 +443,10 @@ fn game_request(
     epoch: u64,
     module: &Module,
     frames: &[u64],
-    activate: bool,
-    selecting: bool,
+    operation: (bool, bool),
+    invocation: &mut Invocation,
 ) -> Result<Response, String> {
+    let (activate, selecting) = operation;
     use dcuo_companion::{combat, combat_dispatch, native, native_game};
     use std::time::{Duration, Instant};
     let started = Instant::now();
@@ -525,6 +561,7 @@ fn game_request(
         type Event = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void);
         let dispatch: Event = unsafe { std::mem::transmute(addresses.process_event()) };
         let mut params = addresses.parameters();
+        invocation.started = true;
         unsafe {
             dispatch(
                 addresses.mode() as _,
@@ -605,12 +642,13 @@ fn game_request(
     {
         return Err("Native request cancelled before invocation".into());
     }
-    // The only game-code invocation in this DLL: exact-build, semantically
-    // validated original zero-parameter script entries on the proven thread.
+    // Exact-build, semantically validated original zero-parameter script
+    // entries on the proven thread. Mark uncertainty before crossing into game code.
     type Event = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void);
     let dispatch: Event = unsafe { std::mem::transmute(addresses.process_event()) };
     let before = experimental_observation(c, cast.slot);
     let mut parameters = native_game::Parameters::default();
+    invocation.started = true;
     unsafe {
         dispatch(
             addresses.input() as _,

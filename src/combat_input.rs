@@ -734,6 +734,18 @@ fn accept_hotkey_reset(shared: &Shared, generation: u64, epoch: u64) -> Option<u
     mailbox.arm_request = None;
     Some(next)
 }
+fn native_action_result(
+    result: crate::native_bridge::NativeActionResult,
+    dispatch_started: &mut bool,
+) -> Result<(), String> {
+    match result {
+        crate::native_bridge::NativeActionResult::Completed => Ok(()),
+        crate::native_bridge::NativeActionResult::Guarded(reason) => {
+            *dispatch_started = false;
+            Err(format!("Native preflight cooldown: {reason}"))
+        }
+    }
+}
 fn guard_failure(confirmation_pending: bool, dispatch_started: bool) -> State {
     if confirmation_pending || dispatch_started {
         State::Blocked
@@ -1145,7 +1157,7 @@ fn run(shared: Arc<Shared>) {
                                 "Selecting one native hostile target; awaiting fresh confirmation",
                             );
                             dispatch_started = true;
-                            native
+                            let outcome = native
                                 .as_mut()
                                 .ok_or("Native target bridge unavailable")?
                                 .select_target(&u.config, &candidate, || {
@@ -1163,6 +1175,7 @@ fn run(shared: Arc<Shared>) {
                                         || Instant::now() >= candidate.expires_at
                                         || backend.validate(&s.binding).is_err()
                                 })?;
+                            native_action_result(outcome, &mut dispatch_started)?;
                             pending = Some(Confirmation::new(
                                 s,
                                 ConfirmationKind::Target(
@@ -1221,7 +1234,7 @@ fn run(shared: Arc<Shared>) {
                             return Err("Experimental session allows only ability slots 2/3".into());
                         }
                         dispatch_started = true;
-                        native
+                        let outcome = native
                             .as_mut()
                             .ok_or("Native ability bridge unavailable")?
                             .cast(&u.config, intent, || {
@@ -1238,6 +1251,7 @@ fn run(shared: Arc<Shared>) {
                                     || Instant::now() >= intent.expires_at
                                     || backend.validate(&s.binding).is_err()
                             })?;
+                        native_action_result(outcome, &mut dispatch_started)?;
                         let ActionKind::Ability(slot) = intent.action.kind else {
                             return Err("Only ability cooldown confirmation is supported".into());
                         };
@@ -1469,6 +1483,28 @@ mod tests {
                 .check(&update.config, &snapshot, now + Duration::from_secs(2))
                 .is_err()
         );
+    }
+    #[test]
+    fn native_guarded_ack_cools_down_but_completed_or_unknown_dispatch_stays_uncertain() {
+        let mut started = true;
+        assert!(
+            native_action_result(
+                crate::native_bridge::NativeActionResult::Guarded(
+                    "Dispatch target outside declared range".into()
+                ),
+                &mut started
+            )
+            .is_err()
+        );
+        assert_eq!(guard_failure(false, started), State::CoolingDown);
+        started = true;
+        native_action_result(
+            crate::native_bridge::NativeActionResult::Completed,
+            &mut started,
+        )
+        .unwrap();
+        assert_eq!(guard_failure(false, started), State::Blocked);
+        assert_eq!(guard_failure(true, false), State::Blocked);
     }
     #[test]
     fn recovery_never_clears_unknown_results_and_stop_invalidates_extracted_arm_requests() {

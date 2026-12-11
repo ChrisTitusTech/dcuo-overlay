@@ -30,6 +30,8 @@ mod windows {
     static MAIN_THREAD: AtomicU32 = AtomicU32::new(0);
     static TOP_LEVEL: AtomicBool = AtomicBool::new(false);
     static NESTED_ONLY: AtomicBool = AtomicBool::new(false);
+    static GUARDED: AtomicBool = AtomicBool::new(false);
+    static FAIL_AFTER_DOWN: AtomicBool = AtomicBool::new(false);
     static DOWN: AtomicU32 = AtomicU32::new(0);
     static UP: AtomicU32 = AtomicU32::new(0);
     static TARGET_SELECTIONS: AtomicU32 = AtomicU32::new(0);
@@ -42,6 +44,10 @@ mod windows {
         )
     }
     #[unsafe(no_mangle)]
+    pub extern "system" fn DcuoFixtureGuard() -> u32 {
+        u32::from(GUARDED.load(Ordering::Acquire))
+    }
+    #[unsafe(no_mangle)]
     pub extern "system" fn DcuoFixtureDispatch(slot: u32, event: u32) -> u32 {
         if DcuoFixtureBoundary() != 1 || ![2, 3].contains(&slot) {
             return 0;
@@ -49,6 +55,9 @@ mod windows {
         match event {
             1 => {
                 DOWN.fetch_add(1, Ordering::AcqRel);
+                if FAIL_AFTER_DOWN.load(Ordering::Acquire) {
+                    return 0;
+                }
             }
             6 => {
                 UP.fetch_add(1, Ordering::AcqRel);
@@ -114,6 +123,8 @@ mod windows {
         let mut args = std::env::args().skip(1);
         while let Some(argument) = args.next() {
             match argument.as_str() {
+                "--guard" => GUARDED.store(true, Ordering::Release),
+                "--fail-after-down" => FAIL_AFTER_DOWN.store(true, Ordering::Release),
                 "--nested-only" => NESTED_ONLY.store(true, Ordering::Release),
                 "--lifetime-ms" => {
                     lifetime_ms = args
@@ -122,7 +133,7 @@ mod windows {
                         .parse()
                         .map_err(|_| "Invalid lifetime")?
                 }
-                _ => return Err("Expected [--nested-only] [--lifetime-ms 1..600000]".into()),
+                _ => return Err("Expected [--nested-only] [--guard] [--fail-after-down] [--lifetime-ms 1..600000]".into()),
             }
         }
         if !(1..=600_000).contains(&lifetime_ms) {
