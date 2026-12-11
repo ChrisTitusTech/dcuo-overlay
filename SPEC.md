@@ -15,6 +15,12 @@ ability cooldown/resource observations and a guarded combat executor. The local
 test profile targets key 2 Birds' Blitz and key 3 Gravity Well. Full combat and
 cross-platform live acceptance remain open; released packages are unchanged.
 
+The subsequent local test exposed reader/arming failures and did not establish
+automatic cast acceptance. The user now requests ability activation without
+broadcasting desktop keys. Key-based live testing is stopped. Native activation
+is a research track with no installed executor; see the
+[identified native path and remaining contracts](docs/combat-native-activation.md).
+
 ## Objective
 
 Build a native Linux Rust companion application that displays useful DCUO

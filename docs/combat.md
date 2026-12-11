@@ -1,5 +1,11 @@
 # Local combat test
 
+The user has requested replacing desktop key broadcasting. Key-based live tests
+are stopped; no automatic cast cycle was accepted. The
+[native activation investigation](combat-native-activation.md) identifies the
+game's original ability event path and the bridge contracts still required.
+The desktop controls below document the previous experimental transport.
+
 The experimental Combat tab reads the selected game's loaded NPCs, positions,
 health and independently available native hostility/targetability. Relationship
 checks currently cover the selected target and nearest candidates, up to four
@@ -32,10 +38,20 @@ when no rules are saved. It starts disarmed. Existing rules are preserved.
    target for you. Distances are game units, not a claimed meter calibration.
 2. Enable **Allow automatic inputs for this session** in Combat.
 3. Return to the game, target a living hostile NPC and press/release
-   **Ctrl+Alt+F8**. The shortcut must be released before input begins.
-4. Use **Ctrl+Alt+F9** or **Stop game inputs** to stop. Changing focus, pausing,
-   disconnecting, changing configuration or losing required context suspends
-   execution and requires another deliberate arm.
+   **Ctrl+Shift+F8**. The shortcut must be released before input begins.
+4. Use **Ctrl+Shift+F9** or **Stop game inputs** to stop. Changing focus, pausing,
+   disconnecting, changing configuration or losing required player/input context
+   suspends execution and requires another deliberate arm.
+
+These shortcuts replace the original Ctrl+Alt function-key bindings, which
+conflicted with Linux virtual-console switching. For loop diagnostics, launch
+`DCUO_COMBAT_TRACE=1 dcuo-companion --combat` to log input state transitions.
+
+Arming may wait for a valid target; it does not request a cast by itself. Target
+and cooldown gaps inhibit actions while observation continues. A failed capture
+can wait only until the previous capture's existing freshness deadline, with no
+input during the gap. Missing data never extends that deadline. An arm request
+waits at most two seconds for release and fresh binding/context proof.
 
 The prepared rules request a cast once on each observed ready cycle. A confirmed
 cooldown/resource-unavailable interval rearms the next cycle; unknown data does
@@ -47,8 +63,9 @@ an additional uncertainty margin.
 Per-press checks reread the current process/pawn/target, native relationships,
 cooldown, resources, actual key bindings, chat/menu context and 3D range. Pressing
 an action key yourself or holding keyboard modifiers prevents conflicting input;
-unrelated movement keys remain yours. Release lock modifiers if the backend
-reports a modifier conflict. Combat and the Broker shortcut cannot own input
+unrelated movement keys remain yours. Ordinary Num Lock is allowed for the
+supported top-row ability keys; unknown/shared modifier mappings, Caps Lock and
+other conflicting modifiers remain blocked. Combat and the Broker shortcut cannot own input
 simultaneously. Emergency Stop also cancels pending Broker input.
 
 ## Evidence and limits

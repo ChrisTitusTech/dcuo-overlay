@@ -183,6 +183,74 @@ startup/relaunch checks passed. The final read-only dispatch check passed in
 acceptance is the user's local test; held/generic combat and native Windows
 live-game acceptance remain incomplete. Published releases are unchanged.
 
+Local-test repair follow-up: the saved enabled 2/3 rules were correct, but the
+live name table had 247,905 populated entries and 256,087 reserved slots. The old
+250,000 capacity bound prevented reader attachment. Reader attachment, refresh
+and per-press validation now share bounded name-header validation, with unchanged
+individual-read, time, anchor and ownership checks. Startup auto-connect also
+kept generation zero, which combat rejects; production now starts at generation
+one, matching the prior offline fixture. A real-constructor regression covers it.
+
+The worker now skips consumed requests before checking intent expiry, so an
+already delivered/failed request cannot stop observation on a later watchdog
+tick. Known native range exits rearm a ready cycle; unknown range still blocks.
+Regression tests cover expiry, malformed/grown name headers and native range.
+
+The authorized live test exposed a desktop shortcut error: Ctrl+Alt+F8 invoked
+Linux virtual-console switching. Restored the graphical session on tty7. The
+game and companion exited during that event; no successful cast evidence came
+from it. The user clarified that Ctrl+Shift is allowed and Ctrl+Alt hotkeys are
+forbidden. Combat now uses Ctrl+Shift+F8/F9, rejects Alt, and requires release.
+The new shortcuts and input pairs passed on a private Xvfb display. Optional
+DCUO_COMBAT_TRACE=1 logs input-state transitions for local loop diagnosis.
+
+The subsequent physical shortcut watch proved Ctrl+Shift+F8 reaches X11 and
+arms the worker. Fresh dispatch then blocked because Num Lock was enabled.
+Combat now permits the already tested independent Num Lock mapping for top-row
+digits, while rejecting shared/unknown mappings, Caps Lock and held modifiers.
+The Broker shortcut is migrated to Ctrl+Shift+P on Linux and Windows to honor
+the user's prohibition of Ctrl+Alt hotkeys throughout the application.
+
+Further live traces found that the observation profile changed when an ability
+cache entry was temporarily missing. The profile now identifies the exact-build
+decoder consistently; each missing action field still blocks dispatch. Initial
+arming proves the current player/input context and exact action binding, then
+can wait for a target. All cast requests still need fresh target, relationship,
+range, cooldown, resource and binding proofs. Ordinary action/target gaps do not
+revoke an idle arm. A missing capture clears intents and cancels in-flight
+dispatch; an already armed loop may wait only until the last valid capture's
+fixed expiry. Stop, focus/process/config/session changes and known bad gameplay
+still stop it. Initial arming waits within its original two-second request
+deadline for fresh proof instead of failing on a single capture gap at release.
+
+Unrelated object-table appends now make the census partial when the table base
+and independently checked slots remain stable. Replacement, shrinkage and
+invalid bounds still fail. No scan or per-read budget was expanded.
+
+Repair validation: 383 workspace tests passed / 8 ignored, 252 headless tests
+passed, 11 opted-in input tests passed on private Xvfb, strict Linux/Windows
+all-target Clippy and release build passed.
+The corrected local installation matches the release binary byte-for-byte.
+Live cooldown-cycle acceptance was rechecked after the game restart. Multiple
+bounded attempts found missing targets/captures; one earlier tap reached OS
+delivery, but no automatic activation/cooldown cycle was established. The reader
+and arming repairs are not evidence of successful casting.
+
+The user then requested another way to activate abilities instead of broadcasting
+keys. All desktop tests stopped, the test-owned held key was released, and the
+companion was closed. Read-only reflection plus offline disassembly identified
+the original SuperpowerTwo/Three Down/Up events, input enums 21/22, zero external
+parameters and the reflected event dispatcher. No native call or code loading
+was performed. There is no existing ability IPC/bridge; safe game-thread,
+lifetime, release timing, request cancellation and helper teardown remain open.
+See [native activation research](docs/combat-native-activation.md). Published
+releases remain unchanged.
+
+Latest repair checks: 390 workspace tests passed / 9 opt-in ignored, 255 headless
+tests passed, strict Linux/Windows all-target Clippy passed, and the release build
+passed. The private Xvfb input tests passed before key-based testing stopped.
+Local commits d4041a4 and 6aa63c9 record reader/startup and Broker shortcut repairs.
+
 ### Combat specification redesign (2026-12-10)
 
 Authorized phase: specification/planning only. The user clarified that actions
