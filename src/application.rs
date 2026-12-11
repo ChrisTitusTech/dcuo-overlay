@@ -887,7 +887,7 @@ impl Probe {
                     if ui.button("Apply and save preferences").clicked() { self.save_preferences(); }
                     if ui.button("Reset preferences to defaults").clicked() {
                         self.preferences = Settings::default();
-                        self.combat = crate::combat_view::CombatView::new(self.preferences.combat.clone(), self.smoke.is_none());
+                        self.combat.replace_config(self.preferences.combat.clone());
                         self.character.faction = self.preferences.feat_faction.clone();
                         self.base = self.preferences.api_base.clone();
                         self.world = self.preferences.world.clone();

@@ -164,6 +164,20 @@ impl Runtime {
     }
     /// Replaces the pending observation/intent; never queues an action backlog.
     pub fn update(&self, config: Config, snapshot: Option<Snapshot>, intent: Option<Intent>) {
+        self.submit(config, snapshot, intent, None);
+    }
+    /// Publish permission and the deliberate arm request in one mailbox operation.
+    /// The caller's original deadline is retained while observations connect.
+    pub fn arm_with_update(&self, config: Config, snapshot: Option<Snapshot>, deadline: Instant) {
+        self.submit(config, snapshot, None, Some(deadline));
+    }
+    fn submit(
+        &self,
+        config: Config,
+        snapshot: Option<Snapshot>,
+        intent: Option<Intent>,
+        arm_deadline: Option<Instant>,
+    ) {
         let intent = snapshot.as_ref().and(intent);
         if let Ok(mut m) = self.shared.mailbox.lock() {
             let binding = snapshot.as_ref().map(|s| s.binding.clone());
@@ -183,18 +197,30 @@ impl Runtime {
                 snapshot,
                 intent,
             });
+            if let Some(deadline) = arm_deadline {
+                m.arm_request = Some((deadline, cancellation_generation()));
+            }
         }
         self.shared.wake.notify_one();
     }
-    /// Explicit arm request; waits only for the initial focused fresh game context.
-    pub fn request_arm(&self) {
-        if let Ok(mut mailbox) = self.shared.mailbox.lock() {
-            mailbox.arm_request = Some((
-                Instant::now() + Duration::from_secs(30),
-                cancellation_generation(),
-            ));
+    pub fn casts_remaining(&self) -> Option<u32> {
+        self.shared
+            .experimental
+            .then(|| self.shared.casts_remaining.load(Ordering::Acquire))
+    }
+    #[cfg(all(test, feature = "window"))]
+    pub(crate) fn experimental_without_worker(remaining: u32) -> Self {
+        Self {
+            shared: Arc::new(Shared {
+                experimental: true,
+                casts_remaining: AtomicU32::new(remaining),
+                authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+                mailbox: Mutex::new(Mailbox::default()),
+                wake: Condvar::new(),
+                stop: AtomicBool::new(false),
+            }),
+            worker: None,
         }
-        self.shared.wake.notify_one();
     }
     pub fn stop(&self) {
         self.shared.stop.store(true, Ordering::Release);
@@ -1278,12 +1304,26 @@ mod tests {
             worker: None,
         };
         assert!(shared.mailbox.lock().unwrap().arm_request.is_none());
-        let before = Instant::now();
-        runtime.request_arm();
-        let (deadline, generation) = shared.mailbox.lock().unwrap().arm_request.unwrap();
-        assert!(deadline >= before + Duration::from_secs(30));
-        assert!(deadline <= Instant::now() + Duration::from_secs(30));
-        assert_eq!(generation, cancellation_generation());
+        let update = arm_fixture(Instant::now());
+        let original_deadline = Instant::now() + Duration::from_secs(12);
+        runtime.arm_with_update(
+            update.config.clone(),
+            update.snapshot.clone(),
+            original_deadline,
+        );
+        {
+            let mailbox = shared.mailbox.lock().unwrap();
+            let (deadline, generation) = mailbox.arm_request.unwrap();
+            assert_eq!(deadline, original_deadline);
+            assert_eq!(generation, cancellation_generation());
+            let latest = mailbox.latest.as_ref().unwrap();
+            assert!(latest.config.enabled);
+            assert_eq!(latest.config, update.config);
+            assert_eq!(
+                latest.snapshot.as_ref().unwrap().binding,
+                update.snapshot.as_ref().unwrap().binding
+            );
+        }
         spend_cast(&shared.casts_remaining).unwrap();
         let update = arm_fixture(Instant::now());
         runtime.update(update.config.clone(), update.snapshot.clone(), None);

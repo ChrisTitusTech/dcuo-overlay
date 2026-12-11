@@ -9,6 +9,7 @@ use std::time::{Duration, Instant};
 pub struct CombatView {
     config: Config,
     runtime: Option<Runtime>,
+    runtime_enabled: bool,
     evaluator: Evaluator,
     execution_evaluator: Evaluator,
     execution_evaluation: Evaluation,
@@ -23,12 +24,17 @@ pub struct CombatView {
     last_processed: Option<(Binding, u64)>,
     experimental: bool,
     experimental_start: Option<Instant>,
+    wait_initial_connection: bool,
 }
 impl CombatView {
-    pub fn new(config: Config, runtime_enabled: bool) -> Self {
+    pub fn new(mut config: Config, runtime_enabled: bool) -> Self {
+        if config.rules.is_empty() {
+            config.auto_target = true;
+        }
         Self {
             config,
             runtime: runtime_enabled.then(Runtime::new),
+            runtime_enabled,
             evaluator: Evaluator::default(),
             execution_evaluator: Evaluator::default(),
             execution_evaluation: Evaluation::default(),
@@ -43,22 +49,93 @@ impl CombatView {
             last_processed: None,
             experimental: false,
             experimental_start: None,
+            wait_initial_connection: false,
         }
     }
     pub fn new_experimental(config: Config, runtime_enabled: bool) -> Self {
         let mut view = Self::new(config, false);
         view.runtime = runtime_enabled.then(|| Runtime::new_experimental(8));
+        view.runtime_enabled = runtime_enabled;
         view.experimental = true;
         view
     }
     pub fn enable_experimental_session(&mut self) {
-        if !self.experimental {
-            return;
+        self.prepare_experimental_configuration();
+        match self.begin_experimental_session() {
+            Ok(()) => self.wait_initial_connection = true,
+            Err(reason) => {
+                self.status = Status {
+                    state: State::Blocked,
+                    reason,
+                }
+            }
+        }
+    }
+    fn load_ability_preset(&mut self) {
+        self.config.rules = Config::ability_test().rules;
+    }
+    fn prepare_experimental_configuration(&mut self) {
+        if self.config.rules.is_empty() {
+            self.load_ability_preset();
         }
         self.config.enabled = true;
-        self.config.auto_target = true;
-        self.config.intent_ttl_ms = 450;
+        self.config.intent_ttl_ms = 450.min(self.config.freshness_ms);
+    }
+    fn begin_experimental_session(&mut self) -> Result<(), String> {
+        if self.inhibited || !self.runtime_enabled {
+            return Err("Connect to the game before starting combat".into());
+        }
+        experimental_rules_ready(&self.config)?;
+        if self.remaining_attempts() == 0 {
+            return Err("Session limit reached; combat stays stopped".into());
+        }
+        self.stop();
+        if !self.experimental {
+            // One experimental runtime per application lifetime. Stop, config
+            // edits and preference resets must never replenish its budget.
+            self.runtime = None;
+            self.runtime = Some(Runtime::new_experimental(8));
+            self.experimental = true;
+        }
         self.experimental_start = Some(Instant::now() + Duration::from_secs(30));
+        self.status = Status {
+            state: State::Disarmed,
+            reason: "Return to the game within 30 seconds to start".into(),
+        };
+        Ok(())
+    }
+    fn remaining_attempts(&self) -> u32 {
+        if self.experimental {
+            self.runtime
+                .as_ref()
+                .and_then(Runtime::casts_remaining)
+                .unwrap_or(0)
+        } else {
+            8
+        }
+    }
+    pub fn replace_config(&mut self, config: Config) {
+        self.stop();
+        self.config = config;
+        self.save = None;
+    }
+    fn finish_configuration(&mut self, before: Config, start: bool) {
+        if start {
+            self.prepare_experimental_configuration();
+        }
+        if before != self.config {
+            self.config.version = self.config.version.saturating_add(1);
+            self.stop();
+            if self.config.validate().is_ok() {
+                self.save = Some(self.config.clone());
+            }
+        }
+        if start && let Err(reason) = self.begin_experimental_session() {
+            self.status = Status {
+                state: State::Blocked,
+                reason,
+            };
+        }
     }
     pub fn config(&self) -> &Config {
         &self.config
@@ -80,6 +157,7 @@ impl CombatView {
     }
     pub fn stop(&mut self) {
         self.experimental_start = None;
+        self.wait_initial_connection = false;
         self.allow_inputs = false;
         self.evaluator.reset();
         self.execution_evaluator.reset();
@@ -134,21 +212,29 @@ impl CombatView {
     }
     pub fn poll(&mut self, ctx: &egui::Context, snapshot: Option<&Snapshot>, inhibited: bool) {
         self.inhibited = inhibited;
+        if !inhibited {
+            self.wait_initial_connection = false;
+        }
+        let mut arm_deadline = None;
         if let Some(deadline) = self.experimental_start {
             if Instant::now() >= deadline {
                 self.experimental_start = None;
+                self.wait_initial_connection = false;
             } else if !inhibited
                 && self.config.enabled
                 && snapshot.is_some()
-                && let Some(runtime) = &self.runtime
+                && self.runtime.is_some()
             {
                 self.experimental_start = None;
                 self.allow_inputs = true;
-                runtime.request_arm();
+                arm_deadline = Some(deadline);
             }
         }
         if inhibited || !self.config.enabled {
-            if self.allow_inputs || self.evaluation.intent.is_some() {
+            if self.allow_inputs
+                || self.evaluation.intent.is_some()
+                || (self.experimental_start.is_some() && !self.wait_initial_connection)
+            {
                 self.stop();
             }
             self.evaluator.reset();
@@ -218,15 +304,19 @@ impl CombatView {
             if !self.allow_inputs {
                 config.enabled = false;
             }
-            runtime.update(
-                config,
-                snapshot.cloned(),
-                if self.allow_inputs {
-                    self.execution_evaluation.intent.clone()
-                } else {
-                    None
-                },
-            );
+            if let Some(deadline) = arm_deadline {
+                runtime.arm_with_update(config, snapshot.cloned(), deadline);
+            } else {
+                runtime.update(
+                    config,
+                    snapshot.cloned(),
+                    if self.allow_inputs {
+                        self.execution_evaluation.intent.clone()
+                    } else {
+                        None
+                    },
+                );
+            }
             self.status = runtime.status();
         } else {
             self.status = Status {
@@ -239,65 +329,65 @@ impl CombatView {
     pub fn show(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
         let before = self.config.clone();
         ui.heading("Combat");
+        ui.label(format!("{:?}: {}", self.status.state, self.status.reason));
+        ui.colored_label(egui::Color32::GOLD,
+            "Experimental combat: up to 8 casts per app session. Release lifetime is not fully proven; execution stops if release or cooldown cannot be confirmed.");
+        let ready = self.config.rules.is_empty() || experimental_rules_ready(&self.config).is_ok();
+        let active = self.experimental_start.is_some()
+            || (self.allow_inputs && !matches!(self.status.state, State::Blocked | State::Stopped));
+        let mut start_requested = false;
         ui.horizontal_wrapped(|ui| {
-            ui.checkbox(
-                &mut self.config.enabled,
-                "Observe nearby NPCs and evaluate rules",
-            );
-            if ui.button("STOP combat").clicked() {
+            start_requested = ui
+                .add_enabled(
+                    self.runtime_enabled
+                        && !self.inhibited
+                        && ready
+                        && !active
+                        && self.remaining_attempts() > 0,
+                    egui::Button::new("Start experimental combat"),
+                )
+                .clicked();
+            if ui.button("Stop combat").clicked() {
                 self.stop();
             }
-            ui.label(format!("{:?}: {}", self.status.state, self.status.reason));
+            ui.label(format!(
+                "{} of 8 attempts remaining",
+                self.remaining_attempts()
+            ));
         });
-        ui.label("Distances are game units; world scale is unproven. Nearby NPCs are not proven hostile monsters.");
-        ui.colored_label(egui::Color32::GOLD, if self.experimental {
-            "Experimental native combat: at most 8 cast attempts this session. One action at a time; stop if release or cooldown cannot be confirmed. The general release-lifetime contract remains unproven."
-        } else {
-            "Native ability events replace desktop key broadcasts. Automatic casts are blocked until the ability event lifetime and release contract is validated. Observation and rule evaluation remain available."
+        ui.small("Start, then return to normal gameplay within 30 seconds. Ctrl+Shift+F9 stops immediately. No hotkey is needed to start.");
+        if self.remaining_attempts() == 0 {
+            ui.label("Session limit reached. Combat stays stopped until the app is restarted.");
+        } else if self.inhibited {
+            ui.label("Connect to the game and resume observations to start combat.");
+        }
+        ui.horizontal_wrapped(|ui| {
+            if self.config.rules.is_empty() {
+                ui.label("Start loads Birds' Blitz (2) and Gravity Well (3).");
+            } else {
+                for slot in [2, 3] {
+                    if let Some(rule) = self
+                        .config
+                        .rules
+                        .iter_mut()
+                        .find(|r| r.action.kind == ActionKind::Ability(slot))
+                    {
+                        ui.checkbox(&mut rule.enabled, format!("{} ({slot})", rule.name));
+                    }
+                }
+            }
+            if ui.button("Load slot 2/3 preset").clicked() {
+                self.load_ability_preset();
+            }
         });
-        let previous_allow = self.allow_inputs;
-        ui.add_enabled(
-            !self.inhibited
-                && self.config.enabled
-                && self.runtime.is_some()
-                && (crate::native_game::PAIR_LIFETIME_PROVEN || self.experimental),
-            egui::Checkbox::new(
-                &mut self.allow_inputs,
-                "Allow native combat actions for this session",
-            ),
-        );
-        if previous_allow && !self.allow_inputs {
-            self.stop();
+        if !ready && let Err(reason) = experimental_rules_ready(&self.config) {
+            ui.colored_label(egui::Color32::GOLD, reason);
         }
         ui.checkbox(
             &mut self.config.auto_target,
-            "Select a hostile NPC in range when no target is selected",
+            "Automatically select a hostile NPC in range",
         );
-        if ui
-            .add_enabled(
-                self.allow_inputs,
-                egui::Button::new("Arm native combat when game is focused"),
-            )
-            .clicked()
-            && let Some(runtime) = &self.runtime
-        {
-            runtime.request_arm();
-        }
-        ui.label(if self.experimental {
-            "Experimental permission applies only to this session. Ctrl+Shift+F8 requests foreground arming within the remaining budget; Ctrl+Shift+F9 stops. Editing a rule does not arm it."
-        } else {
-            "Permission starts off. Ctrl+Shift+F8 requests foreground arming when native activation is supported; Ctrl+Shift+F9 stops. Editing a rule does not arm it."
-        });
-        ui.horizontal(|ui| {
-            ui.label("Display radius (game units)");
-            ui.add(
-                egui::DragValue::new(&mut self.config.display_radius)
-                    .range(1.0..=1_000_000.0)
-                    .speed(10.),
-            );
-            ui.checkbox(&mut self.only_nearby, "Within radius only");
-        });
-        self.roster(ui, snapshot);
+        ui.checkbox(&mut self.config.enabled, "Observe nearby NPCs");
         if let Some(snapshot) = snapshot {
             ui.label(&snapshot.player.ability_status);
             for ability in &snapshot.player.abilities {
@@ -315,7 +405,7 @@ impl CombatView {
                     })
                     .unwrap_or("unknown".into());
                 ui.label(format!(
-                    "Key {} - {}: cooldown {}, resources {}",
+                    "Slot {} - {}: cooldown {}, resources {}",
                     ability.slot,
                     ability.name,
                     cooldown,
@@ -329,6 +419,19 @@ impl CombatView {
             }
         }
         ui.separator();
+        ui.heading("Nearby NPCs");
+        ui.horizontal(|ui| {
+            ui.label("Display radius (game units)");
+            ui.add(
+                egui::DragValue::new(&mut self.config.display_radius)
+                    .range(1.0..=1_000_000.0)
+                    .speed(10.),
+            );
+            ui.checkbox(&mut self.only_nearby, "Within radius only");
+        });
+        self.roster(ui, snapshot);
+        ui.small("Distances use game units. Unknown relationships are never treated as hostile.");
+        egui::CollapsingHeader::new("Advanced rules and diagnostics").show(ui, |ui| {
         if let Some(intent) = &self.evaluation.intent {
             ui.label(format!(
                 "Dry-run proposal: rule {} / {:?}; no game outcome is established",
@@ -338,7 +441,7 @@ impl CombatView {
             ui.label("Dry run: no eligible action");
         }
         egui::CollapsingHeader::new("Decision reasons")
-            .default_open(true)
+            .default_open(false)
             .show(ui, |ui| {
                 if self.evaluation.suppressions.is_empty() {
                     ui.label("Waiting for fresh observations or enabled rules.");
@@ -356,36 +459,6 @@ impl CombatView {
             });
         ui.separator();
         ui.heading("Rules");
-        if ui
-            .add_enabled(
-                self.config.rules.len() <= MAX_RULES - 2,
-                egui::Button::new("Add Birds' Blitz (2) / Gravity Well (3) cooldown rules"),
-            )
-            .clicked()
-        {
-            let next = self
-                .config
-                .rules
-                .iter()
-                .map(|r| r.id)
-                .max()
-                .unwrap_or(0)
-                .saturating_add(1);
-            for (id, slot, name) in [
-                (next, 2, "Birds' Blitz"),
-                (next.saturating_add(1), 3, "Gravity Well"),
-            ] {
-                let mut rule = example_rule(id, ActionKind::Ability(slot));
-                rule.name = name.into();
-                rule.action.keys = vec![slot.to_string()];
-                rule.enter_range = 2400.0;
-                rule.exit_range = 2450.0;
-                rule.hard_range = 2400.0;
-                rule.uncertainty = 25.0;
-                rule.dwell_ms = 0;
-                self.config.rules.push(rule);
-            }
-        }
         ui.label("New examples start disabled. A rule needs independent, fresh proof for every prerequisite; proximity alone cannot authorize input.");
         ui.horizontal_wrapped(|ui| {
             for (label, kind) in [
@@ -464,13 +537,8 @@ impl CombatView {
                 );
             }
         }
-        if before != self.config {
-            self.config.version = self.config.version.saturating_add(1);
-            self.stop();
-            if self.config.validate().is_ok() {
-                self.save = Some(self.config.clone());
-            }
-        }
+        });
+        self.finish_configuration(before, start_requested);
     }
     fn roster(&self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
         if self.inhibited {
@@ -540,6 +608,30 @@ impl CombatView {
         });
     }
 }
+fn experimental_rules_ready(config: &Config) -> Result<(), String> {
+    config.validate()?;
+    let expected = Config::ability_test();
+    let enabled: Vec<_> = config.rules.iter().filter(|r| r.enabled).collect();
+    if enabled.is_empty() {
+        return Err("Enable Birds' Blitz or Gravity Well to start".into());
+    }
+    let mut slots = std::collections::BTreeSet::new();
+    if enabled.iter().any(|rule| {
+        let ActionKind::Ability(slot) = rule.action.kind else {
+            return true;
+        };
+        !slots.insert(slot)
+            || rule.predicate != Predicate::TargetHostile
+            || !expected
+                .rules
+                .iter()
+                .any(|known| known.action == rule.action)
+    }) {
+        return Err("This experiment supports only the slot 2/3 preset. Load the preset or disable other rules.".into());
+    }
+    Ok(())
+}
+
 fn fresh<T>(f: &Field<T>, s: &Snapshot, now: Instant, age: u64) -> bool {
     f.observed_at >= s.capture_start
         && f.observed_at <= s.capture_end
@@ -892,6 +984,10 @@ mod tests {
         assert!(text.contains("relationship unknown"));
         assert!(text.contains("500.0"));
         assert!(text.contains("Current game target: unknown"));
+        assert!(text.contains("Start experimental combat"));
+        assert!(text.contains("8 of 8 attempts remaining"));
+        assert!(!view.experimental);
+        assert!(view.experimental_start.is_none());
         assert!(view.evaluation.intent.is_none());
         assert!(!view.allow_inputs);
         assert!(view.runtime.is_none());
@@ -980,6 +1076,154 @@ mod tests {
         assert!(view.execution_evaluation.intent.is_some());
         view.evaluate_execution(Some(&snapshot), now + Duration::from_millis(300), true);
         assert!(view.execution_evaluation.intent.is_none());
+    }
+    fn inert_experiment(config: Config, remaining: u32) -> CombatView {
+        let mut view = CombatView::new(config, false);
+        view.runtime_enabled = true;
+        view.experimental = true;
+        view.runtime = Some(Runtime::experimental_without_worker(remaining));
+        view
+    }
+    #[test]
+    fn explicit_start_survives_preset_save_then_waits_for_observations_and_stop_cancels_it() {
+        let mut view = inert_experiment(Config::default(), 8);
+        assert!(!view.allow_inputs);
+        assert!(view.experimental_start.is_none());
+        let before = view.config.clone();
+        view.finish_configuration(before, true);
+        assert!(view.config.enabled);
+        assert_eq!(view.config.rules, Config::ability_test().rules);
+        assert!(view.take_save().is_some());
+        assert!(view.experimental_start.is_some());
+        assert!(!view.allow_inputs);
+        let ctx = egui::Context::default();
+        view.poll(&ctx, None, false);
+        assert!(!view.allow_inputs);
+        assert!(view.experimental_start.is_some());
+        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        assert!(view.allow_inputs);
+        assert!(view.experimental_start.is_none());
+        view.stop();
+        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        assert!(!view.allow_inputs);
+        assert_eq!(view.remaining_attempts(), 8);
+        view.finish_configuration(view.config.clone(), true);
+        assert!(view.experimental_start.is_some());
+        view.stop();
+        assert!(view.experimental_start.is_none());
+    }
+    #[test]
+    fn restart_preset_edits_and_preferences_reset_preserve_used_budget_and_target_choice() {
+        let mut config = Config::ability_test();
+        config.auto_target = false;
+        let mut view = inert_experiment(config, 3);
+        view.finish_configuration(view.config.clone(), true);
+        assert!(!view.config.auto_target);
+        assert_eq!(view.remaining_attempts(), 3);
+        let before = view.config.clone();
+        view.config.rules[0].enabled = false;
+        view.finish_configuration(before, false);
+        assert!(view.experimental_start.is_none());
+        assert!(!view.allow_inputs);
+        assert_eq!(view.remaining_attempts(), 3);
+        view.load_ability_preset();
+        assert!(!view.config.auto_target);
+        view.replace_config(Config::default());
+        view.finish_configuration(view.config.clone(), true);
+        assert!(view.experimental_start.is_some());
+        assert!(!view.config.auto_target);
+        assert_eq!(view.remaining_attempts(), 3);
+        view.stop();
+        assert_eq!(view.remaining_attempts(), 3);
+    }
+    #[test]
+    fn pause_or_disconnect_cancels_pending_ui_start_and_does_not_rearm_on_resume() {
+        let mut view = inert_experiment(Config::ability_test(), 3);
+        let ctx = egui::Context::default();
+        view.finish_configuration(view.config.clone(), true);
+        assert!(view.experimental_start.is_some());
+        assert!(!view.allow_inputs);
+        view.poll(&ctx, None, true);
+        assert!(view.experimental_start.is_none());
+        view.poll(&ctx, Some(&observation(Instant::now())), false);
+        assert!(!view.allow_inputs);
+        assert_eq!(view.remaining_attempts(), 3);
+        // The explicit CLI convenience still waits for its first connection,
+        // then follows the same cancellation rules after that connection.
+        let mut cli = inert_experiment(Config::ability_test(), 3);
+        cli.enable_experimental_session();
+        cli.poll(&ctx, None, true);
+        assert!(cli.experimental_start.is_some());
+        cli.poll(&ctx, None, false);
+        cli.poll(&ctx, None, true);
+        assert!(cli.experimental_start.is_none());
+        cli.poll(&ctx, Some(&observation(Instant::now())), false);
+        assert!(!cli.allow_inputs);
+    }
+    #[test]
+    fn exhausted_disconnected_preview_and_expired_start_cannot_grant_permission() {
+        let mut view = inert_experiment(Config::ability_test(), 0);
+        assert!(view.begin_experimental_session().is_err());
+        view.load_ability_preset();
+        view.replace_config(Config::ability_test());
+        assert!(view.begin_experimental_session().is_err());
+        assert_eq!(view.remaining_attempts(), 0);
+        assert!(view.experimental_start.is_none());
+        let mut view = inert_experiment(Config::ability_test(), 3);
+        view.inhibited = true;
+        assert!(view.begin_experimental_session().is_err());
+        assert!(!view.allow_inputs);
+        view.inhibited = false;
+        view.begin_experimental_session().unwrap();
+        view.experimental_start = Some(Instant::now() - Duration::from_secs(1));
+        view.poll(
+            &egui::Context::default(),
+            Some(&observation(Instant::now())),
+            false,
+        );
+        assert!(!view.allow_inputs);
+        assert!(view.experimental_start.is_none());
+        let mut preview = CombatView::new(Config::ability_test(), false);
+        assert!(preview.begin_experimental_session().is_err());
+        assert!(!preview.experimental);
+        assert!(!preview.allow_inputs);
+    }
+    #[test]
+    fn experimental_start_rejects_unsupported_enabled_contracts_without_replacing_user_rules() {
+        for case in 0..8 {
+            let mut config = Config::ability_test();
+            match case {
+                0 => config.rules[0].action.kind = ActionKind::Ability(1),
+                1 => config.rules[0].action.keys = vec!["3".into()],
+                2 => {
+                    config.rules[0].action.primitive = Primitive::Hold;
+                    config.rules[0].action.duration_ms = 50;
+                }
+                3 => config.rules[0].action.contract_revision += 1,
+                4 => config.rules[0].action.targeted = false,
+                5 => config.rules[0].predicate = Predicate::Cue,
+                6 => {
+                    let mut duplicate = config.rules[0].clone();
+                    duplicate.id = 3;
+                    config.rules.push(duplicate);
+                }
+                _ => {
+                    for rule in &mut config.rules {
+                        rule.enabled = false;
+                    }
+                }
+            }
+            let expected = config.rules.clone();
+            let mut view = inert_experiment(config, 3);
+            view.finish_configuration(view.config.clone(), true);
+            assert_eq!(view.config.rules, expected);
+            assert!(view.experimental_start.is_none(), "case {case}");
+            assert!(!view.allow_inputs);
+            assert_eq!(view.remaining_attempts(), 3);
+        }
+        let mut config = Config::ability_test();
+        config.rules.push(example_rule(3, ActionKind::Attack));
+        assert!(experimental_rules_ready(&config).is_ok());
     }
     #[test]
     fn examples_validate_and_start_disabled() {
