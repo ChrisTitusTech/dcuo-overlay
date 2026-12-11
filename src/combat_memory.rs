@@ -197,11 +197,17 @@ pub fn capture(
             || entity.is_some_and(|expected| {
                 exact(&mut read, actor + 0x5c, 0x14).map_or(true, |actual| actual != expected)
             })
-            || expected_flags.is_some_and(|expected| {
-                exact(&mut read, actor, 0x56c).map_or(true, |actual| flags(&actual) != expected)
-            })
         {
             return Err("Combat pawn list changed during capture".into());
+        }
+        if let Some(expected) = expected_flags {
+            let actual = exact(&mut read, actor, 0x56c)?;
+            if flags(&actual) != expected {
+                // Combat state can change independently for each actor. Omit
+                // that actor rather than invalidating other stable records.
+                records.retain(|record| record.actor != actor);
+                partial = true;
+            }
         }
     }
     if exact(&mut read, head_address, 8)? != head {
@@ -249,6 +255,19 @@ mod tests {
             .get(address - 0x10000..address - 0x10000 + size)
             .map(|v| v.to_vec())
             .ok_or_else(|| "Unreadable".into())
+    }
+    fn character_fixture(count: usize) -> (Context, Vec<u8>) {
+        let (context, mut bytes) = fixture(count);
+        for i in 0..count {
+            let offset = 0x10000 + i * 0x1000;
+            bytes[offset + 0x5c..offset + 0x64]
+                .copy_from_slice(&(0x15000u64 + i as u64 * 0x1000).to_le_bytes());
+            bytes[offset + 0x68..offset + 0x70].copy_from_slice(&(7u64 + i as u64).to_le_bytes());
+            bytes[offset + 0x5f4..offset + 0x5f8].copy_from_slice(&100f32.to_le_bytes());
+            bytes[offset + 0x5f8..offset + 0x5fc].copy_from_slice(&50f32.to_le_bytes());
+            bytes[offset + 0x568..offset + 0x56c].copy_from_slice(&2u32.to_le_bytes());
+        }
+        (context, bytes)
     }
     #[test]
     fn empty_and_unsupported_list() {
@@ -336,21 +355,100 @@ mod tests {
         assert!(!result.complete);
         assert!(!result.truncated);
         assert_eq!(result.records.len(), 1);
-        assert!(
-            capture(
-                context,
-                |a, s| {
-                    let mut value = read(&bytes, a, s)?;
-                    if a == 0x20000 && s == 0x56c {
-                        value[0x568] ^= 2;
-                    }
-                    Ok(value)
-                },
-                |_| Ok(true)
-            )
-            .is_err()
-        );
+        let result = capture(
+            context,
+            |a, s| {
+                let mut value = read(&bytes, a, s)?;
+                if a == 0x20000 && s == 0x56c {
+                    value[0x568] ^= 2;
+                }
+                Ok(value)
+            },
+            |_| Ok(true),
+        )
+        .unwrap();
+        assert!(!result.complete);
+        assert_eq!(result.records.len(), 1);
+        assert_eq!(result.records[0].actor, 0x21000);
         bytes[0x1005c..0x10064].copy_from_slice(&1u64.to_le_bytes());
         assert!(capture(context, |a, s| read(&bytes, a, s), |_| Ok(true)).is_err());
+    }
+    #[test]
+    fn changed_flags_exclude_only_the_changed_actor() {
+        for changed_actor in [0x20000, 0x21000] {
+            for (offset, bit) in [(0x79, 4), (0x80, 8), (0x562, 0x10), (0x566, 2), (0x568, 2)] {
+                let (context, bytes) = character_fixture(2);
+                let result = capture(
+                    context,
+                    |a, s| {
+                        let mut value = read(&bytes, a, s)?;
+                        if a == changed_actor && s == 0x56c {
+                            value[offset] ^= bit;
+                        }
+                        Ok(value)
+                    },
+                    |_| Ok(true),
+                )
+                .unwrap();
+                assert!(!result.complete);
+                assert!(!result.truncated);
+                assert_eq!(result.visited, 2);
+                assert_eq!(result.records.len(), 1);
+                assert_ne!(result.records[0].actor, changed_actor);
+                assert!(result.records[0].npc);
+                assert_eq!(result.records[0].health, 50.0);
+            }
+        }
+    }
+    #[test]
+    fn identity_membership_and_reproof_read_errors_remain_hard_failures() {
+        for (address, size, offset, previous_reads) in [
+            (0x20000, 0x54, 8, 1),
+            (0x12000, 8, 0, 1),
+            (0x20164, 8, 0, 1),
+            (0x202a8, 8, 0, 1),
+            (0x2005c, 0x14, 0, 0),
+            (0x105c8, 8, 0, 1),
+        ] {
+            let (context, bytes) = character_fixture(2);
+            let mut reads = 0;
+            assert!(
+                capture(
+                    context,
+                    |a, s| {
+                        let mut value = read(&bytes, a, s)?;
+                        if a == address && s == size {
+                            reads += 1;
+                            if reads > previous_reads {
+                                value[offset] ^= 1;
+                            }
+                        }
+                        Ok(value)
+                    },
+                    |_| Ok(true)
+                )
+                .is_err(),
+                "reproof mutation at {address:#x}"
+            );
+        }
+        for partial_read in [false, true] {
+            let (context, bytes) = character_fixture(2);
+            assert!(
+                capture(
+                    context,
+                    |a, s| {
+                        if a == 0x20000 && s == 0x56c {
+                            if partial_read {
+                                return read(&bytes, a, s - 1);
+                            }
+                            return Err("Synthetic reproof read error".into());
+                        }
+                        read(&bytes, a, s)
+                    },
+                    |_| Ok(true)
+                )
+                .is_err()
+            );
+        }
     }
 }

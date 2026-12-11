@@ -64,12 +64,25 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
             return Err("No fresh eligible current hostile target in bounded read-only dispatch check; no inputs sent".into());
         },
-        ["combat", "--pid", pid] => {
+        ["combat", "--pid", pid, options @ ..] => {
+            let samples = match options {
+                [] => 5,
+                ["--samples", value] => value.parse::<usize>()?,
+                _ => return Err("usage: combat --pid PID [--samples 1..240]".into()),
+            };
+            if !(1..=240).contains(&samples) { return Err("Combat sample count outside 1..240".into()); }
             let mut reader = dcuo_companion::native::Reader::new(pid.parse()?)?;
             reader.set_combat_enabled(true);
             let mut successes = 0;
-            for _ in 0..5 {
-                let sample = reader.sample()?;
+            for _ in 0..samples {
+                let sample = match reader.sample() {
+                    Ok(sample) => sample,
+                    Err(error) => {
+                        println!("Combat sample unavailable: {error}");
+                        std::thread::sleep(std::time::Duration::from_millis(250));
+                        continue;
+                    }
+                };
                 println!("{}", sample.combat_status);
                 if let Some(snapshot) = sample.combat {
                     println!("{}", snapshot.player.ability_status);
@@ -83,8 +96,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             player.value.xyz.iter().zip(position.value.xyz).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt()
                         }).min_by(f64::total_cmp);
                     println!("native_hostile={} native_targetable={}", snapshot.entities.iter().filter(|entity| entity.hostile.as_ref().is_some_and(|field| field.value)).count(), snapshot.entities.iter().filter(|entity| entity.targetable.as_ref().is_some_and(|field| field.value)).count());
-                    println!("capture_ms={} current_target_observed={} nearest_npc_game_units={nearest:?}; no game inputs; hostility/context/action contracts unavailable",
+                    println!("capture_ms={} current_target_observed={} nearest_npc_game_units={nearest:?}; no game inputs",
                         snapshot.capture_end.duration_since(snapshot.capture_start).as_millis(), snapshot.player.current_target.is_some());
+                    let evaluation = dcuo_companion::combat::Evaluator::default().evaluate(&dcuo_companion::combat::Config::ability_test(), &snapshot, std::time::Instant::now());
+                    for reason in evaluation.suppressions { println!("rule={:?} blocked={}", reason.rule_id, reason.reason); }
                     successes += 1;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(250));

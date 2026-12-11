@@ -39,6 +39,20 @@ fn object_table_bounds(count: usize, capacity: usize) -> Result<(), String> {
     }
     Ok(())
 }
+fn object_table_capture_change(before: &[u8], after: &[u8]) -> Result<bool, String> {
+    let old_count = u32_at(before, 8)? as usize;
+    let count = u32_at(after, 8)? as usize;
+    let old_capacity = u32_at(before, 12)? as usize;
+    let capacity = u32_at(after, 12)? as usize;
+    object_table_bounds(old_count, old_capacity)?;
+    object_table_bounds(count, capacity)?;
+    if u64_at(before, 0)? != u64_at(after, 0)? || count < old_count || capacity < old_capacity {
+        return Err("Combat object table replaced or shrank".into());
+    }
+    // Existing slots are individually rechecked. Appending unrelated objects
+    // invalidates completeness, not those retained membership proofs.
+    Ok(before != after)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GroundSpawnKind {
@@ -2160,7 +2174,7 @@ impl Reader {
                 None,
             ),
         };
-        let captured = crate::combat_memory::capture(
+        let mut captured = crate::combat_memory::capture(
             crate::combat_memory::Context {
                 world,
                 player: pawn,
@@ -2170,10 +2184,12 @@ impl Reader {
             |address, len| self.read(address, len),
             |class| self.combat_character_schema(class),
         )?;
-        if self.read(self.rva(OBJECTS_RVA)?, 16)? != table
-            || u64_at(&self.read(add(pawn, 0x68)?, 8)?, 0)? != owner_id
-        {
-            return Err("Combat table or player entity changed".into());
+        let changed = object_table_capture_change(&table, &self.read(self.rva(OBJECTS_RVA)?, 16)?)?;
+        if u64_at(&self.read(add(pawn, 0x68)?, 8)?, 0)? != owner_id {
+            return Err("Combat player entity changed".into());
+        }
+        if changed {
+            captured.complete = false;
         }
         let target =
             target.filter(|before| self.combat_target(owner).ok().as_ref() == Some(before));
@@ -2369,12 +2385,10 @@ impl Reader {
                 pid: self.candidate.identity.pid as u32,
                 process_start: self.candidate.identity.start_ticks,
                 build: PROFILE_ID.into(),
-                profile: if actions.is_empty() {
-                    "combat-observe-v1"
-                } else {
-                    COMBAT_ACTION_PROFILE
-                }
-                .into(),
+                // Profile describes this exact-build decoder, not whether an
+                // ability cache entry is currently readable. Missing action
+                // evidence stays unknown and cannot authorize an intent.
+                profile: COMBAT_ACTION_PROFILE.into(),
                 session: 1,
                 world: world as u64,
                 owner: owner_id,
@@ -2704,6 +2718,28 @@ mod tests {
             (u32::MAX, u32::MAX),
         ] {
             assert!(name_table_bounds(count, capacity).is_err());
+        }
+    }
+    #[test]
+    fn object_appends_make_capture_partial_but_replacement_and_shrink_fail() {
+        let header = |pointer: u64, count: u32, capacity: u32| {
+            [
+                pointer.to_le_bytes().as_slice(),
+                &count.to_le_bytes(),
+                &capacity.to_le_bytes(),
+            ]
+            .concat()
+        };
+        let before = header(0x10000, 200_000, 267_762);
+        assert!(!object_table_capture_change(&before, &before).unwrap());
+        assert!(object_table_capture_change(&before, &header(0x10000, 200_001, 267_762)).unwrap());
+        for after in [
+            header(0x20000, 200_001, 267_762),
+            header(0x10000, 199_999, 267_762),
+            header(0x10000, 200_000, 200_000),
+            header(0x10000, 250_001, 500_000),
+        ] {
+            assert!(object_table_capture_change(&before, &after).is_err());
         }
     }
     #[test]
