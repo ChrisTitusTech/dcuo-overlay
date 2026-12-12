@@ -1893,6 +1893,10 @@ fn run(shared: Arc<Shared>) {
                     }
                     let now = Instant::now();
                     timed_out_targets.retain(|_, until| *until > now);
+                    if !budget.cast_ready(now) {
+                        publish(&shared, State::Armed, "Waiting for the 60-second Auto Combat skill interval");
+                        return Ok(());
+                    }
                     let Some(intent) = pending_intent(u, s, &consumed, now)? else {
                         publish(
                             &shared,
@@ -1971,8 +1975,12 @@ fn run(shared: Arc<Shared>) {
                                         != authorization_epoch
                                     || Instant::now() >= intent.expires_at
                                     || backend.validate(&s.binding, shared.experimental).is_err()
-                            })?;
-                        if let Some(reason) = native_action_result(outcome, &mut dispatch_started, &mut budget, "cast") {
+                            });
+                        // Only a guarded reply proves no skill was invoked.
+                        if !matches!(outcome, Ok(crate::native_bridge::NativeActionResult::Guarded(_))) {
+                            budget.cast_finished(Instant::now());
+                        }
+                        if let Some(reason) = native_action_result(outcome?, &mut dispatch_started, &mut budget, "cast") {
                             preflight_after = Some(Instant::now() + Duration::from_millis(300));
                             preflight_sequence = Some(s.sequence);
                             publish(

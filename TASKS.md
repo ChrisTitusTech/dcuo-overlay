@@ -1,5 +1,11 @@
 # Tasks
 
+## Auto Combat skill pacing (2026-12-12)
+
+- [x] Wait at least 60 seconds across all slots after a completed or uncertain
+  cast. Keep the wait across toggles and leave other command timing unchanged.
+- [ ] Verify skill spacing in a live session.
+
 ## Independent Camp (2026-12-12)
 
 - [x] Place Camp below Auto Combat in the dock and standalone Combat panel.

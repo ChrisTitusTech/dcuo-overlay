@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+const CAST_INTERVAL: Duration = Duration::from_secs(60);
 const MOVEMENT_INTERVAL: Duration = Duration::from_millis(16);
 const MIN_INTERVAL: Duration = Duration::from_millis(250);
 const WINDOW: Duration = Duration::from_secs(5);
@@ -14,6 +15,7 @@ pub(crate) struct CommandBudget {
     attempts: VecDeque<Instant>,
     conflict: Option<Instant>,
     movement_after: Option<Instant>,
+    cast_after: Option<Instant>,
 }
 
 impl CommandBudget {
@@ -22,6 +24,16 @@ impl CommandBudget {
             now.checked_duration_since(then)
                 .is_some_and(|age| age >= CONFLICT_BACKOFF)
         })
+    }
+
+    pub(crate) fn cast_ready(&self, now: Instant) -> bool {
+        self.cast_after.is_none_or(|until| now >= until)
+    }
+
+    // One clock for every rule and slot. Measure from the reply so time
+    // spent waiting for the helper cannot shorten the gap between skills.
+    pub(crate) fn cast_finished(&mut self, now: Instant) {
+        self.cast_after = Some(now + CAST_INTERVAL);
     }
 
     pub(crate) fn movement_ready(&self, now: Instant) -> bool {
@@ -93,6 +105,26 @@ mod tests {
         assert!(budget.ready(later));
         budget.charge(later);
         assert!(!budget.ready(later));
+    }
+
+    #[test]
+    fn casts_wait_a_full_minute_without_blocking_other_commands_or_banking_credit() {
+        let start = Instant::now();
+        let mut budget = CommandBudget::default();
+        assert!(budget.cast_ready(start));
+        budget.charge(start);
+        let reply = start + Duration::from_millis(150);
+        budget.cast_finished(reply);
+        let other = start + Duration::from_secs(30);
+        assert!(budget.ready(other));
+        assert!(budget.movement_ready(other));
+        budget.charge(other);
+        let boundary = reply + Duration::from_secs(60);
+        assert!(!budget.cast_ready(boundary - Duration::from_nanos(1)));
+        assert!(budget.cast_ready(boundary));
+        let later = boundary + Duration::from_secs(120);
+        budget.cast_finished(later);
+        assert!(!budget.cast_ready(later + Duration::from_secs(59)));
     }
 
     #[test]
