@@ -1838,6 +1838,15 @@ approximately 40x local matching improvement excludes remote reads, metadata
 checks and decoding; it is not an end-to-end detection-speed claim. Independent
 Codex review found no actionable regressions in the final implementation.
 
+## Character On Duty category filter
+
+Solo, Duo, Group and Raid share the same completion and remaining-point rules.
+The three additional catalogs cover 14 Duo, 30 four-player Group and 18 Raid
+mission entries. Verified 199 distinct IDs, names, rewards and requirements
+against the public ToonData catalog. Shared IDs count once per category summary.
+Coverage remains partial. Headless UI tests exercise category selection and
+preservation of existing filters. Live game validation remains outstanding.
+
 ## Character solo-feat checklist
 
 Solo missions now rank by confirmed incomplete feat points, highest first.

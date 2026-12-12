@@ -43,7 +43,11 @@ and partial coverage shown. Prices come from the read-only client cache; no publ
 Broker API was found. Stack sizes and item variants still need in-game confirmation.
 See [Broker usage and limitations](docs/broker.md).
 
-The Character tab includes a solo On Duty feat checklist. Look up an exact
+On Character, select **Solo**, **Duo**, **Group** (four-player alerts and
+operations), or **Raid** (eight-player content) under On Duty Feats. Solo is
+selected at launch. Switching categories keeps search, faction and Show done
+settings. Shared feats appear under each applicable mission and count once in
+the selected category's summary. Look up an exact
 character name/world to load API completion data, then use Refresh feats when
 needed. With the supported game connected, the tab automatically uses live
 completion for the current in-game character and refreshes about every eight
@@ -63,8 +67,11 @@ and Show done do not change totals. Completed feats are hidden unless Show done 
 checked. Search matches mission names, feat names and requirements. Character
 details and experimental Log remain available.
 
-**Catalog coverage is partial:** 40 missions, 171 documented feat entries and 24
-bundled completion-ID mappings. Live client definitions can resolve additional
+**Catalog coverage is partial.** Solo includes 40 missions and 171 entries with
+24 mapped IDs. The [public feat catalog](https://toondata-census.brandonjoea3.workers.dev/feat-catalog)
+supplies 199 distinct IDs across 14 Duo, 30 Group and 18 Raid mission entries.
+Entry requirements and faction restrictions are unknown where unverified.
+Live client definitions can resolve additional
 entries by an exact trimmed title and reward. Duplicate titles require a unique
 exact mission-requirement match. Unsupported or ambiguous matches remain unknown. Account-only unlocks do not count
 as completed by the current character. Unknown completion remains visible. Nekron's Lair

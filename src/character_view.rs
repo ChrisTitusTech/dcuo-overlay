@@ -1,16 +1,18 @@
-//! Character reference and solo feats; all retrieval remains outside the view.
+//! Character reference and On Duty feats; all retrieval remains outside the view.
 use crate::{
     api::CharacterReference,
     feat_progress::Progress,
-    feats::{Catalog, Completion},
+    feats::{Catalog, Category, Completion},
 };
 use eframe::egui;
+use std::collections::HashSet;
 
 pub struct CharacterView {
     pub show_completed: bool,
     pub search: String,
     /// Saved display selection; empty means all factions, not live identity proof.
     pub faction: String,
+    category: Category,
     catalog: Result<Catalog, String>,
 }
 impl Default for CharacterView {
@@ -19,7 +21,8 @@ impl Default for CharacterView {
             show_completed: false,
             search: String::new(),
             faction: String::new(),
-            catalog: Catalog::bundled(),
+            category: Category::Solo,
+            catalog: Category::Solo.catalog(),
         }
     }
 }
@@ -130,8 +133,17 @@ impl CharacterView {
         ui.add_space(5.0);
         crate::theme::card(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                crate::theme::section_title(ui, "Solo On Duty Feats");
-                ui.add_space(6.0);
+                crate::theme::section_title(ui, "On Duty Feats");
+                for category in Category::ALL {
+                    if ui
+                        .selectable_value(&mut self.category, category, category.label())
+                        .changed()
+                    {
+                        self.catalog = category.catalog();
+                    }
+                }
+            });
+            ui.horizontal_wrapped(|ui| {
                 ui.add(
                     egui::TextEdit::singleline(&mut self.search)
                         .desired_width(170.0)
@@ -162,30 +174,34 @@ impl CharacterView {
                 return refresh;
             }
         };
-        let total_feats: usize = catalog
-            .missions
-            .iter()
-            .map(|mission| mission.feats.len())
-            .sum();
-        let identified_feats = catalog
-            .missions
-            .iter()
-            .flat_map(|mission| &mission.feats)
-            .filter(|feat| {
-                live.map_or_else(
-                    || feat.id.is_some(),
-                    |live| crate::feats::memory_entry(feat, live).is_some(),
-                )
-            })
-            .count();
+        // Shared feats belong under each applicable mission but count once in the summary.
+        let mut seen = HashSet::new();
+        let mut total_feats = 0;
+        let mut identified_feats = 0;
+        for feat in catalog.missions.iter().flat_map(|mission| &mission.feats) {
+            if feat.id.as_deref().is_some_and(|id| !seen.insert(id)) {
+                continue;
+            }
+            total_feats += 1;
+            if live.map_or_else(
+                || feat.id.is_some(),
+                |live| crate::feats::memory_entry(feat, live).is_some(),
+            ) {
+                identified_feats += 1;
+            }
+        }
         ui.small(format!(
             "Catalog incomplete: {} missions, {} documented feats. Completion available for {} feats. Reviewed {}.",
             catalog.missions.len(), total_feats, identified_feats, catalog.reviewed_on
         ));
         let mut counts = [0usize; 3];
         let missions = catalog.sorted_missions(reference, progress, live, Some(&self.faction));
+        seen.clear();
         for row in &missions {
-            for (_, state) in &row.feats {
+            for (feat, state) in &row.feats {
+                if feat.id.as_deref().is_some_and(|id| !seen.insert(id)) {
+                    continue;
+                }
                 counts[match state {
                     Completion::Incomplete => 0,
                     Completion::Completed => 1,
@@ -203,7 +219,7 @@ impl CharacterView {
             ui.weak(format!("{} unknown", counts[2]));
         });
         egui::ScrollArea::vertical()
-            .id_salt("character-solo-feats")
+            .id_salt(("character-feats", self.category))
             .show(ui, |ui| {
                 let mut count = 0;
                 let query = self.search.trim().to_lowercase();
@@ -219,7 +235,7 @@ impl CharacterView {
                         continue;
                     }
                     count += 1;
-                    ui.push_id(&mission.key, |ui| {
+                    ui.push_id((self.category, &mission.key), |ui| {
                         let entry = match (mission.min_cr, mission.min_level) {
                             (Some(cr), Some(level)) => {
                                 format!("Normal minimum CR {cr}; minimum level {level}")
@@ -322,12 +338,82 @@ mod tests {
         assert!(text.contains("saved filter selection"));
     }
     #[test]
+    fn switching_categories_replaces_missions_and_preserves_filters() {
+        let mut view = CharacterView {
+            show_completed: true,
+            faction: "Hero".into(),
+            search: "test".into(),
+            ..Default::default()
+        };
+        let context = egui::Context::default();
+        let render = |view: &mut CharacterView, events| {
+            let mut output = context.run_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    view.ui(ui, None, None, "Offline", None);
+                },
+            );
+            output.textures_delta.clear();
+            output
+        };
+        for category in [
+            Category::Duo,
+            Category::Group,
+            Category::Raid,
+            Category::Solo,
+        ] {
+            let output = render(&mut view, vec![]);
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == category.label() => {
+                        Some(text.pos + text.galley.size() / 2.0)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            for pressed in [true, false] {
+                let _ = render(
+                    &mut view,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+            }
+            assert_eq!(view.category, category);
+            let expected = category.catalog().unwrap();
+            let keys = |catalog: &Catalog| {
+                catalog
+                    .missions
+                    .iter()
+                    .map(|m| m.key.clone())
+                    .collect::<Vec<_>>()
+            };
+            assert_eq!(keys(view.catalog.as_ref().unwrap()), keys(&expected));
+            assert_eq!(view.search, "test");
+            assert_eq!(view.faction, "Hero");
+            assert!(view.show_completed);
+        }
+    }
+
+    #[test]
     fn live_source_is_explicit_and_completed_rows_are_hidden() {
         let catalog = Catalog::parse(r#"{"reviewed_on":"2026-10-16","sources":["https://example.com"],"missions":[{"key":"solo","name":"Synthetic Solo","min_cr":null,"min_level":30,"source":"https://example.com","coverage":"Partial","feats":[{"key":"f","id":null,"name":"Synthetic Feat","points":10,"requirement":"Finish","alignment":null,"source":"https://example.com"}]}]}"#).unwrap();
         let mut view = CharacterView {
             show_completed: false,
             search: String::new(),
             faction: String::new(),
+            category: Category::Solo,
             catalog: Ok(catalog),
         };
         let live = crate::feat_memory::Snapshot {
@@ -371,6 +457,7 @@ mod tests {
             show_completed: false,
             search: "uncatalogued".into(),
             faction: String::new(),
+            category: Category::Solo,
             catalog: Ok(catalog),
         };
         let mut output = egui::Context::default().run_ui(egui::RawInput::default(), |ui| {

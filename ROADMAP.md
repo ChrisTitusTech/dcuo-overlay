@@ -454,9 +454,9 @@ follow the player after successful loads, while ignoring obsolete loader results
 Exo-material refinement: validate the user-confirmed node's owned crafting effect,
 add guarded discovery and cache regressions, and verify its map marker live.
 
-### Character solo-feat follow-up
+### Character On Duty feat follow-up
 
-Rank Character missions by remaining feat points, with default hiding
+Rank missions within Solo, Duo, Group and Raid by remaining feat points, with default hiding
 of completed entries, source-linked catalog coverage and character-bound Census
 completion reads. Lead owns application wiring, lifecycle, integration and checks;
 solo_feat_catalog owns sourced catalog; feat_api_research owns bounded completion

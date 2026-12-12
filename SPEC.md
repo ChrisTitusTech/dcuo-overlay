@@ -790,9 +790,13 @@ FXSM103 definition/package. Validate reflected component links, asset identity,
 bounded membership and read stability. The generic effect definition alone stays
 excluded; missing or ambiguous evidence does not become an exo marker.
 
-## Character solo-feat checklist
+## Character On Duty feat checklist
 
-Rank solo On Duty missions by remaining feat points descending. Sum known rewards
+Select one category at a time: Solo (default), Duo, Group (four-player) or
+Raid (eight-player). Scope the catalog, counts and mission list to that category.
+Preserve search, faction and Show done across switches. Count a shared feat ID
+once per summary and include it in every applicable mission.
+Rank missions by remaining feat points descending. Sum known rewards
 for confirmed incomplete feats after faction and eligibility filtering, before
 search or Show done. Unknown totals sort last. Break ties by Normal entry CR
 (level-30 entries first), then name. Show each mission total, feat reward and

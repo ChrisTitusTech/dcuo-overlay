@@ -1,4 +1,4 @@
-//! Bounded, sourced solo feat catalog and character-bound completion display.
+//! Bounded, sourced On Duty feat catalog and character-bound completion display.
 use crate::{api::CharacterReference, feat_progress::Progress};
 use serde::Deserialize;
 use std::collections::HashSet;
@@ -111,10 +111,37 @@ pub fn memory_entry<'a>(
     }
 }
 
-impl Catalog {
-    pub fn bundled() -> Result<Self, String> {
-        Self::parse(include_str!("../assets/solo-feats.json"))
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum Category {
+    Solo,
+    Duo,
+    Group,
+    Raid,
+}
+
+impl Category {
+    pub const ALL: [Self; 4] = [Self::Solo, Self::Duo, Self::Group, Self::Raid];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Solo => "Solo",
+            Self::Duo => "Duo",
+            Self::Group => "Group",
+            Self::Raid => "Raid",
+        }
     }
+
+    pub fn catalog(self) -> Result<Catalog, String> {
+        Catalog::parse(match self {
+            Self::Solo => include_str!("../assets/solo-feats.json"),
+            Self::Duo => include_str!("../assets/duo-feats.json"),
+            Self::Group => include_str!("../assets/group-feats.json"),
+            Self::Raid => include_str!("../assets/raid-feats.json"),
+        })
+    }
+}
+
+impl Catalog {
     pub fn parse(json: &str) -> Result<Self, String> {
         if json.len() > 2 * 1024 * 1024 {
             return Err("Feat catalog exceeds its size limit.".into());
@@ -141,7 +168,7 @@ impl Catalog {
                 || mission.min_level.is_some_and(|n| !(1..=30).contains(&n))
                 || mission.feats.len() > 256
             {
-                return Err("Invalid solo mission catalog entry.".into());
+                return Err("Invalid mission catalog entry.".into());
             }
             total += mission.feats.len();
             if total > 8192 {
@@ -165,7 +192,7 @@ impl Catalog {
                     })
                     || feat.alignment.as_deref().is_some_and(|s| !text(s, 64))
                 {
-                    return Err("Invalid solo feat catalog entry.".into());
+                    return Err("Invalid feat catalog entry.".into());
                 }
             }
         }
@@ -716,7 +743,21 @@ mod tests {
         assert!(Catalog::parse(&value.to_string()).is_err());
     }
     #[test]
-    fn bundled_catalog_validates() {
-        Catalog::bundled().unwrap();
+    fn bundled_catalogs_have_distinct_mission_feats() {
+        for category in Category::ALL {
+            let catalog = category.catalog().unwrap();
+            assert!(
+                catalog
+                    .missions
+                    .iter()
+                    .any(|mission| !mission.feats.is_empty())
+            );
+            for mission in catalog.missions {
+                let mut ids = HashSet::new();
+                for id in mission.feats.iter().filter_map(|feat| feat.id.as_deref()) {
+                    assert!(ids.insert(id), "Duplicate feat ID {id} in {}", mission.name);
+                }
+            }
+        }
     }
 }
