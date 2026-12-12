@@ -377,6 +377,7 @@ fn is_transient_wait_status(status: &Status) -> bool {
                 | "Waiting for a ready ability and hostile NPC in range"
                 | "Waiting for ability readiness and target eligibility"
                 | "Waiting for an observed empty target slot; automatic selection inhibited"
+                | "Skipping timed-out target; waiting for another target"
         )
 }
 fn describe_target(snapshot: &Snapshot, target: Option<crate::combat::EntityKey>) -> String {
@@ -678,6 +679,8 @@ fn armed_context_with_gap<'a>(
     Ok(Some(snapshot))
 }
 
+const TARGET_TIMEOUT_BLACKLIST: Duration = Duration::from_secs(25);
+
 #[derive(Clone, Copy)]
 enum ConfirmationKind {
     Target(crate::combat::EntityKey),
@@ -685,6 +688,7 @@ enum ConfirmationKind {
 }
 struct Confirmation {
     kind: ConfirmationKind,
+    target: Option<crate::combat::EntityKey>,
     binding: Binding,
     sequence: u64,
     sent: Instant,
@@ -698,13 +702,28 @@ enum ConfirmationProgress {
 }
 impl Confirmation {
     fn new(snapshot: &Snapshot, kind: ConfirmationKind, sent: Instant) -> Self {
+        let target = match kind {
+            ConfirmationKind::Target(key) => Some(key),
+            ConfirmationKind::Cooldown(_) => None,
+        };
         Self {
             kind,
+            target,
             binding: snapshot.binding.clone(),
             sequence: snapshot.sequence,
             sent,
             deadline: sent + Duration::from_secs(2),
         }
+    }
+    fn new_cooldown(
+        snapshot: &Snapshot,
+        slot: u8,
+        target: Option<crate::combat::EntityKey>,
+        sent: Instant,
+    ) -> Self {
+        let mut confirmation = Self::new(snapshot, ConfirmationKind::Cooldown(slot), sent);
+        confirmation.target = target;
+        confirmation
     }
     fn check_deadline(&self, now: Instant) -> Result<(), String> {
         if self.requires_hold() && now >= self.deadline {
@@ -892,6 +911,7 @@ fn run(shared: Arc<Shared>) {
     let mut next_activity: Option<Instant> = None;
     let mut preflight_after: Option<Instant> = None;
     let mut preflight_sequence: Option<u64> = None;
+    let mut timed_out_targets: BTreeMap<crate::combat::EntityKey, Instant> = BTreeMap::new();
     let mut deliberate_request = false;
     let mut arm_generation = cancellation_generation();
     let mut active_arm_epoch = shared.arm_epoch.load(Ordering::Acquire);
@@ -933,6 +953,7 @@ fn run(shared: Arc<Shared>) {
             preflight_sequence = None;
             if stop {
                 next_activity = None;
+                timed_out_targets.clear();
             }
             deliberate_request = false;
             armed = false;
@@ -988,6 +1009,9 @@ fn run(shared: Arc<Shared>) {
                 if armed || binding.is_some() {
                     pending_arm = None;
                     deliberate_request = false;
+                }
+                if binding != next_binding {
+                    timed_out_targets.clear();
                 }
                 pending = None;
                 preflight_after = None;
@@ -1484,14 +1508,19 @@ fn run(shared: Arc<Shared>) {
                     preflight_after = None;
                     preflight_sequence = None;
                     if u.config.auto_target && s.player.current_target.is_none() {
-                        if observed(&s.player.target_state, &u.config, s, Instant::now()) != Some(&None) {
+                        let now = Instant::now();
+                        timed_out_targets.retain(|_, until| *until > now);
+                        if observed(&s.player.target_state, &u.config, s, now) != Some(&None) {
                             publish(&shared, State::Armed, "Waiting for an observed empty target slot; automatic selection inhibited");
                             return Ok(());
                         }
                         let epoch = shared.authorization_epoch.load(Ordering::Acquire);
-                        if let Some(candidate) =
-                            crate::combat_targeting::candidate(&u.config, s, Instant::now())?
-                        {
+                        if let Some(candidate) = crate::combat_targeting::candidate_excluding(
+                            &u.config,
+                            s,
+                            now,
+                            &timed_out_targets,
+                        )? {
                             let mailbox =
                                 shared.mailbox.lock().map_err(|_| "Input mailbox fault")?;
                             if mailbox.stop || mailbox.pause || mailbox.shutdown {
@@ -1502,10 +1531,11 @@ fn run(shared: Arc<Shared>) {
                                     .snapshot
                                     .as_ref()
                                     .ok_or("Selection observation unavailable")?;
-                                let next = crate::combat_targeting::candidate(
+                                let next = crate::combat_targeting::candidate_excluding(
                                     &latest.config,
                                     snapshot,
                                     Instant::now(),
+                                    &timed_out_targets,
                                 )?
                                 .ok_or("Target selection superseded")?;
                                 if latest.config != u.config
@@ -1588,7 +1618,9 @@ fn run(shared: Arc<Shared>) {
                         }
                         return Ok(());
                     }
-                    let Some(intent) = pending_intent(u, s, &consumed, Instant::now())? else {
+                    let now = Instant::now();
+                    timed_out_targets.retain(|_, until| *until > now);
+                    let Some(intent) = pending_intent(u, s, &consumed, now)? else {
                         publish(
                             &shared,
                             State::Armed,
@@ -1596,6 +1628,17 @@ fn run(shared: Arc<Shared>) {
                         );
                         return Ok(());
                     };
+                    if intent
+                        .target
+                        .is_some_and(|key| timed_out_targets.get(&key).is_some_and(|until| now < *until))
+                    {
+                        publish(
+                            &shared,
+                            State::Armed,
+                            "Skipping timed-out target; waiting for another target",
+                        );
+                        return Ok(());
+                    }
                     if consumed
                         .get(&intent.rule_id)
                         .is_none_or(|seq| intent.sequence > *seq)
@@ -1668,9 +1711,10 @@ fn run(shared: Arc<Shared>) {
                         let ActionKind::Ability(slot) = intent.action.kind else {
                             return Err("Only ability cooldown confirmation is supported".into());
                         };
-                        pending = Some(Confirmation::new(
+                        pending = Some(Confirmation::new_cooldown(
                             s,
-                            ConfirmationKind::Cooldown(slot),
+                            slot,
+                            intent.target,
                             Instant::now(),
                         ));
                         publish(
@@ -1682,6 +1726,22 @@ fn run(shared: Arc<Shared>) {
                     Ok(())
                 });
             if let Err(e) = valid {
+                let now = Instant::now();
+                if let Some(confirmation) = &pending
+                    && confirmation.requires_hold()
+                    && now >= confirmation.deadline
+                    && let Some(key) = confirmation.target
+                {
+                    timed_out_targets.insert(key, now + TARGET_TIMEOUT_BLACKLIST);
+                    crate::combat_log::record(
+                        "target",
+                        format!(
+                            "blacklist #{} for {}s after cooldown timeout",
+                            key.object_index,
+                            TARGET_TIMEOUT_BLACKLIST.as_secs()
+                        ),
+                    );
+                }
                 if shared.experimental {
                     preserve_retired_host(
                         &mut retired_host,

@@ -3,6 +3,7 @@ use crate::combat::{
     ActionKind, Classification, Config, EntityKey, Intent, Predicate, Primitive, Snapshot,
     base_valid, field,
 };
+use std::collections::BTreeMap;
 use std::time::{Duration, Instant};
 
 /// Propose one NPC for native selection. Existing targets always take precedence.
@@ -11,6 +12,17 @@ pub fn candidate(
     config: &Config,
     snapshot: &Snapshot,
     now: Instant,
+) -> Result<Option<Intent>, String> {
+    candidate_excluding(config, snapshot, now, &BTreeMap::new())
+}
+
+/// Like [`candidate`], but skips any entity present in `excluded` whose expiry
+/// is still in the future relative to `now`.
+pub fn candidate_excluding(
+    config: &Config,
+    snapshot: &Snapshot,
+    now: Instant,
+    excluded: &BTreeMap<EntityKey, Instant>,
 ) -> Result<Option<Intent>, String> {
     if !config.enabled || !config.auto_target {
         return Ok(None);
@@ -73,6 +85,9 @@ pub fn candidate(
             continue;
         }
         for entity in &snapshot.entities {
+            if excluded.get(&entity.key).is_some_and(|until| now < *until) {
+                continue;
+            }
             let fresh_true = |value| field(config, snapshot, value, now).ok() == Some(&true);
             if entity.world != snapshot.binding.world
                 || !fresh_true(&entity.npc)
@@ -348,6 +363,37 @@ mod tests {
         assert_eq!(
             candidate(&config, &snapshot, now).unwrap().unwrap().target,
             Some(snapshot.entities[1].key)
+        );
+    }
+    #[test]
+    fn excluded_targets_are_skipped_until_expiry() {
+        let now = Instant::now();
+        let (config, mut snapshot) = fixture(now);
+        let first = snapshot.entities[0].key;
+        let mut second = snapshot.entities[0].clone();
+        second.key.object_index = 2;
+        second.key.object_id = 2;
+        second.position.as_mut().unwrap().value.xyz[0] = 200.;
+        snapshot.entities.push(second.clone());
+
+        let mut excluded = BTreeMap::new();
+        excluded.insert(first, now + Duration::from_secs(25));
+        assert_eq!(
+            candidate_excluding(&config, &snapshot, now, &excluded)
+                .unwrap()
+                .unwrap()
+                .target,
+            Some(second.key)
+        );
+
+        // Once expired, the nearer target becomes eligible again.
+        excluded.insert(first, now);
+        assert_eq!(
+            candidate_excluding(&config, &snapshot, now, &excluded)
+                .unwrap()
+                .unwrap()
+                .target,
+            Some(first)
         );
     }
 }
