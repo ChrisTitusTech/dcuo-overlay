@@ -483,7 +483,9 @@ fn recover(
     module: &Module,
     frames: &[u64],
 ) -> Result<Response, String> {
-    if page.allow_casts.load(Ordering::Acquire) & ALLOW_CASTS == 0
+    // Recovery only observes quiescence. A restricted activity session
+    // must also prove retirement without acquiring cast permission.
+    if page.allow_casts.load(Ordering::Acquire) & (ALLOW_CASTS | ALLOW_ACTIVITY) == 0
         || (page.mode != MODE_FIXTURE
             && (page.mode != MODE_GAME
                 || page.allow_casts.load(Ordering::Acquire) & ALLOW_EXPERIMENTAL_PAIR == 0))

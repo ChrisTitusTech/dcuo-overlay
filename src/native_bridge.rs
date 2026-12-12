@@ -39,6 +39,7 @@ pub struct Client {
     sequence: u64,
     clock: (u64, Instant),
     experimental: bool,
+    activity_only: bool,
     permissions_revoked: bool,
 }
 fn packet(reader: &mut impl BufRead) -> Result<Option<wire::Reply>, String> {
@@ -95,6 +96,7 @@ fn command(
     dll: &Path,
     targeting: bool,
     experimental: bool,
+    activity_only: bool,
 ) -> Result<(Command, u64), String> {
     let pid = i32::try_from(binding.pid).map_err(|_| "Invalid game PID")?;
     let candidate = crate::process::candidate(pid).map_err(|e| e.to_string())?;
@@ -195,21 +197,13 @@ fn command(
     command
         .arg(host)
         .args(["--dll", &windows_dll, "--xid", &xid.to_string()]);
-    if crate::native_game::PAIR_LIFETIME_PROVEN {
-        command.arg("--enable-casts");
-    }
-    if targeting {
-        command.arg("--enable-targeting");
-    }
-    if experimental {
-        command.args([
-            "--enable-casts",
-            "--experimental-ability-pair",
-            "--allow-background",
-            "--enable-activity",
-            "--enable-movement",
-        ]);
-    }
+    configure_permissions(
+        &mut command,
+        targeting,
+        experimental,
+        activity_only,
+        crate::native_game::PAIR_LIFETIME_PROVEN,
+    );
     Ok((command, xid))
 }
 #[cfg(target_os = "linux")]
@@ -270,6 +264,7 @@ fn command(
     dll: &Path,
     targeting: bool,
     experimental: bool,
+    activity_only: bool,
 ) -> Result<(Command, u64), String> {
     let mut command = Command::new(host);
     command.args([
@@ -278,7 +273,31 @@ fn command(
         "--pid",
         &binding.pid.to_string(),
     ]);
-    if crate::native_game::PAIR_LIFETIME_PROVEN {
+    configure_permissions(
+        &mut command,
+        targeting,
+        experimental,
+        activity_only,
+        crate::native_game::PAIR_LIFETIME_PROVEN,
+    );
+    Ok((command, 0))
+}
+fn configure_permissions(
+    command: &mut Command,
+    targeting: bool,
+    experimental: bool,
+    activity_only: bool,
+    lifetime_proven: bool,
+) {
+    if activity_only {
+        command.args([
+            "--experimental-ability-pair",
+            "--allow-background",
+            "--enable-activity",
+        ]);
+        return;
+    }
+    if lifetime_proven {
         command.arg("--enable-casts");
     }
     if targeting {
@@ -293,35 +312,42 @@ fn command(
             "--enable-movement",
         ]);
     }
-    Ok((command, 0))
 }
 impl Client {
     pub fn connect(
         binding: &combat::Binding,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
-        Self::connect_mode(binding, false, false, cancelled)
+        Self::connect_mode(binding, false, false, false, cancelled)
     }
     pub fn connect_targeting(
         binding: &combat::Binding,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
-        Self::connect_mode(binding, true, false, cancelled)
+        Self::connect_mode(binding, true, false, false, cancelled)
     }
     pub(crate) fn connect_experimental(
         binding: &combat::Binding,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
-        Self::connect_mode(binding, true, true, cancelled)
+        Self::connect_mode(binding, true, true, false, cancelled)
+    }
+    pub(crate) fn connect_activity(
+        binding: &combat::Binding,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, String> {
+        Self::connect_mode(binding, false, true, true, cancelled)
     }
     fn connect_mode(
         binding: &combat::Binding,
         targeting: bool,
         experimental: bool,
+        activity_only: bool,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
         let (host, dll) = helper_paths()?;
-        let (mut command, xid) = command(binding, &host, &dll, targeting, experimental)?;
+        let (mut command, xid) =
+            command(binding, &host, &dll, targeting, experimental, activity_only)?;
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -424,6 +450,7 @@ impl Client {
                     sequence: 0,
                     clock: (tick, Instant::now()),
                     experimental,
+                    activity_only,
                     permissions_revoked: false,
                 };
                 client.observe_ready(&mut cancelled)?;
@@ -676,7 +703,7 @@ impl Client {
         arrival_radius: f32,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
-        if !self.experimental || cancelled() {
+        if self.activity_only || !self.experimental || cancelled() {
             return Ok(NativeActionResult::Guarded(
                 "Native movement is not enabled or was cancelled".into(),
             ));
@@ -743,6 +770,11 @@ impl Client {
         checking: bool,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
+        if self.activity_only {
+            return Ok(NativeActionResult::Guarded(
+                "Activity-only native session rejects combat actions".into(),
+            ));
+        }
         let command = (|| {
             let target = intent
                 .target
@@ -828,6 +860,23 @@ impl Drop for Client {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn activity_only_never_grants_combat_even_with_lifetime_proof() {
+        for lifetime in [false, true] {
+            let mut command = super::Command::new("unused");
+            super::configure_permissions(&mut command, true, true, true, lifetime);
+            let args: Vec<_> = command.get_args().collect();
+            assert_eq!(
+                args,
+                [
+                    "--experimental-ability-pair",
+                    "--allow-background",
+                    "--enable-activity"
+                ]
+            );
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn late_action_ack_is_drained_after_stop_without_replaying() {
@@ -902,6 +951,7 @@ for line in sys.stdin:
             sequence: 0,
             clock: (1000, Instant::now()),
             experimental: true,
+            activity_only: false,
             permissions_revoked: false,
         };
         let action = wire::Command::Activity {

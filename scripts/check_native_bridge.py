@@ -14,6 +14,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
+PROTOCOL_VERSION = 7
 BIN = ROOT / "target/x86_64-pc-windows-gnu/debug"
 
 
@@ -31,7 +32,7 @@ def line(process, timeout=10):
 
 
 def request(host, sequence, command, **fields):
-    payload = dict(version=6, sequence=sequence, command=dict(op=command, **fields))
+    payload = dict(version=PROTOCOL_VERSION, sequence=sequence, command=dict(op=command, **fields))
     host.stdin.write((json.dumps(payload) + "\n").encode())
     host.stdin.flush()
     response = line(host)
@@ -152,7 +153,7 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
                 # absolute deadline rather than restarting it on each deferral.
                 deadline = observed["tick"] + 450
                 time.sleep(0.20)
-                payload = dict(version=6, sequence=2,
+                payload = dict(version=PROTOCOL_VERSION, sequence=2,
                                command=dict(op=operation, cast=cast(2, deadline, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
@@ -172,11 +173,11 @@ def run_case(env, wine, nested=False, enable=True, expire=False,
             elif nested:
                 # Keep the request pending at an unsafe boundary, then cancel
                 # before any callback is permitted to dispatch it.
-                payload = dict(version=6, sequence=2, command=dict(op=operation, cast=cast(2, observed["tick"] + 400, auto_target=select)))
+                payload = dict(version=PROTOCOL_VERSION, sequence=2, command=dict(op=operation, cast=cast(2, observed["tick"] + 400, auto_target=select)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
                 time.sleep(0.05)
-                host.stdin.write((json.dumps(dict(version=6, sequence=3, command=dict(op="stop"))) + "\n").encode())
+                host.stdin.write((json.dumps(dict(version=PROTOCOL_VERSION, sequence=3, command=dict(op="stop"))) + "\n").encode())
                 host.stdin.flush()
                 replies = [line(host), line(host)]
                 assert {r["sequence"] for r in replies} == {2, 3}, replies
@@ -330,7 +331,7 @@ def run_activity_case(env, wine, enable=True, background=False,
                 deadline = observed["tick"] + 450
                 if expire:
                     time.sleep(0.20)
-                payload = dict(version=6, sequence=2,
+                payload = dict(version=PROTOCOL_VERSION, sequence=2,
                                command=dict(op="activity", activity=activity(deadline)))
                 host.stdin.write((json.dumps(payload) + "\n").encode())
                 host.stdin.flush()
@@ -348,7 +349,7 @@ def run_activity_case(env, wine, enable=True, background=False,
                     sequence = 3
                 else:
                     time.sleep(0.05)
-                    host.stdin.write((json.dumps(dict(version=6, sequence=3,
+                    host.stdin.write((json.dumps(dict(version=PROTOCOL_VERSION, sequence=3,
                                      command=dict(op="stop"))) + "\n").encode())
                     host.stdin.flush()
                     replies = [line(host), line(host)]
@@ -437,7 +438,7 @@ def recovery(tick, retired):
                 context=activity(tick)["context"])
 
 
-def run_recovery_case(env, wine):
+def run_recovery_case(env, wine, activity_only=False):
     """A new host proves retirement and quiescence without original events."""
     fixture = old = host = None
     with tempfile.TemporaryFile(mode="w+") as errors:
@@ -457,6 +458,8 @@ def run_recovery_case(env, wine):
             retired = old_hello["host"]
             assert retired["process_id"] and retired["created"], old_hello
             request(old, 1, "observe")
+            if activity_only:
+                args[-1] = "--enable-activity"
             host = subprocess.Popen(args, env=env, stdin=subprocess.PIPE,
                                     stdout=subprocess.PIPE, stderr=errors, bufsize=0)
             hello = line(host)
@@ -491,13 +494,15 @@ def run_recovery_case(env, wine):
             for sequence, slot in [(8, 2), (9, 3)]:
                 observed = request(host, sequence, "cast",
                                    cast=cast(slot, observed["tick"] + 400))
-                assert observed["outcome"] == "events_dispatched", observed
+                expected = "rejected" if activity_only else "events_dispatched"
+                assert observed["outcome"] == expected, observed
             stopped = request(host, 10, "stop")
             blocked = request(host, 11, "recover",
                               recovery=recovery(stopped["tick"] + 400, retired))
             assert blocked["outcome"] == "guarded", blocked
             observed = request(host, 12, "observe")
-            assert "down=2 up=2" in observed["reason"], observed
+            casts = 0 if activity_only else 2
+            assert f"down={casts} up={casts}" in observed["reason"], observed
             assert "target_selections=0" in observed["reason"], observed
             assert "activity=0" in observed["reason"], observed
             request(host, 13, "shutdown")
@@ -505,10 +510,10 @@ def run_recovery_case(env, wine):
             assert host.returncode == 0
             final = line(fixture, 12)
             fixture.wait(timeout=3)
-            assert final["down"] == final["up"] == 2, final
+            assert final["down"] == final["up"] == casts, final
             assert final["target_selections"] == final["activity"] == 0, final
             assert fixture.returncode == 0
-            print("passed recovery: alive/blocked guards, retirement, read-only proof, replay, casts, Stop", flush=True)
+            print(f"passed recovery: activity_only={activity_only}, alive/blocked guards, retirement, read-only proof, replay, casts, Stop", flush=True)
         except Exception:
             errors.seek(0)
             print(errors.read()[-8000:], flush=True)
@@ -532,6 +537,7 @@ def main():
                        stderr=subprocess.DEVNULL, check=True, timeout=45)
         try:
             run_recovery_case(env, wine)
+            run_recovery_case(env, wine, activity_only=True)
             run_case(env, wine)
             run_case(env, wine, nested=True)
             run_case(env, wine, nested=True, expire=True)

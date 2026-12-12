@@ -159,6 +159,17 @@ mod windows {
         movement: bool,
     }
     impl Options {
+        fn restricted_activity(&self) -> bool {
+            super::restricted_activity_mode(
+                self.fixture,
+                self.casts,
+                self.targeting,
+                self.experimental,
+                self.background,
+                self.activity,
+                self.movement,
+            )
+        }
         fn parse() -> Result<Self, String> {
             let mut options = Self {
                 dll: PathBuf::new(),
@@ -197,7 +208,7 @@ mod windows {
                 || options.pid.is_some() == options.xid.is_some()
                 || options.pid == Some(0)
                 || options.xid == Some(0)
-                || (options.experimental && !options.casts)
+                || (options.experimental && !options.casts && !options.restricted_activity())
                 || (options.background && (!options.fixture && !options.experimental))
                 || (options.background
                     && !options.casts
@@ -469,7 +480,7 @@ mod windows {
         });
         let mode = if options.fixture {
             MODE_FIXTURE
-        } else if options.casts || options.targeting {
+        } else if options.casts || options.targeting || options.restricted_activity() {
             MODE_GAME
         } else {
             MODE_OBSERVE
@@ -594,7 +605,7 @@ mod windows {
                     selected.tid,
                     selected.hwnd as usize,
                     selected.xid,
-                    mapping.page().allow_casts.load(Ordering::Acquire) != 0
+                    mapping.page().allow_casts.load(Ordering::Acquire) & ALLOW_CASTS != 0
                 ),
             ),
         )?;
@@ -726,9 +737,36 @@ mod windows {
     }
 }
 
+// Experimental permission without casts is accepted only for this complete,
+// restricted game activity mode. Older hosts reject that option combination.
+#[cfg(any(windows, test))]
+fn restricted_activity_mode(
+    fixture: bool,
+    casts: bool,
+    targeting: bool,
+    experimental: bool,
+    background: bool,
+    activity: bool,
+    movement: bool,
+) -> bool {
+    !fixture && !casts && !targeting && experimental && background && activity && !movement
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn activity_only_requires_exact_restricted_permissions() {
+        let expected = [false, false, false, true, true, true, false];
+        let accepts =
+            |p: [bool; 7]| restricted_activity_mode(p[0], p[1], p[2], p[3], p[4], p[5], p[6]);
+        assert!(accepts(expected));
+        for index in 0..expected.len() {
+            let mut changed = expected;
+            changed[index] = !changed[index];
+            assert!(!accepts(changed), "changed permission {index}");
+        }
+    }
     #[test]
     fn bounded_lines_recover_after_oversize_and_preserve_final_packet() {
         let mut bytes = vec![b'x'; MAX_PACKET + 1];
