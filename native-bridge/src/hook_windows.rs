@@ -230,6 +230,7 @@ fn process_request(
         Command::Cast { .. }
             | Command::SelectTarget { .. }
             | Command::Activity { .. }
+            | Command::MoveStep { .. }
             | Command::Recover { .. }
     );
     // Validate deadlines only after excluding replays. A fresh request which

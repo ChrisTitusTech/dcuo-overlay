@@ -173,12 +173,12 @@ fn bindings<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
     let (data, count) = array(&bytes, 512)?;
     let mut left_x = None;
     let mut left_y = None;
-    let expect_x: Vec<u8> = "Axis aStrafe Speed=1.0 DeadZone=0.0"
+    let expect_x: Vec<u8> = "Axis keyStrafe Speed=+1.0 | OnRelease ClearKeyboardMovement"
         .encode_utf16()
         .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
         .collect();
-    let expect_y: Vec<u8> = "Axis aBaseY Speed=1.0 DeadZone=0.0"
+    let expect_y: Vec<u8> = "Axis keyBaseY Speed=1.0 | OnRelease ClearKeyboardMovement"
         .encode_utf16()
         .chain(std::iter::once(0))
         .flat_map(u16::to_le_bytes)
@@ -187,10 +187,10 @@ fn bindings<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
     for index in 0..count {
         let row = r.guard.watch(add(data, index * 28)?, 28)?;
         let name = r.name(word(&row, 0))?;
-        let (slot, expected_idx, expected_cmd) = if name == "XBOXTYPES_LEFTX" {
-            (&mut left_x, 21933u32, &expect_x)
-        } else if name == "XBOXTYPES_LEFTY" {
-            (&mut left_y, 21934u32, &expect_y)
+        let (slot, expected_idx, expected_cmd) = if name == "GBA_ARROWSTRAFERIGHT" {
+            (&mut left_x, 26919u32, &expect_x)
+        } else if name == "GBA_ARROWMOVEFORWARD" {
+            (&mut left_y, 26917u32, &expect_y)
         } else {
             continue;
         };
@@ -294,8 +294,9 @@ pub fn prepare(
         return Err("Native movement axis delegate is bound".into());
     }
     let cinematic = word(&r.guard.watch(add(controller, 0x4c0)?, 4)?, 0);
-    let locks = word(&r.guard.watch(add(controller, 0x56c)?, 4)?, 0);
+    let locks = word(&r.guard.watch(add(pawn, 0x564)?, 4)?, 0);
     if cinematic & (0x20000 | 0x04000000) != 0
+        || word(&r.guard.watch(add(pawn, 0x720)?, 4)?, 0) != 0
         || locks & (0x4000 | 0x10000 | 0x20000 | 0x80000 | 0x800000 | 0x2000000 | 0x4000000) != 0
     {
         return Err("Native movement gameplay locked".into());

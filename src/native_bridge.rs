@@ -659,7 +659,6 @@ impl Client {
         binding: &combat::Binding,
         target: [f32; 3],
         arrival_radius: f32,
-        source_expires_at: Instant,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
         if !self.experimental || cancelled() {
@@ -668,12 +667,7 @@ impl Client {
             ));
         }
         let now = Instant::now();
-        let expires_at = source_expires_at.min(now + Duration::from_millis(200));
-        if expires_at <= now {
-            return Ok(NativeActionResult::Guarded(
-                "Native movement observation expired".into(),
-            ));
-        }
+        let expires_at = now + Duration::from_millis(350);
         let Some(deadline_tick) = self
             .clock
             .0

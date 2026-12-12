@@ -1616,15 +1616,15 @@ fn run(shared: Arc<Shared>) {
                                     if next_move_step.is_some_and(|until| Instant::now() < until) {
                                         return Ok(());
                                     }
-                                    let move_deadline = s.expires_at.min(
-                                        s.capture_start
-                                            + Duration::from_millis(u.config.freshness_ms),
-                                    );
+                                    let move_deadline = Instant::now() + Duration::from_millis(350);
                                     let epoch =
                                         shared.authorization_epoch.load(Ordering::Acquire);
                                     let client = native
                                         .as_mut()
                                         .ok_or("Native movement bridge unavailable")?;
+                                    if client.needs_reconnect() {
+                                        return Err("Native movement bridge needs reconnect".into());
+                                    }
                                     let target_xyz = [
                                         anchor.xyz[0] as f32,
                                         anchor.xyz[1] as f32,
@@ -1635,7 +1635,6 @@ fn run(shared: Arc<Shared>) {
                                         &s.binding,
                                         target_xyz,
                                         anchor.arrival_radius as f32,
-                                        move_deadline,
                                         || {
                                             if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
                                                 emergency_stop();
@@ -1657,6 +1656,11 @@ fn run(shared: Arc<Shared>) {
                                     if let Some(reason) =
                                         native_action_result(outcome, &mut dispatch_started)
                                     {
+                                        if client.needs_reconnect() {
+                                            return Err(format!(
+                                                "Native movement bridge needs reconnect: {reason}"
+                                            ));
+                                        }
                                         next_move_step =
                                             Some(Instant::now() + Duration::from_millis(250));
                                         publish(
