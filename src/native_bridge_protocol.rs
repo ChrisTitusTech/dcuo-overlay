@@ -7,13 +7,13 @@ use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-pub const VERSION: u32 = 7;
+pub const VERSION: u32 = 8;
 pub const MAX_PACKET: usize = 16 * 1024;
 pub const MAX_FRAMES: usize = 48;
 pub const MAX_DEADLINE_MS: u64 = 500;
-pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v7";
+pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v8";
 pub const MAPPING_PREFIX: &str = "Local\\DcuoNativeBridge-";
-pub const MAGIC: [u8; 8] = *b"DCUONB07";
+pub const MAGIC: [u8; 8] = *b"DCUONB08";
 pub const ALLOW_CASTS: u32 = 1;
 pub const ALLOW_TARGETING: u32 = 2;
 pub const ALLOW_EXPERIMENTAL_PAIR: u32 = 4;
@@ -144,12 +144,32 @@ pub enum Command {
     Shutdown,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RecoveryScope {
+    Noncombat,
+    Combat(Vec<Slot>),
+}
+
+impl RecoveryScope {
+    pub fn validate(&self) -> Result<(), String> {
+        match self {
+            Self::Noncombat => Ok(()),
+            Self::Combat(slots) => match slots.as_slice() {
+                [_] => Ok(()),
+                [a, b] if a != b => Ok(()),
+                _ => Err("Native recovery enabled slots unavailable or ambiguous".into()),
+            },
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Recovery {
     pub context: GameContext,
     pub retired: HostIdentity,
-    pub slots: Vec<Slot>,
+    pub scope: RecoveryScope,
     pub deadline_tick: u64,
 }
 
@@ -174,12 +194,8 @@ impl Request {
                 deadline_tick: recovery.deadline_tick,
             }
             .validate(now_tick)?;
-            if recovery.retired.process_id == 0
-                || recovery.retired.created == 0
-                || recovery.slots.is_empty()
-                || recovery.slots.len() > 2
-                || (recovery.slots.len() == 2 && recovery.slots[0] == recovery.slots[1])
-            {
+            recovery.scope.validate()?;
+            if recovery.retired.process_id == 0 || recovery.retired.created == 0 {
                 return Err("Invalid native recovery proof request".into());
             }
         }
@@ -499,7 +515,7 @@ mod tests {
                 process_id: 5,
                 created: 6,
             },
-            slots: vec![Slot::Two, Slot::Three],
+            scope: RecoveryScope::Combat(vec![Slot::Two, Slot::Three]),
             deadline_tick: 1400,
         };
         let request = |recovery| Request {
@@ -515,8 +531,8 @@ mod tests {
             match case {
                 0 => invalid.retired.process_id = 0,
                 1 => invalid.retired.created = 0,
-                2 => invalid.slots.clear(),
-                3 => invalid.slots = vec![Slot::Two, Slot::Two],
+                2 => invalid.scope = RecoveryScope::Combat(vec![]),
+                3 => invalid.scope = RecoveryScope::Combat(vec![Slot::Two, Slot::Two]),
                 4 => invalid.context.target = 7,
                 5 => invalid.context.owner = 0,
                 _ => invalid.deadline_tick = 1501,

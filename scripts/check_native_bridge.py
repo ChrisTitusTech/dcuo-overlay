@@ -14,7 +14,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-PROTOCOL_VERSION = 7
+PROTOCOL_VERSION = 8
 BIN = ROOT / "target/x86_64-pc-windows-gnu/debug"
 
 
@@ -434,7 +434,7 @@ def run_activity_case(env, wine, enable=True, background=False,
 
 
 def recovery(tick, retired):
-    return dict(deadline_tick=tick, retired=retired, slots=["two", "three"],
+    return dict(deadline_tick=tick, retired=retired, scope={"combat": ["two", "three"]},
                 context=activity(tick)["context"])
 
 
@@ -485,27 +485,31 @@ def run_recovery_case(env, wine, activity_only=False):
             assert recovered["outcome"] == "recovered", recovered
             assert recovered["proof"]["callback_thread"] == target["tid"], recovered
             assert recovered["proof"]["top_level"], recovered
-            replay = request(host, 6, "recover",
+            limited = recovery(recovered["tick"] + 400, retired)
+            limited["scope"] = "noncombat"
+            checked = request(host, 7, "recover", recovery=limited)
+            assert checked["outcome"] == ("recovered" if activity_only else "guarded"), checked
+            replay = request(host, 7, "recover",
                              recovery=recovery(recovered["tick"] + 400, retired))
             assert replay["outcome"] == "rejected", replay
-            observed = request(host, 7, "observe")
+            observed = request(host, 8, "observe")
             for counter in ["down=0 up=0", "target_selections=0", "activity=0"]:
                 assert counter in observed["reason"], observed
-            for sequence, slot in [(8, 2), (9, 3)]:
+            for sequence, slot in [(9, 2), (10, 3)]:
                 observed = request(host, sequence, "cast",
                                    cast=cast(slot, observed["tick"] + 400))
                 expected = "rejected" if activity_only else "events_dispatched"
                 assert observed["outcome"] == expected, observed
-            stopped = request(host, 10, "stop")
-            blocked = request(host, 11, "recover",
+            stopped = request(host, 11, "stop")
+            blocked = request(host, 12, "recover",
                               recovery=recovery(stopped["tick"] + 400, retired))
             assert blocked["outcome"] == "guarded", blocked
-            observed = request(host, 12, "observe")
+            observed = request(host, 13, "observe")
             casts = 0 if activity_only else 2
             assert f"down={casts} up={casts}" in observed["reason"], observed
             assert "target_selections=0" in observed["reason"], observed
             assert "activity=0" in observed["reason"], observed
-            request(host, 13, "shutdown")
+            request(host, 14, "shutdown")
             host.wait(timeout=5)
             assert host.returncode == 0
             final = line(fixture, 12)

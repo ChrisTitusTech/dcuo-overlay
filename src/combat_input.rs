@@ -1000,13 +1000,38 @@ fn recovery_slots(config: &Config) -> Result<Vec<wire::Slot>, String> {
     }
     Ok(slots)
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RetiredHost {
+    identity: wire::HostIdentity,
+    restricted: bool,
+}
+
+impl RetiredHost {
+    fn scope(self, mode: InputMode, config: &Config) -> Result<wire::RecoveryScope, String> {
+        // A mode change cannot downgrade an interrupted combat session.
+        if mode == InputMode::Combat {
+            Ok(wire::RecoveryScope::Combat(recovery_slots(config)?))
+        } else if self.restricted {
+            Ok(wire::RecoveryScope::Noncombat)
+        } else {
+            Ok(wire::RecoveryScope::Combat(vec![
+                wire::Slot::Two,
+                wire::Slot::Three,
+            ]))
+        }
+    }
+}
+
 fn preserve_retired_host(
-    ticket: &mut Option<wire::HostIdentity>,
-    host: Option<wire::HostIdentity>,
+    ticket: &mut Option<RetiredHost>,
+    host: Option<(wire::HostIdentity, bool)>,
     uncertain: bool,
 ) {
     if uncertain && ticket.is_none() {
-        *ticket = host;
+        *ticket = host.map(|(identity, restricted)| RetiredHost {
+            identity,
+            restricted,
+        });
     }
 }
 fn recovery_waiting(next: Option<Instant>, now: Instant) -> bool {
@@ -1031,7 +1056,7 @@ fn run(shared: Arc<Shared>) {
     let mut context_deadline: Option<Instant> = None;
     let mut native: Option<crate::native_bridge::Client> = None;
     let mut pending: Option<Confirmation> = None;
-    let mut retired_host: Option<wire::HostIdentity> = None;
+    let mut retired_host: Option<RetiredHost> = None;
     let mut recovery_after: Option<Instant> = None;
     let mut recovery_fresh_after: Option<Instant> = None;
     let mut returning_to_camp: Option<(Instant, f64)> = None;
@@ -1065,7 +1090,7 @@ fn run(shared: Arc<Shared>) {
                 if shared.experimental {
                     preserve_retired_host(
                         &mut retired_host,
-                        native.as_ref().map(|client| client.host_identity()),
+                        native.as_ref().map(|client| client.recovery_identity()),
                         true,
                     );
                 } else {
@@ -1118,7 +1143,7 @@ fn run(shared: Arc<Shared>) {
                     if shared.experimental {
                         preserve_retired_host(
                             &mut retired_host,
-                            native.as_ref().map(|client| client.host_identity()),
+                            native.as_ref().map(|client| client.recovery_identity()),
                             true,
                         );
                     } else {
@@ -1193,7 +1218,7 @@ fn run(shared: Arc<Shared>) {
                     if shared.experimental {
                         preserve_retired_host(
                             &mut retired_host,
-                            native.as_ref().map(|client| client.host_identity()),
+                            native.as_ref().map(|client| client.recovery_identity()),
                             true,
                         );
                     } else {
@@ -1250,7 +1275,7 @@ fn run(shared: Arc<Shared>) {
                 if shared.experimental {
                     preserve_retired_host(
                         &mut retired_host,
-                        native.as_ref().map(|client| client.host_identity()),
+                        native.as_ref().map(|client| client.recovery_identity()),
                         uncertain,
                     );
                 }
@@ -1367,18 +1392,12 @@ fn run(shared: Arc<Shared>) {
                                 return Err("Waiting for native recovery cooldown".into());
                             }
                             recovery_after = Some(now + Duration::from_secs(1));
-                            // A previous combat session may have been interrupted
-                            // before the switch to activity only.
-                            let slots = if u.mode != InputMode::Combat {
-                                vec![wire::Slot::Two, wire::Slot::Three]
-                            } else {
-                                recovery_slots(&u.config)?
-                            };
+                            let scope = retired.scope(u.mode, &u.config)?;
                             let epoch = shared.authorization_epoch.load(Ordering::Acquire);
                             let outcome = native
                                 .as_mut()
                                 .ok_or("Recovery bridge unavailable")?
-                                .recover(&s.binding, retired, &slots, || {
+                                .recover(&s.binding, retired.identity, scope, || {
                                     if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
                                         emergency_stop();
                                         shared.stop.store(true, Ordering::Release);
@@ -2027,7 +2046,7 @@ fn run(shared: Arc<Shared>) {
                 if shared.experimental {
                     preserve_retired_host(
                         &mut retired_host,
-                        native.as_ref().map(|client| client.host_identity()),
+                        native.as_ref().map(|client| client.recovery_identity()),
                         confirmation_pending
                             || dispatch_started
                             || native
@@ -2111,12 +2130,29 @@ mod tests {
             created: 200,
         };
         let mut ticket = None;
-        preserve_retired_host(&mut ticket, Some(old), false);
+        preserve_retired_host(&mut ticket, Some((old, false)), false);
         assert_eq!(ticket, None);
-        preserve_retired_host(&mut ticket, Some(old), true);
+        preserve_retired_host(&mut ticket, Some((old, false)), true);
         preserve_retired_host(&mut ticket, None, false);
-        preserve_retired_host(&mut ticket, Some(replacement), true);
-        assert_eq!(ticket, Some(old));
+        preserve_retired_host(&mut ticket, Some((replacement, true)), true);
+        let retired = ticket.unwrap();
+        assert_eq!(retired.identity, old);
+        let mut config = Config::ability_test();
+        config.rules.clear();
+        for mode in [InputMode::Camp, InputMode::Activity] {
+            assert_eq!(
+                retired.scope(mode, &config).unwrap(),
+                wire::RecoveryScope::Combat(vec![wire::Slot::Two, wire::Slot::Three])
+            );
+            let mut ticket = None;
+            preserve_retired_host(&mut ticket, Some((replacement, true)), true);
+            let restricted = ticket.unwrap();
+            assert_eq!(
+                restricted.scope(mode, &config).unwrap(),
+                wire::RecoveryScope::Noncombat
+            );
+            assert!(restricted.scope(InputMode::Combat, &config).is_err());
+        }
     }
     #[test]
     fn recovery_backoff_includes_the_full_second() {

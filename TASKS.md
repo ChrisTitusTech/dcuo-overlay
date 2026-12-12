@@ -8,6 +8,10 @@
 
 ## Independent Camp (2026-12-12)
 
+- [x] Keep the retired helper's permissions across reconnects. ABI8 separates
+  restricted recovery from combat readiness after a Camp movement timeout.
+  Require host retirement, released inputs, empty queue and fresh gameplay
+  in both cases. Keep combat checks across a switch from combat to Camp.
 - [x] Place Camp below Auto Combat in the dock and standalone Combat panel.
   Record the current position on enable, retain it across combat changes and
   clear it on Camp Off, Stop or a changed process, character or world.

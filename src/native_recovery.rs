@@ -1,17 +1,20 @@
 //! Read-only, same-callback proof of native input quiescence and readiness.
 //! Caller must separately prove previous-host retirement and a top-level boundary.
 use super::*;
+use crate::native_bridge_protocol::RecoveryScope;
 
 /// No permission or addresses survive this synchronous observation.
 pub fn verify(
     base: usize,
     context: &GameContext,
-    slots: &[Slot],
+    scope: &RecoveryScope,
     read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
 ) -> Result<(), String> {
-    if slots.is_empty() || slots.len() > 2 || (slots.len() == 2 && slots[0] == slots[1]) {
-        return Err("Native recovery enabled slots unavailable or ambiguous".into());
-    }
+    scope.validate()?;
+    let slots = match scope {
+        RecoveryScope::Noncombat => &[][..],
+        RecoveryScope::Combat(slots) => slots.as_slice(),
+    };
     let pawn = pointer(context.pawn)?;
     let clock = add(pointer(context.world)?, 0x4e8)?;
     // Nested resolvers retain their own limits, while this guard supplies one
@@ -36,7 +39,9 @@ pub fn verify(
     // One exact event plan establishes the current owner/controller/input route.
     // Recovery invokes no events; later dispatch resolves its own slot ABI anew.
     // Do not repeat the same object-tree walk for each released-state bit.
-    let plan = prepare_call(base, context, slots[0], &mut coherent)?;
+    // The static input route exists independently of the equipped tray.
+    let route = slots.first().copied().unwrap_or(Slot::Two);
+    let plan = prepare_call(base, context, route, &mut coherent)?;
     for slot in [Slot::Two, Slot::Three] {
         let held = coherent(add(pawn, 0xbb8 + usize::from(slot.number() + 19) * 4)?, 4)?;
         if word(&held, 0) & 1 != 0 {
@@ -64,7 +69,14 @@ pub fn verify(
     let queue = coherent(add(pawn, 0x1120)?, 8)?;
     let last_input = coherent(add(input, 0x2ba)?, 1)?;
     quiescent(&queue, &last_input)?;
-    let capture = crate::combat_abilities::capture(base, pawn, controller, &mut coherent)?;
+    let capture = match scope {
+        RecoveryScope::Noncombat => {
+            crate::combat_abilities::capture_gameplay(base, pawn, controller, &mut coherent)?
+        }
+        RecoveryScope::Combat(_) => {
+            crate::combat_abilities::capture(base, pawn, controller, &mut coherent)?
+        }
+    };
     ready(&capture, slots)?;
     // Revalidate the union, including held bits, queue, input mode and ability
     // readiness, after the event plan and ability capture complete. This union includes
@@ -216,6 +228,7 @@ mod tests {
                 _ => c.combo_idle = false,
             }
             assert!(ready(&c, &[Slot::Two]).is_err());
+            assert!(ready(&c, &[]).is_err());
         }
     }
 }

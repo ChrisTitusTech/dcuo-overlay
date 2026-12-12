@@ -388,6 +388,71 @@ fn effective_cost(base: u32, multiplier: Option<f32>) -> Option<u32> {
         None
     }
 }
+/// Shared read-only gameplay ownership and input context, without ability state.
+fn gameplay_context<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
+    r: &mut Reader<F>,
+    base: usize,
+    pawn: usize,
+    controller: usize,
+) -> Result<(Capture, usize, usize, usize), String> {
+    let manager = r.pointer(add(base, 0x2165190)?)?;
+    let client = r.pointer(add(pawn, 0x5c)?)?;
+    if r.pointer(add(manager, 0x94)?)? != client {
+        return Err("selected native client changed".into());
+    }
+    let entity = r.pointer(add(client, 8)?)?;
+    if r.get(add(entity, 0x48)?, 8)? != r.get(add(pawn, 0x68)?, 8)? {
+        return Err("native entity identity mismatch".into());
+    }
+    let combo = r.pointer(add(pawn, 0xb7c)?)?;
+    if r.pointer(add(combo, 0x5c)?)? != pawn {
+        return Err("combo owner mismatch".into());
+    }
+    let combo_state = r.get(add(combo, 0x64)?, 5)?;
+    let chat = r.pointer(add(base, 0x2165400)?)?;
+    let chat_state = u32_at(&r.get(add(chat, 0xc)?, 4)?, 0);
+    if chat_state > 1 {
+        return Err("unknown chat state".into());
+    }
+    let input = r.pointer(add(controller, 0x618)?)?;
+    let ui_mode = r.get(add(input, 0x2b8)?, 1)?[0];
+    Ok((
+        Capture {
+            abilities: Vec::new(),
+            errors: Vec::new(),
+            chat_open: chat_state == 1,
+            ui_mode,
+            input_window: u32_at(&combo_state, 0) & 1 != 0,
+            combo_idle: combo_state[4] == 0x33,
+        },
+        manager,
+        entity,
+        combo,
+    ))
+}
+
+/// Captures coherent gameplay guards for restricted activity and movement recovery.
+/// This intentionally does not read ability managers, tray, cooldowns or resources.
+pub(crate) fn capture_gameplay<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
+    base: usize,
+    pawn: usize,
+    controller: usize,
+    read: F,
+) -> Result<Capture, String> {
+    valid_address(base, 1)?;
+    valid_address(pawn, 1)?;
+    valid_address(controller, 1)?;
+    let mut r = Reader {
+        read,
+        watched: vec![],
+        calls: 0,
+        bytes: 0,
+    };
+    let (context, _, _, _) = gameplay_context(&mut r, base, pawn, controller)?;
+    r.stable()?;
+    Ok(context)
+}
+
 /// Captures only raw facts. All source bytes are reread before anything returns.
 pub fn capture<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
     base: usize,
@@ -404,20 +469,7 @@ pub fn capture<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
         calls: 0,
         bytes: 0,
     };
-    let manager = r.pointer(add(base, 0x2165190)?)?;
-    let client = r.pointer(add(pawn, 0x5c)?)?;
-    if r.pointer(add(manager, 0x94)?)? != client {
-        return Err("selected native client changed".into());
-    }
-    let entity = r.pointer(add(client, 8)?)?;
-    if r.get(add(entity, 0x48)?, 8)? != r.get(add(pawn, 0x68)?, 8)? {
-        return Err("native entity identity mismatch".into());
-    }
-    let combo = r.pointer(add(pawn, 0xb7c)?)?;
-    if r.pointer(add(combo, 0x5c)?)? != pawn {
-        return Err("combo owner mismatch".into());
-    }
-    let combo_state = r.get(add(combo, 0x64)?, 5)?;
+    let (mut context, manager, entity, combo) = gameplay_context(&mut r, base, pawn, controller)?;
     let ability_manager = r.pointer(add(pawn, 0x724)?)?;
     if r.pointer(add(ability_manager, 0x144)?)? != pawn {
         return Err("ability manager owner mismatch".into());
@@ -430,13 +482,6 @@ pub fn capture<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
     let multiplier = cost_multiplier(&mut r, entity)?;
     let power = f32_at(&r.get(add(pawn, 0x600)?, 4)?, 0);
     let supercharge = f32_at(&r.get(add(pawn, 0x608)?, 4)?, 0);
-    let chat = r.pointer(add(base, 0x2165400)?)?;
-    let chat_state = u32_at(&r.get(add(chat, 0xc)?, 4)?, 0);
-    if chat_state > 1 {
-        return Err("unknown chat state".into());
-    }
-    let input = r.pointer(add(controller, 0x618)?)?;
-    let ui_mode = r.get(add(input, 0x2b8)?, 1)?[0];
     let mut abilities = Vec::with_capacity(2);
     let mut errors = Vec::with_capacity(2);
     for (slot, key, expected) in [(2, 6, "Birds' Blitz"), (3, 7, "Gravity Well")] {
@@ -495,14 +540,9 @@ pub fn capture<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
     if end_time < world_time || end_time - world_time > 0.25 {
         return Err("world clock moved backwards or capture exceeded clock budget".into());
     }
-    Ok(Capture {
-        abilities,
-        errors,
-        chat_open: chat_state == 1,
-        ui_mode,
-        input_window: u32_at(&combo_state, 0) & 1 != 0,
-        combo_idle: combo_state[4] == 0x33,
-    })
+    context.abilities = abilities;
+    context.errors = errors;
+    Ok(context)
 }
 
 #[cfg(test)]
@@ -662,6 +702,49 @@ mod tests {
     fn run(m: &Memory) -> Result<Capture, String> {
         capture(BASE, PAWN, CONTROLLER, |a, n| m.read(a, n))
     }
+    #[test]
+    fn gameplay_capture_uses_only_context_and_requires_stability() {
+        let m = fixture();
+        let allowed = [
+            (BASE + 0x2165190, 8),
+            (PAWN + 0x5c, 8),
+            (0x400000 + 0x94, 8),
+            (0x500000 + 8, 8),
+            (0x600000 + 0x48, 8),
+            (PAWN + 0x68, 8),
+            (PAWN + 0xb7c, 8),
+            (0x700000 + 0x5c, 8),
+            (0x700000 + 0x64, 5),
+            (BASE + 0x2165400, 8),
+            (0xd00000 + 0xc, 4),
+            (CONTROLLER + 0x618, 8),
+            (0xe00000 + 0x2b8, 1),
+        ];
+        let capture = capture_gameplay(BASE, PAWN, CONTROLLER, |a, n| {
+            assert!(allowed.contains(&(a, n)), "unexpected read {a:x}/{n}");
+            m.read(a, n)
+        })
+        .unwrap();
+        assert!(capture.abilities.is_empty());
+        assert!(capture.errors.is_empty());
+        assert!(capture.input_window && capture.combo_idle);
+        assert!(!capture.chat_open);
+        assert_eq!(capture.ui_mode, 0);
+
+        let mut chat_reads = 0;
+        let result = capture_gameplay(BASE, PAWN, CONTROLLER, |a, n| {
+            let mut bytes = m.read(a, n)?;
+            if a == 0xd00000 + 0xc {
+                chat_reads += 1;
+                if chat_reads > 1 {
+                    bytes[0] = 1;
+                }
+            }
+            Ok(bytes)
+        });
+        assert_eq!(result.unwrap_err(), "ability source changed during capture");
+    }
+
     #[test]
     fn captures_dynamic_ids_names_costs_native_tree_direction_and_context() {
         let m = fixture();

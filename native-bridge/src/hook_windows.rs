@@ -492,6 +492,13 @@ fn recover(
     {
         return Err("Native recovery requires an enabled experimental session".into());
     }
+    if matches!(
+        recovery.scope,
+        dcuo_companion::native_bridge_protocol::RecoveryScope::Noncombat
+    ) && page.allow_casts.load(Ordering::Acquire) & (ALLOW_CASTS | ALLOW_TARGETING) != 0
+    {
+        return Err("Noncombat recovery requires a restricted helper".into());
+    }
     check_request_context(page, recovery.deadline_tick, epoch)?;
     host_alive(page)?;
     check_foreground(page)?;
@@ -555,7 +562,7 @@ fn recover(
     if !boundary.safe() {
         return Ok(None);
     }
-    native_game::recovery::verify(module.base, &recovery.context, &recovery.slots, local_read)?;
+    native_game::recovery::verify(module.base, &recovery.context, &recovery.scope, local_read)?;
     let (_, frames) = capture_proof(module)?;
     let frames: Vec<usize> = frames.iter().map(|p| *p as usize).collect();
     let boundary = native_game::inspect_boundary(
@@ -571,7 +578,8 @@ fn recover(
     check_request_context(page, recovery.deadline_tick, epoch)?;
     Ok(Some((
         Outcome::Recovered,
-        "Previous host retired; released inputs, empty queue and ready abilities proven".into(),
+        "Previous host retired; released inputs, empty queue and required gameplay checks proven"
+            .into(),
         Some(boundary.report()),
     )))
 }

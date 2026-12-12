@@ -147,6 +147,10 @@ clear it on Stop, Camp Off or binding change, and never persist the anchor.
 Start returning beyond 100 horizontal units and stop within 35. Clear beyond
 2500 horizontal units or 400 vertical units. Apply the same input ownership,
 freshness, gameplay and cancellation checks with or without Auto Combat.
+When both the retired and replacement helpers are restricted to activity or
+Camp, recovery checks gameplay and input quiescence without reading the
+ability tray, cooldowns or resources. Retain full combat recovery after a
+combat-capable helper stops, even when switching to Camp.
 
 Casts, targeting and activity share a rolling limit of eight attempts per five
 seconds, at least 250 ms apart. Camp movement waits at least 16 ms after an

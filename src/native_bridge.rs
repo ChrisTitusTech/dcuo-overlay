@@ -539,8 +539,8 @@ impl Client {
     pub fn stop(&mut self) {
         let _ = self.send(wire::Command::Stop);
     }
-    pub(crate) fn host_identity(&self) -> wire::HostIdentity {
-        self.host
+    pub(crate) fn recovery_identity(&self) -> (wire::HostIdentity, bool) {
+        (self.host, self.mode.restricted())
     }
     pub(crate) fn needs_reconnect(&self) -> bool {
         self.permissions_revoked
@@ -561,7 +561,7 @@ impl Client {
         &mut self,
         binding: &combat::Binding,
         retired: wire::HostIdentity,
-        slots: &[wire::Slot],
+        scope: wire::RecoveryScope,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
         if !self.mode.experimental() || cancelled() {
@@ -580,7 +580,7 @@ impl Client {
             recovery: wire::Recovery {
                 context: Self::context(binding),
                 retired,
-                slots: slots.to_vec(),
+                scope,
                 deadline_tick,
             },
         })?;
