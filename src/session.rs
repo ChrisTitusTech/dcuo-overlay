@@ -887,6 +887,10 @@ fn check_selection(
     Ok(())
 }
 fn map_source_path(executable: &std::path::Path) -> Option<std::path::PathBuf> {
+    Some(game_data_path(executable)?.join("COOKEDPC"))
+}
+
+pub(crate) fn game_data_path(executable: &std::path::Path) -> Option<std::path::PathBuf> {
     if !executable.is_absolute()
         || executable
             .components()
@@ -909,7 +913,7 @@ fn map_source_path(executable: &std::path::Path) -> Option<std::path::PathBuf> {
     {
         return None;
     }
-    Some(unreal.join("DCGAME/COOKEDPC"))
+    Some(unreal.join("DCGAME"))
 }
 
 fn inspect(
@@ -1032,6 +1036,7 @@ fn worker_loop(
     let mut last_check = Instant::now();
     let mut reader: Option<native::Reader> = None;
     let mut paused = false;
+    let mut disconnect = crate::disconnect::Watcher::default();
     let mut last_sample = Instant::now();
     let mut last_owner: Option<native::Sample> = None;
     let mut native_attach_error: Option<String> = None;
@@ -1090,6 +1095,7 @@ fn worker_loop(
                     reader = None;
                     paused = false;
                     last_owner = None;
+                    disconnect = Default::default();
                     match inspect(pid, expected_start) {
                         Ok((candidate, info)) if active() => {
                             let native_candidate = process::Candidate {
@@ -1122,6 +1128,7 @@ fn worker_loop(
                     search = None;
                     last_owner = None;
                     paused = false;
+                    disconnect = Default::default();
                     match inspect_recovery(&expected) {
                         Ok((candidate, info)) if active() => {
                             let native_candidate = process::Candidate {
@@ -1247,6 +1254,11 @@ fn worker_loop(
         {
             last_sample = Instant::now();
             let result = if let Some(reader) = reader.as_mut() {
+                if let Some(exe) = attached.as_ref().and_then(|c| c.mapping.path.as_deref())
+                    && let Some(reason) = disconnect.poll(exe)
+                {
+                    crate::combat_log::record("disconnect", reason);
+                }
                 reader.set_broker_enabled(features.broker.load(Ordering::Acquire));
                 reader.set_feats_enabled(features.feats.load(Ordering::Acquire));
                 reader.set_ground_spawns_enabled(features.ground_spawns.load(Ordering::Acquire));

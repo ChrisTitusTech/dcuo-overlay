@@ -1,5 +1,16 @@
 # Tasks
 
+## Stopped helpers and disconnect evidence (2026-12-12)
+
+- [x] Reject reuse after Stop, drain late replies, retain pending confirmations
+  and route revoked helpers through existing recovery checks. Delayed successful
+  and guarded activity replies passed 12 consecutive offline runs.
+- [x] Record fresh disconnect codes alongside the combat timeline. Offline
+  fixtures cover stale, partial, invalid, repeated and replaced records.
+- [ ] Confirm the next live disconnect record and correlate it with the log.
+  The earlier server kick remains unexplained. Preventing helper reuse has
+  not been shown to prevent kicks.
+
 ## Automatic executor reconciliation (2026-12-11, locally validated)
 
 - Fix activity deadline/acknowledgement races and safely reconcile uncertain

@@ -16,6 +16,7 @@ pub mod combat_scan;
 pub mod combat_targeting;
 #[cfg(feature = "window")]
 pub mod combat_view;
+mod disconnect;
 pub mod discovery;
 pub mod feat_loader;
 pub mod feat_memory;

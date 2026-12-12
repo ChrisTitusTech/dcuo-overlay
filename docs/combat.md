@@ -123,6 +123,19 @@ retains its explicit initial 30-second start request. Ctrl+Shift+F8 remains an
 optional arming shortcut while session permission is enabled. Ctrl+Alt application
 shortcuts are never registered.
 
+The rotating `combat.log` records UTC event times. Look for `[bridge]` when
+a deadline or cancellation sends Stop while a reply is pending. Stop permanently
+revokes that helper. A late reply still counts for the original request, and a
+dispatched ability still requires its cooldown confirmation before another action.
+
+While attached to a supported build and unpaused, the session reader checks
+`UNREAL3/DCGAME/LastDisconnectReason.txt` at its normal sample interval. It ignores
+the initial record and logs subsequent complete records as `[disconnect]` with
+the file modification time and raw code. Check the preceding minute in
+`combat.log` and, across rotation, `combat.log.prev`. Shutdown can write another
+code. Writes between samples can be missed, and a code alone does not identify
+which event caused a disconnect.
+
 Target and cooldown gaps inhibit actions while observation continues. Missing or
 stale baseline readings inhibit every new action for at most two seconds from the
 last complete baseline; incomplete readings never renew that deadline. Known
