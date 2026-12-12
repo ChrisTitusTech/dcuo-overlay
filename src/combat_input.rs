@@ -822,12 +822,12 @@ fn accept_hotkey_reset(shared: &Shared, generation: u64, epoch: u64) -> Option<u
 fn native_action_result(
     result: crate::native_bridge::NativeActionResult,
     dispatch_started: &mut bool,
-) -> Result<(), String> {
+) -> Option<String> {
     match result {
-        crate::native_bridge::NativeActionResult::Completed => Ok(()),
+        crate::native_bridge::NativeActionResult::Completed => None,
         crate::native_bridge::NativeActionResult::Guarded(reason) => {
             *dispatch_started = false;
-            Err(format!("Native preflight cooldown: {reason}"))
+            Some(reason)
         }
     }
 }
@@ -890,6 +890,8 @@ fn run(shared: Arc<Shared>) {
     let mut recovery_after: Option<Instant> = None;
     let mut recovery_fresh_after: Option<Instant> = None;
     let mut next_activity: Option<Instant> = None;
+    let mut preflight_after: Option<Instant> = None;
+    let mut preflight_sequence: Option<u64> = None;
     let mut deliberate_request = false;
     let mut arm_generation = cancellation_generation();
     let mut active_arm_epoch = shared.arm_epoch.load(Ordering::Acquire);
@@ -927,6 +929,8 @@ fn run(shared: Arc<Shared>) {
             native = None;
             pending_arm = None;
             pending = None;
+            preflight_after = None;
+            preflight_sequence = None;
             if stop {
                 next_activity = None;
             }
@@ -986,6 +990,8 @@ fn run(shared: Arc<Shared>) {
                     deliberate_request = false;
                 }
                 pending = None;
+                preflight_after = None;
+                preflight_sequence = None;
                 armed = false;
                 lease = None;
                 consumed.clear();
@@ -1344,7 +1350,14 @@ fn run(shared: Arc<Shared>) {
                     };
                     if let Some(confirmation) = &pending {
                         match confirmation.check(&u.config, s, Instant::now())? {
-                            ConfirmationProgress::Replan(reason) => return Err(reason.into()),
+                            ConfirmationProgress::Replan(reason) => {
+                                pending = None;
+                                preflight_after =
+                                    Some(Instant::now() + Duration::from_millis(400));
+                                preflight_sequence = Some(s.sequence);
+                                publish(&shared, State::Armed, reason);
+                                return Ok(());
+                            }
                             ConfirmationProgress::Waiting => {
                                 publish(&shared, State::Executing, if confirmation.requires_hold() {
                                     "Waiting for a fresh ability cooldown confirmation"
@@ -1378,27 +1391,53 @@ fn run(shared: Arc<Shared>) {
                         if mailbox.stop || mailbox.pause || mailbox.shutdown {
                             return Err("Native activity stopped before dispatch".into());
                         }
+                        let mut defer_activity: Option<&str> = None;
                         if let Some(latest) = &mailbox.latest {
-                            let snapshot = latest
-                                .snapshot
-                                .as_ref()
-                                .ok_or("Activity observation unavailable")?;
+                            let Some(snapshot) = latest.snapshot.as_ref() else {
+                                defer_activity = Some("Activity observation unavailable");
+                                // Defer without tearing down the bridge; the next loop tick
+                                // will pick up the latest mailbox update.
+                                drop(mailbox);
+                                next_activity = Some(Instant::now() + Duration::from_secs(1));
+                                publish(
+                                    &shared,
+                                    State::Armed,
+                                    format!(
+                                        "Deferred native activity ({}); combat continues",
+                                        defer_activity.unwrap_or("context pending")
+                                    ),
+                                );
+                                return Ok(());
+                            };
                             if latest.config != u.config
                                 || snapshot.binding != s.binding
                                 || snapshot.sequence < s.sequence
                             {
-                                return Err("Native activity authorization changed".into());
+                                defer_activity = Some("Native activity authorization changed");
+                            } else {
+                                let mut deadline = None;
+                                if armed_context_with_gap(
+                                    latest,
+                                    &mut deadline,
+                                    Instant::now(),
+                                    Duration::ZERO,
+                                )?
+                                .is_none()
+                                {
+                                    defer_activity = Some("Fresh native activity context unavailable");
+                                }
                             }
-                            let mut deadline = None;
-                            armed_context_with_gap(
-                                latest,
-                                &mut deadline,
-                                Instant::now(),
-                                Duration::ZERO,
-                            )?
-                            .ok_or("Fresh native activity context unavailable")?;
                         }
                         drop(mailbox);
+                        if let Some(reason) = defer_activity {
+                            next_activity = Some(Instant::now() + Duration::from_secs(1));
+                            publish(
+                                &shared,
+                                State::Armed,
+                                format!("Deferred native activity ({reason}); combat continues"),
+                            );
+                            return Ok(());
+                        }
                         publish(
                             &shared,
                             State::Executing,
@@ -1420,7 +1459,15 @@ fn run(shared: Arc<Shared>) {
                                     || shared.authorization_epoch.load(Ordering::Acquire) != epoch
                                     || backend.validate(&s.binding, shared.experimental).is_err()
                             })?;
-                        native_action_result(outcome, &mut dispatch_started)?;
+                        if let Some(reason) = native_action_result(outcome, &mut dispatch_started) {
+                            next_activity = Some(Instant::now() + Duration::from_secs(3));
+                            publish(
+                                &shared,
+                                State::Armed,
+                                format!("Deferred native activity ({reason}); combat continues"),
+                            );
+                            return Ok(());
+                        }
                         next_activity = Some(Instant::now() + Duration::from_secs(30));
                         publish(
                             &shared,
@@ -1429,6 +1476,13 @@ fn run(shared: Arc<Shared>) {
                         );
                         return Ok(());
                     }
+                    if preflight_after.is_some_and(|until| Instant::now() < until)
+                        || preflight_sequence.is_some_and(|seq| s.sequence <= seq)
+                    {
+                        return Ok(());
+                    }
+                    preflight_after = None;
+                    preflight_sequence = None;
                     if u.config.auto_target && s.player.current_target.is_none() {
                         if observed(&s.player.target_state, &u.config, s, Instant::now()) != Some(&None) {
                             publish(&shared, State::Armed, "Waiting for an observed empty target slot; automatic selection inhibited");
@@ -1505,7 +1559,19 @@ fn run(shared: Arc<Shared>) {
                                             .validate(&s.binding, shared.experimental)
                                             .is_err()
                                 })?;
-                            native_action_result(outcome, &mut dispatch_started)?;
+                            if let Some(reason) =
+                                native_action_result(outcome, &mut dispatch_started)
+                            {
+                                preflight_after =
+                                    Some(Instant::now() + Duration::from_millis(300));
+                                preflight_sequence = Some(s.sequence);
+                                publish(
+                                    &shared,
+                                    State::Armed,
+                                    format!("Waiting after preflight guard ({reason})"),
+                                );
+                                return Ok(());
+                            }
                             pending = Some(Confirmation::new(
                                 s,
                                 ConfirmationKind::Target(
@@ -1589,7 +1655,16 @@ fn run(shared: Arc<Shared>) {
                                     || Instant::now() >= intent.expires_at
                                     || backend.validate(&s.binding, shared.experimental).is_err()
                             })?;
-                        native_action_result(outcome, &mut dispatch_started)?;
+                        if let Some(reason) = native_action_result(outcome, &mut dispatch_started) {
+                            preflight_after = Some(Instant::now() + Duration::from_millis(300));
+                            preflight_sequence = Some(s.sequence);
+                            publish(
+                                &shared,
+                                State::Armed,
+                                format!("Waiting after preflight guard ({reason})"),
+                            );
+                            return Ok(());
+                        }
                         let ActionKind::Ability(slot) = intent.action.kind else {
                             return Err("Only ability cooldown confirmation is supported".into());
                         };
@@ -1621,6 +1696,8 @@ fn run(shared: Arc<Shared>) {
                 }
                 pending_arm = None;
                 pending = None;
+                preflight_after = None;
+                preflight_sequence = None;
                 deliberate_request = false;
                 armed = false;
                 lease = None;
@@ -2015,15 +2092,17 @@ mod tests {
                 ),
                 &mut started
             )
-            .is_err()
+            .is_some()
         );
         assert_eq!(guard_failure(false, started), State::CoolingDown);
         started = true;
-        native_action_result(
-            crate::native_bridge::NativeActionResult::Completed,
-            &mut started,
-        )
-        .unwrap();
+        assert!(
+            native_action_result(
+                crate::native_bridge::NativeActionResult::Completed,
+                &mut started,
+            )
+            .is_none()
+        );
         assert_eq!(guard_failure(false, started), State::Blocked);
         assert_eq!(guard_failure(true, false), State::Blocked);
     }

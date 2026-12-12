@@ -51,14 +51,14 @@ impl CombatView {
             .iter_mut()
             .filter(|r| matches!(r.action.kind, ActionKind::Ability(2 | 3)))
         {
-            if rule.enter_range > 2000.0 {
-                rule.enter_range = 2000.0;
+            if rule.enter_range > 1500.0 {
+                rule.enter_range = 1500.0;
             }
-            if rule.hard_range > 2000.0 {
-                rule.hard_range = 2000.0;
+            if rule.hard_range > 1500.0 {
+                rule.hard_range = 1500.0;
             }
-            if rule.exit_range > 2050.0 {
-                rule.exit_range = 2050.0;
+            if rule.exit_range > 1550.0 {
+                rule.exit_range = 1550.0;
             }
         }
         Self {
@@ -761,7 +761,7 @@ impl CombatView {
                         .add(
                             egui::DragValue::new(&mut max_range)
                                 .speed(25.0)
-                                .range(100.0..=2000.0)
+                                .range(100.0..=1500.0)
                                 .fixed_decimals(0),
                         )
                         .on_hover_text(
@@ -1478,11 +1478,11 @@ fn rule_editor(ui: &mut egui::Ui, r: &mut Rule) {
     );
     ui.small("The current native profile supports the exact slot 2/3 ability bindings only. Holds/chords and other actions remain unavailable.");
     radius(ui, "Enter radius (game units)", &mut r.enter_range);
-    r.enter_range = r.enter_range.min(2000.0);
+    r.enter_range = r.enter_range.min(1500.0);
     radius(ui, "Exit radius (game units)", &mut r.exit_range);
-    r.exit_range = r.exit_range.min(2050.0);
+    r.exit_range = r.exit_range.min(1550.0);
     radius(ui, "Hard action limit (game units)", &mut r.hard_range);
-    r.hard_range = r.hard_range.min(2000.0);
+    r.hard_range = r.hard_range.min(1500.0);
     radius(
         ui,
         "Position uncertainty margin (game units)",
