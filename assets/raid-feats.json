@@ -1,0 +1,921 @@
+{
+  "reviewed_on": "2026-12-12",
+  "sources": [
+    "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+    "https://dcuniverseonline.fandom.com/wiki/Raids",
+    "https://dcuo-wiki.com/wiki/New_Genesis_Now/",
+    "https://dcuo-wiki.com/wiki/Artifacts_from_the_Past/"
+  ],
+  "missions": [
+    {
+      "key": "themyscira-gates-of-tartarus",
+      "name": "Themyscira: Gates of Tartarus",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "themyscira-gates-of-tartarus-olympian",
+          "id": "1272732",
+          "name": "Olympian",
+          "points": 25,
+          "requirement": "Themyscira: The Gates of Tartarus Raid: Complete the raid in under 30 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "themyscira-gates-of-tartarus-they-used-to-be-adventurers",
+          "id": "1272741",
+          "name": "They Used to be Adventurers",
+          "points": 10,
+          "requirement": "Themyscira: The Gates of Tartarus Raid: In the Paradise Court battle, ensure all three Colossal Archers reach the front lines",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "themyscira-gates-of-tartarus-honor-the-fallen",
+          "id": "1272743",
+          "name": "Honor the Fallen",
+          "points": 10,
+          "requirement": "Themyscira: The Gates of Tartarus Raid: Pay your respects at the memorial honoring the fallen Amazons",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "the-prime-battleground",
+      "name": "The Prime Battleground",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "the-prime-battleground-prime-numbers",
+          "id": "1451709",
+          "name": "Prime Numbers",
+          "points": 25,
+          "requirement": "The Prime Battleground Raid: Defeat all three Prime Avatars without defeating any Brainiac Spawner Nodes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "the-prime-battleground-fodder-sweeper",
+          "id": "1451715",
+          "name": "Fodder Sweeper",
+          "points": 10,
+          "requirement": "The Prime Battleground Raid: Destroy the three Brainiac Spawner Nodes near the Power Core",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "the-prime-battleground-in-prime-time",
+          "id": "1451720",
+          "name": "In Prime Time",
+          "points": 25,
+          "requirement": "The Prime Battleground Raid: Complete the Raid in under 15 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "the-prime-battleground-no-tag-out",
+          "id": "1497268",
+          "name": "No Tag Out!",
+          "points": 25,
+          "requirement": "The Prime Battleground Raid: Defeat each Prime Avatar before any of them get a chance to transition out",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "with-a-vengeance",
+      "name": "With a Vengeance",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "with-a-vengeance-bee-sharp",
+          "id": "1650363",
+          "name": "Bee Sharp",
+          "points": 10,
+          "requirement": "With a Vengeance Raid: Defeat 49 Enraged Vengeance Stingers",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "with-a-vengeance-a-little-too-wrath",
+          "id": "1650367",
+          "name": "A Little Too Wrath",
+          "points": 10,
+          "requirement": "With a Vengeance Raid: Defeat 290 victims of Eclipso's vengeance spell",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "with-a-vengeance-spirited-defense",
+          "id": "1650368",
+          "name": "Spirited Defense",
+          "points": 10,
+          "requirement": "With a Vengeance Raid: Complete the Raid without letting any spirits disrupt the summoning circle",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "with-a-vengeance-shadowed-vengeance",
+          "id": "1650369",
+          "name": "Shadowed Vengeance",
+          "points": 10,
+          "requirement": "With a Vengeance Raid: Defeat Eclipso while he is the Shadow of Vengeance",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "a-black-dawn",
+      "name": "A Black Dawn",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "a-black-dawn-untwisted",
+          "id": "1651476",
+          "name": "Untwisted",
+          "points": 25,
+          "requirement": "Black Dawn Raid: Rescue 25 Civilians before they are transformed into Twisted Hell Guards",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "a-black-dawn-crying-on-the-outside",
+          "id": "1651501",
+          "name": "Crying on the Outside",
+          "points": 50,
+          "requirement": "A Black Dawn Raid: Send 169 Hellthrall Clowns back to Hell",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "a-black-dawn-no-bedtime-for-bozo",
+          "id": "1651508",
+          "name": "No Bedtime for Bozo",
+          "points": 50,
+          "requirement": "A Black Dawn Raid: Defeat Tala before the Bumbler Hellthrall is defeated",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "nexus-of-reality",
+      "name": "Nexus of Reality",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "nexus-of-reality-artifact-finder",
+          "id": "1869677",
+          "name": "Artifact Finder",
+          "points": 10,
+          "requirement": "Nexus of Reality Raid: Recover each of the following artifacts: *Helm of Nabu *Skeets *Power Ring *Trident of Poseidon *Blue Beetle Scarab *Nth Metal *H Dial *White Dwarf Shard *Responsometer *Clay of the Gods *Tantu Totem *Superman DNA",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "nexus-of-reality-finite-possibilities",
+          "id": "1869679",
+          "name": "Finite Possibilities",
+          "points": 10,
+          "requirement": "Nexus of Reality Raid: Defeat each of the following possible combination of Council Members in the Final Boss Fight:  *Future Luthor, Professor Lex Luthor, and General Lex Luthor *Future Luthor, Professor Lex Luthor, and Space Commander Lex Luthor *Future Luthor, Professor Lex Luthor, and Cybernetic Lex Luthor *Future Luthor, General Lex Luthor, and Space Commander Lex Luthor *Future Luthor, General Lex Luthor, and Cybernetic Lex Luthor *Future Luthor, Space Commander Lex Luthor, and Cybernetic Lex Luthor *Professor Luthor, General Lex Luthor, and Space Commander Luthor *Professor Luthor, General Lex Luthor, and Cybernetic Lex Luthor *General Lex Luthor, Space Commander Luthor, and Cybernetic Lex Luthor *Professor Luthor, Space Commander LUthor, and Cybernetic Lex Luthor Grants title: The Infinite",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "nexus-of-reality-volatile-hostiles",
+          "id": "1869681",
+          "name": "Volatile Hostiles",
+          "points": 10,
+          "requirement": "Nexus of Reality Raid: Defeat the Nexus Omega Drone without allowing any Volatile Robots to explode",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "nexus-of-reality-brainiac-robots-again",
+          "id": "1869682",
+          "name": "Brainiac Robots Again?!",
+          "points": 10,
+          "requirement": "Nexus of Reality Raid: Complete the Raid in the following ways: *After waking every powered-down Brainiac Robot possible *Without waking any powered-down Brainiac Robots",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "nexus-of-reality-line-em-up",
+          "id": "1869690",
+          "name": "Line 'Em Up",
+          "points": 10,
+          "requirement": "Nexus of Reality Raid: Defeat the Control Room Boss and the Security Room Boss within five minutes of each other",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "paradox-wave",
+      "name": "Paradox Wave",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "paradox-wave-what-s-up-dox",
+          "id": "1855319",
+          "name": "What's up Dox",
+          "points": 10,
+          "requirement": "Paradox Wave Raid: Prevent the Paradox Tyrant without allowing it to be healed by Energy Spheres",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "paradox-wave-an-epic-odyssey",
+          "id": "1855320",
+          "name": "An Epic Odyssey",
+          "points": 50,
+          "requirement": "Paradox Wave Raid: Defeat the Paradox Tyrant without closing any of the Speed Force tunnels Grants title: The Epic",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "paradox-wave-stay-awake",
+          "id": "1855321",
+          "name": "Stay Awake",
+          "points": 10,
+          "requirement": "Paradox Wave Raid: Complete the Raid without any players getting Knocked Out",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "paradox-wave-you-conduit",
+          "id": "1855322",
+          "name": "You Conduit!",
+          "points": 25,
+          "requirement": "Paradox Wave Raid: After entering the Maelstrom, complete the Raid in under 15 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "paradox-wave-anti-gravity",
+          "id": "1855323",
+          "name": "Anti-Gravity",
+          "points": 10,
+          "requirement": "Paradox Wave Raid: Complete the Raid without using any Gravity Spheres to free any players",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "assault-and-battery",
+      "name": "Assault and Battery",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "assault-and-battery-quick-to-defend",
+          "id": "2154899",
+          "name": "Quick to Defend",
+          "points": 10,
+          "requirement": "Assault and Battery Raid: Successfully defend Mogo from the Red Lantern invasion in under 5 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "assault-and-battery-four-corners",
+          "id": "2154929",
+          "name": "Four Corners",
+          "points": 10,
+          "requirement": "Assault and Battery Raid: While invading Ranx, occupy the maze's four corners simultaneously",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "assault-and-battery-you-conduit-to-it",
+          "id": "2154970",
+          "name": "You Conduit to it!",
+          "points": 10,
+          "requirement": "Assault and Battery Raid: Destroy every conduit in the final battle before they can become active",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "league-hall-lockdown",
+      "name": "League Hall: Lockdown",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "league-hall-lockdown-apokolips-ow",
+          "id": "2430072",
+          "name": "Apokolips, Ow!",
+          "points": 10,
+          "requirement": "Defeat Kalibak and Mantis within 15 seconds of each other during the League Hall: Lockdown raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "league-hall-lockdown-let-s-get-dangerous",
+          "id": "2444887",
+          "name": "Let's Get Dangerous",
+          "points": 25,
+          "requirement": "Complete the League Hall: Lockdown raid without your entire team getting knockout, and while allowing the intruders to create exactly three parts of the makeshift teleporter",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "league-hall-lockdown-pick-one",
+          "id": "2445259",
+          "name": "Pick One!",
+          "points": 25,
+          "requirement": "Detain only Mantis or Kalibak while each type of Artifact hazard is active during the League Hall: Lockdown raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "necropolis-relics-of-urgrund",
+      "name": "Necropolis: Relics of Urgrund",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "necropolis-relics-of-urgrund-hitting-for-the-cycle",
+          "id": "2431891",
+          "name": "Hitting for the Cycle",
+          "points": 25,
+          "requirement": "Defeat Halvard the Brutal in the Necropolis: Relics of Urgrund raid after he has absorbed the following combination of Artifact enhancements: 1, 2, 3 and no enhancements",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "necropolis-relics-of-urgrund-quick-to-recover",
+          "id": "2432434",
+          "name": "Quick to Recover",
+          "points": 50,
+          "requirement": "Recover the powerful relic from the Necropolis: Relics of Urgrund raid in 15 minutes or less",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "necropolis-relics-of-urgrund-behind-closed-doors",
+          "id": "2476710",
+          "name": "Behind Closed Doors",
+          "points": 10,
+          "requirement": "Defeat 20 Dregg Wardens in the Necropolis: Relics of Urgrund raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "artifacts-from-the-past",
+      "name": "Artifacts from the Past",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "artifacts-from-the-past-thinning-out-the-crowd",
+          "id": "2428889",
+          "name": "Thinning Out the Crowd",
+          "points": 25,
+          "requirement": "Defeat 300 Parademon Soldiers, Parademon Maniacs, Parademon Grenadiers, or Parademon Fixers in the League Hall: Security Breach alert or the Artifacts from the Past operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "artifacts-from-the-past-waking-the-dead",
+          "id": "2446475",
+          "name": "Waking the Dead",
+          "points": 25,
+          "requirement": "Defeat Domhamar the Defiant after he simultaneously revives all of the Dreggs that invaded the League Hall during the Artifacts from the Past operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "artifacts-from-the-past-drop-the-weapon",
+          "id": "2483440",
+          "name": "Drop the Weapon!",
+          "points": 10,
+          "requirement": "Defeat the second subboss at least once for each type of ancient weapon he wields during the Artifacts from the Past operation *Urgrund Sword of the Warmaiden *Urgrund Hammer of the Stormcaller *Urgrund Blades of the Rebellious Rogue *Urgrund Shield of the Hero Reborn",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "artifacts-from-the-past-ka-boom-tube",
+          "id": "2484242",
+          "name": "Ka-Boom Tube",
+          "points": 25,
+          "requirement": "Defeat Kalibak without allowing any Parademons to emerge from the boom tubes during the final fight of the Artifacts from the Past operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "artifacts-from-the-past-split-decision",
+          "id": "2484268",
+          "name": "Split Decision",
+          "points": 10,
+          "requirement": "Defeat Aspirant Feend and Major Helyun within 13 seconds of each other during the Artifacts from the Past operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "artifacts-from-the-past-urgrund-energy-conservation",
+          "id": "2484498",
+          "name": "Urgrund Energy Conservation",
+          "points": 50,
+          "requirement": "Defeat Kalibak while none of the artifacts are emitting Urgrund Energy during the Artifacts from the Past operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "love-and-war",
+      "name": "Love and War",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "love-and-war-harmonic-convergence",
+          "id": "2575203",
+          "name": "Harmonic Convergence",
+          "points": 25,
+          "requirement": "Complete the Love and War operation, after harmonizing the crystal chimes in the order that they are discovered",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "love-and-war-in-one-piece",
+          "id": "2582576",
+          "name": "In One Piece",
+          "points": 50,
+          "requirement": "During the Love and War operation, delay engaging Impassioned Wonder Woman until after Carol Ferris arrives, then defeat her before Carol Ferris",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "love-and-war-teleport-of-entry",
+          "id": "2582867",
+          "name": "Teleport of Entry",
+          "points": 25,
+          "requirement": "Complete the Cain Street Mall portion of the Love and War operation after allowing the Star Sapphires to repair each of the three teleporters at least once",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "love-and-war-best-foe-forever",
+          "id": "2585114",
+          "name": "Best Foe Forever",
+          "points": 25,
+          "requirement": "Allow the first Star Sapphire Vanquisher, Vindicator, Vanguard, or Vexer to survive the entire battle with Carol Ferris during the Love and War operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "labyrinth-of-lost-souls",
+      "name": "Labyrinth of Lost Souls",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "labyrinth-of-lost-souls-minimum-minions",
+          "id": "2671169",
+          "name": "Minimum Minions",
+          "points": 10,
+          "requirement": "During the Labyrinth of Lost Souls raid, defeat the Beast of Crete and his minions without allowing any of his minions to absorb his magic",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "labyrinth-of-lost-souls-soul-crushing-defeat",
+          "id": "2671176",
+          "name": "Soul Crushing Defeat",
+          "points": 10,
+          "requirement": "During the Labyrinth of Lost Souls raid, defeat the Burden of Crete and at least 23 Soul Slivers on the first attempt",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "labyrinth-of-lost-souls-ain-t-got-no-soul",
+          "id": "2671200",
+          "name": "Ain't Got No Soul",
+          "points": 10,
+          "requirement": "During the Labyrinth of Lost Souls raid, defeat the Burden of Crete without allowing him to unleash the Soul Sliver-empowered Spiritual Expulsion attack even once",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "labyrinth-of-lost-souls-take-no-prisoners",
+          "id": "2671218",
+          "name": "Take No Prisoners",
+          "points": 10,
+          "requirement": "During the Labyrinth of Lost Souls raid, defeat all released Shade Prisoners without sabotaging any of the prison cells and before defeating Asterion the Minotaur",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "labyrinth-of-lost-souls-golden-path-of-destruction",
+          "id": "2671228",
+          "name": "Golden Path of Destruction",
+          "points": 50,
+          "requirement": "Complete all of the rooms in the Labyrinth of Lost Souls raid in the most efficient order",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "halls-of-hades",
+      "name": "Halls of Hades",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "halls-of-hades-one-hand-foot-tied-behind-your-back",
+          "id": "2687395",
+          "name": "One Hand & Foot Tied Behind Your Back!",
+          "points": 50,
+          "requirement": "Defeat Cerberus in the Halls of Hades raid without the Gloves or Boots of Lore - Do not acquire either of these items",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "halls-of-hades-happy-feet",
+          "id": "2687425",
+          "name": "Happy Feet!",
+          "points": 10,
+          "requirement": "Defeat the Palace Guards within the Pool of Lethe on your first attempt to acquire the Boots of Lore in the Halls of Hades raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "halls-of-hades-share-the-load",
+          "id": "2687426",
+          "name": "Share the Load",
+          "points": 10,
+          "requirement": "Ease the burden of the stone carriers on your first attempt to acquire the Gloves of Lore in the Halls of Hades raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "halls-of-hades-don-t-get-bit",
+          "id": "2687431",
+          "name": "Don't Get Bit",
+          "points": 10,
+          "requirement": "Complete the Halls of Hades raid without any group member being knocked out by Cerberus in the halls before the final fight",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "halls-of-hades-neofight",
+          "id": "2687452",
+          "name": "Neofight",
+          "points": 10,
+          "requirement": "Defeat 12 Shade Neophytes during the Forge Master fight in the Halls of Hades raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "halls-of-hades-forged-in-battle",
+          "id": "2687479",
+          "name": "Forged in Battle",
+          "points": 10,
+          "requirement": "Avoid the Forge Spirit during the Forge Master fight in the Halls of Hades raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "halls-of-hades-stampy",
+          "id": "2687519",
+          "name": "Stampy",
+          "points": 10,
+          "requirement": "Use the Boots of Lore to stomp out 10 fires during the Cerberus fight in the Halls of Hades raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "halls-of-hades-bring-a-dog-to-heal",
+          "id": "2687541",
+          "name": "Bring a Dog to Heal",
+          "points": 25,
+          "requirement": "Do not defeat any Creature Handlers during the Cerberus fight in the Halls of Hades raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "throne-of-the-dead",
+      "name": "Throne of the Dead",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "throne-of-the-dead-final-destination",
+          "id": "2688442",
+          "name": "Final Destination",
+          "points": 50,
+          "requirement": "Defeat each stage of the Throne of the Dead raid without any group members getting knocked out",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "throne-of-the-dead-throne-room-upkeep",
+          "id": "2688443",
+          "name": "Throne Room Upkeep",
+          "points": 10,
+          "requirement": "Restore 18 Statues of Hades during the Throne of the Dead raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "throne-of-the-dead-antique-throneshow",
+          "id": "2688444",
+          "name": "Antique Throneshow",
+          "points": 10,
+          "requirement": "Collect 54 Greek Vases during the Throne of the Dead raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "throne-of-the-dead-judge-not-lest-ye-be-judged",
+          "id": "2688445",
+          "name": "Judge Not Lest Ye Be Judged",
+          "points": 10,
+          "requirement": "Defeat the Judges of the Underworld with each Judge having been banished by Hades during the Throne of the Dead raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "throne-of-the-dead-kill-thrill",
+          "id": "2688446",
+          "name": "Kill Thrill",
+          "points": 25,
+          "requirement": "Defeat 9 Shades with the maximum benefit from the Thrill of Battle buff during the Throne of the Dead raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "throne-of-the-dead-totally-totem-free",
+          "id": "2688447",
+          "name": "Totally Totem-Free",
+          "points": 10,
+          "requirement": "Defeat 36 Totem Masters before they can place a Totem of Hades during the Throne of the Dead raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "throne-of-the-dead-elite",
+      "name": "Throne of the Dead (Elite)",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "throne-of-the-dead-elite-death-proof",
+          "id": "2738666",
+          "name": "Death Proof",
+          "points": 50,
+          "requirement": "Complete the Throne of the Dead (Elite) raid without any group members getting knocked out",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "throne-of-the-dead-elite-one-round",
+          "id": "2739153",
+          "name": "One Round",
+          "points": 25,
+          "requirement": "Defeat the Judges in the Throne of the Dead (Elite) raid after each Judge has become active only once during the first phase of the fight",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "throne-of-the-dead-elite-made-in-the-shade",
+          "id": "2739335",
+          "name": "Made in the Shade",
+          "points": 10,
+          "requirement": "Defeat the Shades in the outer rooms within 4 seconds of one another during the Hades fight in the Throne of the Dead (Elite) raid",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "new-genesis-now",
+      "name": "New Genesis Now",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "new-genesis-now-living-on-the-edge",
+          "id": "2839491",
+          "name": "Living on the Edge",
+          "points": 25,
+          "requirement": "Do not interact with any Conversion Chamber Control Consoles in the New Genesis Now operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "new-genesis-now-chamber-made",
+          "id": "2839492",
+          "name": "Chamber Made",
+          "points": 50,
+          "requirement": "Do not fail to close any Conversion Chamber Energy Shields during the New Genesis Now operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "new-genesis-now-right-tool-for-the-job",
+          "id": "2839493",
+          "name": "Right Tool for the Job",
+          "points": 25,
+          "requirement": "Disable 47 of Viken Irongate's machines while carrying an Ancient Weapon in the New Genesis Now operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "new-genesis-now-cool-under-pressure",
+          "id": "2839494",
+          "name": "Cool Under Pressure",
+          "points": 10,
+          "requirement": "Make no mistakes when configuring the energy pads while battling Ingrid Olafsdottir in the New Genesis Now operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "happiness-home",
+      "name": "Happiness Home",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Raids",
+      "coverage": "Partial: mission-specific public catalog matches only; not exhaustive. Minimum Combat Rating and faction applicability are unverified.",
+      "feats": [
+        {
+          "key": "happiness-home-parademonic",
+          "id": "2840819",
+          "name": "Parademonic",
+          "points": 50,
+          "requirement": "Complete the Happiness Home raid without successfully completing any of the Parademon side rooms",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "happiness-home-death-rays-of-sunshine",
+          "id": "2840869",
+          "name": "Death Rays of Sunshine",
+          "points": 25,
+          "requirement": "Complete the Happiness Home raid with 3 of Granny Goodness' terminals active for at least 4 minutes while her prize pupil is active in the fight",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "happiness-home-save-the-rest-for-last",
+          "id": "2842357",
+          "name": "Save the Rest for Last",
+          "points": 10,
+          "requirement": "Defeat each of Granny's protectors last on mulitple ventures through the Happiness Home raid *Lashina Defeated Last *Stompa Defeated Last *Brainwashed Superman Defeated Last",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "kaznian-necropolis",
+      "name": "Kaznian Necropolis",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: shared Alert or Raid feat from the public catalog. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "kaznian-necropolis-it-s-a-shutout",
+          "id": "1772152",
+          "name": "It's a Shutout!",
+          "points": 50,
+          "requirement": "Kaznian Necropolis Alert or Raid: Complete the following feats: * Finders Keepers * No Take Backsies * Hold the Door! * Conveyer Belt Seance Grants title: Perfect Gamer",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    }
+  ]
+}

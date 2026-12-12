@@ -1,0 +1,1182 @@
+{
+  "reviewed_on": "2026-12-12",
+  "sources": [
+    "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+    "https://dcuniverseonline.fandom.com/wiki/Alerts",
+    "https://dcuobloguide.com/zones/alerts/",
+    "https://help.daybreakgames.com/hc/en-us/articles/230653367-What-Alerts-are-in-DCUO",
+    "https://dcuo-wiki.com/wiki/Fatal_Exams/"
+  ],
+  "missions": [
+    {
+      "key": "area-51",
+      "name": "Area 51",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "area-51-explore-area-51",
+          "id": "940309",
+          "name": "Explore Area 51",
+          "points": 10,
+          "requirement": "Explore key areas of the Area 51 complex",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "bludhaven",
+      "name": "Bludhaven",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "bludhaven-explore-bludhaven",
+          "id": "940306",
+          "name": "Explore Bludhaven",
+          "points": 10,
+          "requirement": "Explore toxic-wrecked areas of downtown Bludhaven",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "gorilla-island",
+      "name": "Gorilla Island",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "gorilla-island-explore-gorilla-island",
+          "id": "940308",
+          "name": "Explore Gorilla Island",
+          "points": 10,
+          "requirement": "Explore the shipwreck and environs on Gorilla Island",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "hive-moon-base",
+      "name": "HIVE Moon Base",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "hive-moon-base-explore-the-hive-moon-site",
+          "id": "755255",
+          "name": "Explore the HIVE Moon Site",
+          "points": 10,
+          "requirement": "Explore the HIVE dig site on the Moon",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "oolong-island",
+      "name": "Oolong Island",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "oolong-island-explore-oolong-island",
+          "id": "940307",
+          "name": "Explore Oolong Island",
+          "points": 10,
+          "requirement": "Explore the enclave of Oolong Island",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "smallville",
+      "name": "Smallville",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "smallville-explore-smallville",
+          "id": "940305",
+          "name": "Explore Smallville",
+          "points": 10,
+          "requirement": "Explore key areas of Smallville, KS",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "star-labs-research-facility",
+      "name": "STAR Labs Research Facility",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "star-labs-research-facility-willpower-outage",
+          "id": "1235221",
+          "name": "Willpower Outage",
+          "points": 25,
+          "requirement": "STAR Labs Research Facility Alert: Defeat the Scion of Will before the Sliceclaws power it up",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "star-labs-research-facility-fast-and-fearless",
+          "id": "1235222",
+          "name": "Fast and Fearless",
+          "points": 25,
+          "requirement": "STAR Labs Research Facility Alert: Defeat the Scion of Fear in under 5 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "star-labs-research-facility-speed-of-light",
+          "id": "1235223",
+          "name": "Speed of Light",
+          "points": 25,
+          "requirement": "STAR Labs Research Facility Alert: Complete the alert in under 30 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "oan-sciencells",
+      "name": "Oan Sciencells",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "oan-sciencells-parole-denied",
+          "id": "1283834",
+          "name": "Parole Denied",
+          "points": 25,
+          "requirement": "Oan Sciencells Alert: Defeat Red Lantern Vice, Yellow Lantern Lyssa Drak, and Evil Star *Vice *Lyssa Drak *Evil Star",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "oan-sciencells-faster-than-light-waves",
+          "id": "1284037",
+          "name": "Faster Than Light Waves",
+          "points": 25,
+          "requirement": "Oan Sciencells Alert: Complete the Alert in under 20 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "oan-sciencells-conviction",
+          "id": "1284106",
+          "name": "Conviction",
+          "points": 25,
+          "requirement": "Oan Sciencells Alert: Complete the Alert without any players getting Knocked Out",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "coast-city",
+      "name": "Coast City",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "coast-city-temper-tantrums",
+          "id": "1309652",
+          "name": "Temper Tantrums",
+          "points": 25,
+          "requirement": "Coast City Alert: Confiscate 6 Red Power Rings from civilians at Ferris Aircraft",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "coast-city-low-battery",
+          "id": "1309658",
+          "name": "Low Battery",
+          "points": 50,
+          "requirement": "Coast City Alert: In the hangar at Ferris Aircraft, defeat the final boss fight without using any Logic Batteries",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "coast-city-intensive-group-therapy",
+          "id": "1309734",
+          "name": "Intensive Group Therapy",
+          "points": 25,
+          "requirement": "Coast City Alert: Complete the alert in less than 30 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "south-gotham-courthouse",
+      "name": "South Gotham Courthouse",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "south-gotham-courthouse-jury-tampering",
+          "id": "1449798",
+          "name": "Jury Tampering",
+          "points": 25,
+          "requirement": "South Gotham Courthouse Alert: Stack the jury with 12 humans, not allowing Brainiac Jurors to be transported to The Bailiff",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "south-gotham-courthouse-timely-closing-arguments",
+          "id": "1449799",
+          "name": "Timely Closing Arguments",
+          "points": 10,
+          "requirement": "South Gotham Courthouse Alert: Defeat the Prosecutor and Defense Attorney within 10 seconds of each other",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "south-gotham-courthouse-can-t-hide",
+          "id": "1449800",
+          "name": "Can't Hide!",
+          "points": 10,
+          "requirement": "South Gotham Courthouse Alert: Locate and defeat all three types of Stealth Units (only one can be found at a time) *Brainiac Stealth Unit Alpha *Brainiac Stealth Unit Beta *Brainiac Stealty Unit Gamma",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "south-gotham-courthouse-guilty-on-all-charges",
+          "id": "1449801",
+          "name": "Guilty On All Charges",
+          "points": 25,
+          "requirement": "South Gotham Courthouse Alert: While fighting the Supreme Justice, allow all Sentences to run their full course",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "wayward-souls",
+      "name": "Wayward Souls",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "wayward-souls-ain-t-afraid-of-no-ghosts",
+          "id": "1651571",
+          "name": "Ain't Afraid of No Ghosts",
+          "points": 10,
+          "requirement": "Wayward Souls Alert: Defeat 100 Souls in Doctor Fate's Sanctuary",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "wayward-souls-fate-in-the-balance",
+          "id": "1654485",
+          "name": "Fate in the Balance",
+          "points": 25,
+          "requirement": "Wayward Souls Alert: Successfully protect Doctor Fate as he performs the countercurse without any players getting Knocked Out",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "wayward-souls-ersatz",
+          "id": "1654486",
+          "name": "Ersatz",
+          "points": 10,
+          "requirement": "Wayward Souls Alert: Defeat 50 Counterfeit Souls",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "brothers-in-arms",
+      "name": "Brothers in Arms",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "brothers-in-arms-lexcorp-wrecker",
+          "id": "1826847",
+          "name": "LexCorp Wrecker",
+          "points": 10,
+          "requirement": "Brothers in Arms Alert: Destroy 200 parked LexCorp Vehicles in Alternate Metropolis",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "brothers-in-arms-villains-on-parade",
+          "id": "1826848",
+          "name": "Villains on Parade",
+          "points": 25,
+          "requirement": "Brothers in Arms Alert: Defeat all of the following villains in Alternate Metropolis: *Arkillo *Deathstroke *Giganta *Felix Faust *Ultra-Humanite *Metallo *Parasite *Bizarro",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "brothers-in-arms-brothers-fall-together",
+          "id": "1826850",
+          "name": "Brothers Fall Together",
+          "points": 10,
+          "requirement": "Brothers in Arms Alert: Defeat Lex Luthor and Superman in LexCorp Tower without either reviving",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "brothers-in-arms-low-beams",
+          "id": "1826851",
+          "name": "Low Beams",
+          "points": 10,
+          "requirement": "Brothers in Arms Alert: Defeat Jor-El without allowing his reinforcements to re-enable his Kryptonian Beam attack",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "brothers-in-arms-leave-them",
+          "id": "1826852",
+          "name": "Leave Them",
+          "points": 50,
+          "requirement": "Brothers in Arms Alert: Defeat Jor-El on Krypton without defeating any of the House of El reinforcements",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "brothers-in-arms-paradox-patrol",
+          "id": "1863508",
+          "name": "Paradox Patrol",
+          "points": 10,
+          "requirement": "Family Reunion Alert & Brothers in Arms Alert: Defeat the following time-traveling villains in the Speed Force tunnel: *Weather Wizard *Captain Cold *Heat Wave *Captain Boomerang",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "family-reunion",
+      "name": "Family Reunion",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "family-reunion-no-touching",
+          "id": "1859393",
+          "name": "No Touching",
+          "points": 10,
+          "requirement": "Family Reunion Alert: Complete the fight in Bruce Wayne's Office without allowing Batman's and Catwoman's shields to collide",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "family-reunion-paradox-patrol",
+          "id": "1863508",
+          "name": "Paradox Patrol",
+          "points": 10,
+          "requirement": "Family Reunion Alert & Brothers in Arms Alert: Defeat the following time-traveling villains in the Speed Force tunnel: *Weather Wizard *Captain Cold *Heat Wave *Captain Boomerang",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "family-reunion-no-return",
+          "id": "1871461",
+          "name": "No Return",
+          "points": 10,
+          "requirement": "Family Reunion Alert: Defeat Future Lex Luthor in Crime Alley without allowing him to return to the fight more than once",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "family-reunion-street-sweeper",
+          "id": "1871579",
+          "name": "Street Sweeper",
+          "points": 10,
+          "requirement": "Family Reunion Alert: Defeat all the villains running free on the streets of Alternate Gotham City *Scarecrow *Poison Ivy *Mister Freeze *Bane",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "family-reunion-missiles-missed",
+          "id": "1871861",
+          "name": "Missiles Missed",
+          "points": 10,
+          "requirement": "Family Reunion Alert: Complete the boss fight inside Bruce Wayne's Office without any player being hit by the missile barrage",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "family-reunion-don-t-dally-in-the-alley",
+          "id": "1872386",
+          "name": "Don't Dally In the Alley",
+          "points": 10,
+          "requirement": "Family Reunion Alert: Fight through Park Row Theatre and defeat Future Lex Luthor in under 10 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "trigon-s-prison",
+      "name": "Trigon's Prison",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "trigon-s-prison-hobnobbing",
+          "id": "1952172",
+          "name": "Hobnobbing",
+          "points": 10,
+          "requirement": "Trigon's Prison Alert: Defeat each of the following prominent families: *Robinson Family *Falcone Family *Wayne Family",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "trigon-s-prison-highway-to-hell",
+          "id": "1952173",
+          "name": "Highway to Hell",
+          "points": 10,
+          "requirement": "Trigon's Prison Alert: Complete the Alert in under 10 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "strike-team",
+      "name": "Strike Team",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "strike-team-leave-no-one-behind",
+          "id": "2128758",
+          "name": "Leave No One Behind",
+          "points": 10,
+          "requirement": "Strike Team Alert: Complete the final fight in the Hall of Doom Armory after having prevented every prisoner from being teleported away",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "strike-team-efficient-generator-disruption",
+          "id": "2128969",
+          "name": "Efficient Generator Disruption",
+          "points": 10,
+          "requirement": "Strike Team Alert: Disable all three construct generator beacons within two seconds of each other 11 times",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "strike-team-i-get-misty",
+          "id": "2129104",
+          "name": "I Get Misty",
+          "points": 25,
+          "requirement": "Strike Team Alert: Defeat the final foes in the JSA Headquarters in the following ways: * Without players collecting any crimson mist * Without allowing the villains to absorb any crimson mist",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "strike-team-explosive-denial",
+          "id": "2149532",
+          "name": "Explosive Denial",
+          "points": 10,
+          "requirement": "Strike Team Alert: Defeat the first boss without allowing any of the explosives to detonate",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "mist-recovery",
+      "name": "Mist Recovery",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "mist-recovery-hard-light-hacker",
+          "id": "2155277",
+          "name": "Hard Light Hacker",
+          "points": 25,
+          "requirement": "Mist Recovery Alert: Defeat the final foes on Mogo in the following ways: * After allowing them to secure every turret * Without allowing them to secure any turrets",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "mist-recovery-mist-taken-identity",
+          "id": "2156353",
+          "name": "Mist-Taken Identity",
+          "points": 25,
+          "requirement": "Mist Recovery Alert: Defeat each of the following enemies that appear inside New S.T.A.R. Labs: * Fearsome Scarecrow * Furious Bruno Mannheim * Furious Gorilla Grodd * Furious Metallo * Furious Ursa",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "mist-recovery-no-mistake",
+          "id": "2156857",
+          "name": "No Mistake",
+          "points": 25,
+          "requirement": "Mist Recovery Alert: Complete the events in New S.T.A.R. Labs without allowing the enemy to take any of the mist containers",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "themyscira-divided",
+      "name": "Themyscira Divided",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "themyscira-divided-corner-the-market",
+          "id": "2261241",
+          "name": "Corner the Market",
+          "points": 10,
+          "requirement": "Themyscira Divided Alert: Complete the Alert without allowing any bazaars in the Palace District to be retaken by the enemy",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "themyscira-divided-spicy-egg-scramble",
+          "id": "2261247",
+          "name": "Spicy Egg Scramble",
+          "points": 10,
+          "requirement": "Themyscira Divided Alert: Defeat the Phoenix in the following ways: *After allowing 9 eggs to hatch *Without allowing any eggs to hatch",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "themyscira-divided-the-last-menagerie",
+          "id": "2261283",
+          "name": "The Last Menagerie",
+          "points": 10,
+          "requirement": "Themyscira Divided Alert: Defeat Circe while she is accompanied by the following allies: *Apollonia the Enchantress *Ten-Ton Takis *Megaira of the pack *The trio of satyrs *the Phoenix",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "league-hall-security-breach",
+      "name": "League Hall: Security Breach",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "league-hall-security-breach-league-hall-secure",
+          "id": "2412790",
+          "name": "League Hall, Secure",
+          "points": 25,
+          "requirement": "Prevent the invaders from completing any part of their objectives during the League Hall: Security Breach alert *Prevent all consoles from being hacked in Command Center *Prevent all crates from being stolen in Storage Facility *Prevent all explosives from being set in Command Center *Prevent any intergang prisoners from being taken in Security Wing",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "league-hall-security-breach-hall-pass",
+          "id": "2412869",
+          "name": "Hall Pass",
+          "points": 10,
+          "requirement": "Complete the League Hall: Security Breach alert without being knocked out",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "league-hall-security-breach-null-and-void",
+          "id": "2413358",
+          "name": "Null and Void",
+          "points": 25,
+          "requirement": "Defeat the final boss in the League Hall: Security Breach alert after recharging the Nullifier at least 12 times",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "league-hall-security-breach-orange-ya-glad-ya-didn-t-use-a-barrel",
+          "id": "2429126",
+          "name": "Orange Ya Glad Ya Didn't Use A Barrel?",
+          "points": 10,
+          "requirement": "Complete the League Hall: Security Breach without using any orange Restoration barrels",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "intergang-crime-wave",
+      "name": "Intergang Crime Wave",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "intergang-crime-wave-no-eggscape",
+          "id": "2428171",
+          "name": "No Eggscape",
+          "points": 50,
+          "requirement": "Complete the Intergang Crime Wave operation by defeating Bruno Mannheim and Chang Tzu at the same time, ensuring that neither have a chance to escape",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "intergang-crime-wave-hunt-the-hunters",
+          "id": "2428177",
+          "name": "Hunt the Hunters",
+          "points": 25,
+          "requirement": "Locate and destroy 20 of the Hunter Androids hiding on Oolong Island during the Intergang Crime Wave operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "intergang-crime-wave-go-for-the-gold",
+          "id": "2428188",
+          "name": "Go for the Gold",
+          "points": 25,
+          "requirement": "Stop Intergang from stealing any of the last four pallets of gold bars from the Underground Vault during the Intergang Crime Wave operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "intergang-crime-wave-tough-on-crime",
+          "id": "2477652",
+          "name": "Tough on Crime",
+          "points": 10,
+          "requirement": "Take down 100 of the Intergang members involved in the Intergang Crime Wave operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "zamaron-conversion-chamber",
+      "name": "Zamaron Conversion Chamber",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "zamaron-conversion-chamber-release-the-crackin",
+          "id": "2582428",
+          "name": "Release the Crackin'!",
+          "points": 25,
+          "requirement": "Crack open all of the Conversion Crystals before Fatality is defeated in the Zamaron Conversion Chamber alert",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "zamaron-conversion-chamber-femme-fatale",
+          "id": "2582429",
+          "name": "Femme Fatale",
+          "points": 25,
+          "requirement": "Prevent Fatality from releasing any Star Sapphires from crystals during the Zamaron Conversion Chamber alert",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "avarice-impurity",
+      "name": "Avarice Impurity",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "avarice-impurity-untrapped",
+          "id": "2591412",
+          "name": "Untrapped",
+          "points": 25,
+          "requirement": "Disarm all of Larfleeze's traps on Oa during the Avarice Impurity operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "avarice-impurity-step-lightly",
+          "id": "2591447",
+          "name": "Step Lightly",
+          "points": 25,
+          "requirement": "Reveal all of Larfleeze's traps on Oa without triggering or disarming any of them during the Avarice Impurity operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "avarice-impurity-another-fine-mist",
+          "id": "2591657",
+          "name": "Another Fine Mist",
+          "points": 10,
+          "requirement": "Purge 112 Citrine Mist Manifestations from the Central Power Battery on Oa during the Avarice Impurity operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "avarice-impurity-plus-one",
+          "id": "2595635",
+          "name": "Plus One",
+          "points": 25,
+          "requirement": "During the Avarice Impurity operation, defeat Avaricious Penguin with each of the rescued Green Lanterns at your side, but only one of them at a time *Commander Bronya *Green Lantern Supply Officer *Commander T'Larto *Commander Skor",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "return-to-the-nexus",
+      "name": "Return to the Nexus",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "return-to-the-nexus-schroedinger-s-council",
+          "id": "2673678",
+          "name": "Schroedinger's Council",
+          "points": 25,
+          "requirement": "Defeat Brainiac with each member of the Council during the Return to the Nexus operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "return-to-the-nexus-every-little-bot-counts",
+          "id": "2676798",
+          "name": "Every Little Bot Counts",
+          "points": 10,
+          "requirement": "Repair 127 Damaged Drones during the Return to the Nexus operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "return-to-the-nexus-hit-and-myth",
+          "id": "2679109",
+          "name": "Hit and Myth",
+          "points": 10,
+          "requirement": "Take down 52 Brainiac Union Harpies during the Return to the Nexus operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "return-to-the-nexus-getting-rid-of-a-bomb",
+          "id": "2688194",
+          "name": "Getting Rid of a Bomb",
+          "points": 10,
+          "requirement": "Defeat the Brainiac Union Warlord before she can trigger any of her bombs during the Return to the Nexus operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "return-to-the-nexus-futile-efforts",
+          "id": "2688239",
+          "name": "Futile Efforts",
+          "points": 10,
+          "requirement": "Never allow Brainiac's forces to activate their teleporters outside his forcefield dome in the Prime Battleground portion of the Return to the Nexus operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "act-of-defiance",
+      "name": "Act of Defiance",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "act-of-defiance-the-gods-aren-t-listening",
+          "id": "2687724",
+          "name": "The Gods Aren't Listening",
+          "points": 25,
+          "requirement": "Prevent Hippolyta from activating any of the elemental statues during the Act of Defiance operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "act-of-defiance-fire-hydrant",
+          "id": "2687734",
+          "name": "Fire Hydrant",
+          "points": 25,
+          "requirement": "Defeat 13 Shades by luring them into the Hydra's fire during the Act of Defiance operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "act-of-defiance-throw-shade",
+          "id": "2687746",
+          "name": "Throw Shade",
+          "points": 25,
+          "requirement": "Prevent Shade of Strategos Ambrosios from consuming any of his allies in the Act of Defiance operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "act-of-defiance-lightbringer",
+          "id": "2687848",
+          "name": "Lightbringer",
+          "points": 10,
+          "requirement": "Carry the Light of Athena to the Gates of Tartarus and defeat the Cursed Shade during the Act of Defiance operation",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "fatal-exams",
+      "name": "Fatal Exams",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "fatal-exams-perfect-grades",
+          "id": "2770768",
+          "name": "Perfect Grades",
+          "points": 25,
+          "requirement": "During the Fatal Exams operation, earn a passing grade on each of Granny Goodness' Tests and the Extra Credit in a single run",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "fatal-exams-all-pupils-tested",
+          "id": "2770903",
+          "name": "All Pupils Tested",
+          "points": 25,
+          "requirement": "During the Fatal Exams operation, defeat each Brainwashed enemy *Brainwashed Hawkgirl *Brainwashed Kid Flash *Brainwashed Weather Wizard *Brainwashed Clayface *Brainwashed Major Force *Brainwashed Supergirl *Brainwashed Mister Miracle *Brainwashed Big Barda",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "fatal-exams-granny-goodness-s-1st-grade",
+          "id": "2771191",
+          "name": "Granny Goodness's 1st Grade",
+          "points": 10,
+          "requirement": "During the Fatal Exams operation's first test, never allow Brainwashed Hawkgirl, Brainwashed Kid Flash, or Brainwashed Weather Wizard to get all three augments at once",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "fatal-exams-granny-goodness-s-2nd-grade",
+          "id": "2771196",
+          "name": "Granny Goodness's 2nd Grade",
+          "points": 10,
+          "requirement": "During the Fatal Exams operation's second test, disable the Wind Tunnel before time expires",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "fatal-exams-granny-goodness-s-3rd-grade",
+          "id": "2771213",
+          "name": "Granny Goodness's 3rd Grade",
+          "points": 10,
+          "requirement": "During the Fatal Exams operation's third test, do not allow all allies to have an Apokoliptian Mark simultaneously",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "fatal-exams-extra-credit-for-granny",
+          "id": "2834447",
+          "name": "Extra Credit for Granny",
+          "points": 10,
+          "requirement": "During the Fatal Exams operation, earn Granny Goodness's Extra Credit by disabling all of the energy conduit nodes on the first attempt before Brainwashed Mister Miracle and Brainwashed Big Barda become shielded",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "fatal-exams-granny-goodness-s-4th-grade",
+          "id": "2834473",
+          "name": "Granny Goodness's 4th Grade",
+          "points": 10,
+          "requirement": "During the Fatal Exams operation's fourth test, assemble the Apokoliptian Doom Device before time expires",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "midnight-masquerade",
+      "name": "Midnight Masquerade",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "midnight-masquerade-party-crasher",
+          "id": "1381123",
+          "name": "Party Crasher",
+          "points": 10,
+          "requirement": "The Midnight Masquerade Alert: Complete the Alert 15 times",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "midnight-masquerade-the-witching-hourglass",
+          "id": "1609792",
+          "name": "The Witching Hourglass",
+          "points": 10,
+          "requirement": "Midnight Masquerade Alert: Complete the Alert in under 7 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "atlantean-outpost",
+      "name": "Atlantean Outpost",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "atlantean-outpost-maritimed",
+          "id": "1524844",
+          "name": "Maritimed",
+          "points": 10,
+          "requirement": "Atlantean Outpost Alert: Complete the Alert in under 4 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "atlantean-outpost-full-net",
+          "id": "1524845",
+          "name": "Full Net",
+          "points": 25,
+          "requirement": "Atlantean Outpost Alert: Defeat Ocean Master/Aquaman after defeating all Mutineers/Atlanteans",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "atlantean-outpost-wave-runner",
+          "id": "1524888",
+          "name": "Wave Runner",
+          "points": 10,
+          "requirement": "Atlantean Outpost Alert: Complete the Alert 10 times",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "secret-research-facility",
+      "name": "Secret Research Facility",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "secret-research-facility-slashing-through-the-snow",
+          "id": "1741125",
+          "name": "Slashing Through the Snow",
+          "points": 25,
+          "requirement": "Secret Research Facility Alert: Complete the Alert in under 7 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "secret-research-facility-season-s-beatings",
+          "id": "1741298",
+          "name": "Season's Beatings",
+          "points": 10,
+          "requirement": "Secret Research Facility Alert: Transport 20 Shielded Orange Lantern Constructs to Energy Emitters",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "sewer-rendezvous",
+      "name": "Sewer Rendezvous",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "sewer-rendezvous-tech-savvy",
+          "id": "1877398",
+          "name": "Tech Savvy",
+          "points": 10,
+          "requirement": "Sewer Rendezvous Alert: Complete the Alert without losing any Lead Technicians",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "sewer-rendezvous-allergic-reaction",
+          "id": "1877399",
+          "name": "Allergic Reaction",
+          "points": 10,
+          "requirement": "Sewer Rendezvous Alert: Complete the Alert with neither Swamp Thing nor any players touching Spore Clouds",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "hall-of-doom",
+      "name": "Hall of Doom",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "hall-of-doom-bombs-away",
+          "id": "1545903",
+          "name": "Bombs, Away!",
+          "points": 25,
+          "requirement": "Hall of Doom Alert (Normal): Defeat the Hall of Doom without anyone being struck by a bomb when fighting the Legion of Doom.",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "kaznian-necropolis",
+      "name": "Kaznian Necropolis",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://dcuniverseonline.fandom.com/wiki/Alerts",
+      "coverage": "Partial: public catalog records explicitly naming this alert or operation; not an exhaustive mission feat list. Entry level and CR unverified.",
+      "feats": [
+        {
+          "key": "kaznian-necropolis-it-s-a-shutout",
+          "id": "1772152",
+          "name": "It's a Shutout!",
+          "points": 50,
+          "requirement": "Kaznian Necropolis Alert or Raid: Complete the following feats: * Finders Keepers * No Take Backsies * Hold the Door! * Conveyer Belt Seance Grants title: Perfect Gamer",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    }
+  ]
+}

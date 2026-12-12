@@ -1,0 +1,658 @@
+{
+  "reviewed_on": "2026-12-12",
+  "sources": [
+    "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+  ],
+  "missions": [
+    {
+      "key": "ferris-aircraft",
+      "name": "Ferris Aircraft",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "ferris-aircraft-not-that-repulsive",
+          "id": "1310193",
+          "name": "Not that Repulsive",
+          "points": 10,
+          "requirement": "Ferris Aircraft Duo: Defeat Vice without restarting the repulsor",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "ferris-aircraft-twice-the-speed-of-light",
+          "id": "1310194",
+          "name": "Twice the Speed of Light",
+          "points": 10,
+          "requirement": "Ferris Aircraft Duo: Finish the Duo in 7 minutes or less",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "flashback",
+      "name": "Flashback",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "flashback-quickly-into-the-past",
+          "id": "1375861",
+          "name": "Quickly, Into the Past",
+          "points": 10,
+          "requirement": "Flashback Duo: Complete the Duo in under 7 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "flashback-for-my-next-trick",
+          "id": "1376076",
+          "name": "For My Next Trick!",
+          "points": 10,
+          "requirement": "Flashback Duo: Defeat Abra Kadabra while all Prototype Riot-Bots are active without any players getting Knocked Out",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "flashback-play-on",
+          "id": "1376082",
+          "name": "Play On",
+          "points": 25,
+          "requirement": "Flashback Duo: Complete the Duo without destroying any Sonic Emitters",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "riverfront-center",
+      "name": "Riverfront Center",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "riverfront-center-riverfront-shortsale",
+          "id": "1439558",
+          "name": "Riverfront Shortsale",
+          "points": 10,
+          "requirement": "Riverfront Center Duo: Complete the Duo in under 10 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "riverfront-center-come-with-me-if-you-want-to-live",
+          "id": "1439573",
+          "name": "Come With Me If You Want To Live",
+          "points": 10,
+          "requirement": "Save 250 Civilians in The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "riverfront-center-pod-breaker",
+          "id": "1439575",
+          "name": "Pod Breaker",
+          "points": 10,
+          "requirement": "Destroy 250 Cybernetic Viral Pods in The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "riverfront-center-bomb-squad",
+          "id": "1439577",
+          "name": "Bomb Squad",
+          "points": 10,
+          "requirement": "Detonate 250 Bombs in The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "riverfront-center-conversion-therapy",
+          "id": "1439582",
+          "name": "Conversion Therapy",
+          "points": 10,
+          "requirement": "Complete all The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "gotham-hospital",
+      "name": "Gotham Hospital",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "gotham-hospital-no-waiting-room",
+          "id": "1439559",
+          "name": "No Waiting Room",
+          "points": 10,
+          "requirement": "Gotham Hospital Duo: Complete the Duo in under 10 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "gotham-hospital-come-with-me-if-you-want-to-live",
+          "id": "1439573",
+          "name": "Come With Me If You Want To Live",
+          "points": 10,
+          "requirement": "Save 250 Civilians in The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "gotham-hospital-pod-breaker",
+          "id": "1439575",
+          "name": "Pod Breaker",
+          "points": 10,
+          "requirement": "Destroy 250 Cybernetic Viral Pods in The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "gotham-hospital-bomb-squad",
+          "id": "1439577",
+          "name": "Bomb Squad",
+          "points": 10,
+          "requirement": "Detonate 250 Bombs in The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "gotham-hospital-conversion-therapy",
+          "id": "1439582",
+          "name": "Conversion Therapy",
+          "points": 10,
+          "requirement": "Complete all The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "riverside-hotel",
+      "name": "Riverside Hotel",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "riverside-hotel-brief-stay",
+          "id": "1439560",
+          "name": "Brief Stay",
+          "points": 10,
+          "requirement": "Riverside Hotel Duo: Complete the Duo in under 10 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "riverside-hotel-come-with-me-if-you-want-to-live",
+          "id": "1439573",
+          "name": "Come With Me If You Want To Live",
+          "points": 10,
+          "requirement": "Save 250 Civilians in The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "riverside-hotel-pod-breaker",
+          "id": "1439575",
+          "name": "Pod Breaker",
+          "points": 10,
+          "requirement": "Destroy 250 Cybernetic Viral Pods in The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "riverside-hotel-bomb-squad",
+          "id": "1439577",
+          "name": "Bomb Squad",
+          "points": 10,
+          "requirement": "Detonate 250 Bombs in The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "riverside-hotel-conversion-therapy",
+          "id": "1439582",
+          "name": "Conversion Therapy",
+          "points": 10,
+          "requirement": "Complete all The Battle for Earth Duos (Gotham Hospital, Riverside Hotel, Riverfront Center)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "shady-nightclub",
+      "name": "Shady Nightclub",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "shady-nightclub-making-it-safe",
+          "id": "1625207",
+          "name": "Making It Safe",
+          "points": 10,
+          "requirement": "Shady Nightclub Duo: Defeat each of the following villains in the final fight: * Professor Zoom * Solomon Grundy * Mister Freeze * Deathstroke * Black Adam * Bizarro",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "shady-nightclub-exigent-circumstances",
+          "id": "1625420",
+          "name": "Exigent Circumstances",
+          "points": 10,
+          "requirement": "Shady Nightclub Duo: Complete the Duo in under 7 minutes",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "shady-nightclub-school-of-hard-knocks-shady-nightclub",
+          "id": "1626045",
+          "name": "School of Hard Knocks: Shady Nightclub",
+          "points": 10,
+          "requirement": "Shady Nightclub Duo: Defeat Gorilla Grodd and his ally without using any consumable items or Supercharge abilities",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "tunnel-of-lust",
+      "name": "Tunnel of Lust",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "tunnel-of-lust-unlucky-in-lust",
+          "id": "1952483",
+          "name": "Unlucky In Lust",
+          "points": 10,
+          "requirement": "Tunnel of Lust Duo: Defeat every Greater Lust Demon (Count: 11)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "tunnel-of-lust-fan-club",
+          "id": "1952902",
+          "name": "Fan Club",
+          "points": 10,
+          "requirement": "Tunnel of Lust Duo: Defeat the Fanatic of Lust without destroying any Idols of Jacob",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "tunnel-of-lust-hard-to-get",
+          "id": "1954046",
+          "name": "Hard To Get",
+          "points": 10,
+          "requirement": "Tunnel of Lust Duo: Defeat Jacob before he uses his Devotion ability 4 times",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "tunnel-of-lust-multitude-of-sins",
+          "id": "1967634",
+          "name": "Multitude of Sins",
+          "points": 25,
+          "requirement": "Tunnel of Lust, Knightsdome Arena, & Ruined Cathedral Duos: Defeat Jack, James, or Julius 17 times",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "knightsdome-arena",
+      "name": "Knightsdome Arena",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "knightsdome-arena-multitude-of-sins",
+          "id": "1967634",
+          "name": "Multitude of Sins",
+          "points": 25,
+          "requirement": "Tunnel of Lust, Knightsdome Arena, & Ruined Cathedral Duos: Defeat Jack, James, or Julius 17 times",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "knightsdome-arena-no-penalty-box",
+          "id": "1977642",
+          "name": "No Penalty Box",
+          "points": 10,
+          "requirement": "Knightsdome Arena Duo: Complete the Duo without getting Knocked Out",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "knightsdome-arena-no-waiting",
+          "id": "1977656",
+          "name": "No Waiting",
+          "points": 10,
+          "requirement": "Knightsdome Arena Duo: Defeat the second group of enthralled citizens within 1 minute of defeating the first group",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "ruined-cathedral",
+      "name": "Ruined Cathedral",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "ruined-cathedral-multitude-of-sins",
+          "id": "1967634",
+          "name": "Multitude of Sins",
+          "points": 25,
+          "requirement": "Tunnel of Lust, Knightsdome Arena, & Ruined Cathedral Duos: Defeat Jack, James, or Julius 17 times",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "ruined-cathedral-full-house",
+          "id": "1978471",
+          "name": "Full House",
+          "points": 10,
+          "requirement": "Ruined Cathedral Duo: Defeat the following bosses: *Jared *Jack *Mistress of Crows *Smoldering Wrath *Keeper of the Dead *Gentleman Ghost *Mammoth *Psimon",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "ruined-cathedral-light-my-fire",
+          "id": "1978539",
+          "name": "Light My Fire",
+          "points": 10,
+          "requirement": "Ruined Cathedral Duo: Defeat Jared before he uses all 4 braziers",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "ruined-cathedral-it-s-a-trap",
+          "id": "1979493",
+          "name": "It's a Trap",
+          "points": 10,
+          "requirement": "Ruined Cathedral Duo: Use the Fire Trap to defeat all 12 cultists",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "supply-lines",
+      "name": "Supply Lines",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "supply-lines-fully-stocked",
+          "id": "2243974",
+          "name": "Fully Stocked",
+          "points": 10,
+          "requirement": "Supply Lines Duo: Defeat each of the following bosses: *Eugenios the Vindictive *General Tisiphone *Heartripper *Revered Athlete Statue *Ruckus *Xene the Mutilator",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "supply-lines-keep-it-safe",
+          "id": "2243975",
+          "name": "Keep It Safe",
+          "points": 50,
+          "requirement": "Supply Lines Duo: Pick up the crate at the start of the Duo and deliver it safely to the docks (protect it with your life!)",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "port-of-paradise",
+      "name": "Port of Paradise",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "port-of-paradise-don-t-go-ballistic",
+          "id": "2261088",
+          "name": "Don't Go Ballistic",
+          "points": 25,
+          "requirement": "Port of Paradise Duo: Defeat the final boss without using the Ballista",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "port-of-paradise-no-port-in-this-storm",
+          "id": "2261106",
+          "name": "No Port in This Storm",
+          "points": 25,
+          "requirement": "Port of Paradise Duo: Defeat the Amazon captain guarding the dock without allowing her aura to buff any of her allies",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "port-of-paradise-port-authority",
+          "id": "2261171",
+          "name": "Port Authority",
+          "points": 10,
+          "requirement": "Port of Paradise Duo: Complete all of the following objectives in each section of the Duo: *Restore a ballista in the Munitions Depot *Restore a ballista in the Foundry Warehouse *Restore a ballista in the Armory *Restore a ballista in the Apothecary Storage area *Rescue allies in the Apothecary Storage area *Rescue allies in the Armory *Rescue allies in the Foundry Warehouse *Rescue allies in the Munitions Depot *Destroy barricades in the Apothecary Storage area *Destroy barricades in the Armory *Destroy barricades in the Foundry Warehouse *Destroy barricades in the Munitions Depot *Obtain the key to the Arsenal Stockpile from the Apothecary Storage area *Obtain the key to the Arsenal Stockpile from the Armory *Obtain the key to the Arsenal Stockpile from the Foundry Warehouse *Obtain the key to the Arsenal Stockpile from the Munitions Depot",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "spark-of-ion",
+      "name": "Spark of Ion",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "spark-of-ion-orange-you-special",
+          "id": "2582557",
+          "name": "Orange You Special?",
+          "points": 25,
+          "requirement": "Complete the Spark of Ion duo without breaking any orange Restoration barrels",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "spark-of-ion-cold-hands-warm-heart",
+          "id": "2582572",
+          "name": "Cold Hands, Warm Heart",
+          "points": 50,
+          "requirement": "Never defeat an Orange Lantern while fighting Avaricious Captain Cold and Avaricious Cheetah during the Spark of Ion duo",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "spark-of-ion-hot-potato",
+          "id": "2582573",
+          "name": "Hot Potato",
+          "points": 25,
+          "requirement": "Avoid being hit by Glomulus's Greedy Butthead attack in the Spark of Ion duo",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "spark-of-ion-ice-work",
+          "id": "2610069",
+          "name": "Ice Work!",
+          "points": 25,
+          "requirement": "Defeat Avaricious Captain Cold without letting him complete his Orange Freeze Out attack during the Spark of Ion duo",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "league-hall-malfunction",
+      "name": "League Hall: Malfunction",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "league-hall-malfunction-power-down-prevented",
+          "id": "2816774",
+          "name": "Power Down Prevented",
+          "points": 25,
+          "requirement": "In the League Hall: Malfunction duo, defeat Mad Harriet and all Parademons before any of the transformers are destroyed",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "league-hall-malfunction-coordinated-quarantine",
+          "id": "2816786",
+          "name": "Coordinated Quarantine",
+          "points": 10,
+          "requirement": "During the League Hall: Malfunction duo, successfully use the teleporter consoles every time they are active during the security wing escape",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "league-hall-malfunction-partial-power-preserved",
+          "id": "2816815",
+          "name": "Partial Power Preserved",
+          "points": 50,
+          "requirement": "During the League Hall: Malfunction duo, defeat Mad Harriet before all of the transformers are destroyed",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "league-hall-malfunction-breakout-bust-up",
+          "id": "2823529",
+          "name": "Breakout Bust-Up",
+          "points": 25,
+          "requirement": "During the League Hall: Malfunction duo, defeat and recapture each of the iconic holding cell escapees *Bane *Queen Bee *Whisper A'Daire *Killer Croc *Hush",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    },
+    {
+      "key": "resource-recovery",
+      "name": "Resource Recovery",
+      "min_cr": null,
+      "min_level": null,
+      "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+      "coverage": "Partial: only public catalog records explicitly naming this Duo; catalog is not exhaustive. Shared feats retain their full multi-mission requirements. Combat Rating, level, and alignment are unverified.",
+      "feats": [
+        {
+          "key": "resource-recovery-battle-disadvantage",
+          "id": "2841823",
+          "name": "Battle Disadvantage",
+          "points": 10,
+          "requirement": "During the Resource Recovery duo, defeat Dregg Battle Master without allowing him to gain the Battle Advantage buff",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "resource-recovery-rune-energy-crisis",
+          "id": "2841824",
+          "name": "Rune Energy Crisis",
+          "points": 10,
+          "requirement": "During the Resource Recovery duo, defeat Dregg Rune Master without allowing him to absorb any rune energy",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "resource-recovery-not-much-of-a-choice",
+          "id": "2841949",
+          "name": "Not Much of a Choice",
+          "points": 10,
+          "requirement": "Defeat the Final Boss in the Resource Recovery duo at least once with each power type he can acquire *Controller Powers *Healer Powers *Tank Powers",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        },
+        {
+          "key": "resource-recovery-path-judgment",
+          "id": "2842112",
+          "name": "Path Judgment",
+          "points": 25,
+          "requirement": "Complete the Resource Recovery duo 8 times after ignoring your iconic ally and taking the other path",
+          "alignment": null,
+          "source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog",
+          "id_source": "https://toondata-census.brandonjoea3.workers.dev/feat-catalog"
+        }
+      ]
+    }
+  ]
+}
