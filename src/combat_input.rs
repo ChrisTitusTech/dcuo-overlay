@@ -1562,11 +1562,9 @@ fn run(shared: Arc<Shared>) {
                     }
                     // Never delay cancellation, recovery or pending confirmations.
                     // Re-evaluate the latest snapshot rather than queueing work.
-                    if !budget.ready(Instant::now()) {
-                        return Ok(());
-                    }
+                    let command_ready = budget.ready(Instant::now());
                     let activity_due = shared.experimental && next_activity.is_none_or(|until| Instant::now() >= until);
-                    if activity_due {
+                    if activity_due && command_ready {
                         let temporary;
                         let l = if u.mode != InputMode::Combat {
                             let Ok(reservation) = reserve(Owner::Combat) else {
@@ -1710,6 +1708,7 @@ fn run(shared: Arc<Shared>) {
                                 publish(&shared, State::Armed, format!("Returned to camp ({drift:.0}u)"));
                             }
                             CampDecision::Move(drift) if shared.experimental && camp_retry_after.is_none_or(|until| now >= until) => {
+                                if !budget.movement_ready(now) { return Ok(()); }
                                 let temporary;
                                 let l = if u.mode == InputMode::Camp {
                                     let Ok(reservation) = reserve(Owner::Combat) else { return Ok(()); };
@@ -1738,7 +1737,6 @@ fn run(shared: Arc<Shared>) {
                                     return Ok(());
                                 }
                                 let client = native.as_mut().ok_or("Native movement bridge unavailable")?;
-                                budget.charge(Instant::now());
                                 dispatch_started = true;
                                 let outcome = client.move_step(
                                     &s.binding, anchor.xyz.map(|v| v as f32), CampAnchor::ARRIVAL_RADIUS as f32, move_deadline,
@@ -1757,7 +1755,9 @@ fn run(shared: Arc<Shared>) {
                                             || backend.validate(&s.binding, shared.experimental).is_err()
                                     },
                                 )?;
-                                if let Some(reason) = native_action_result(outcome, &mut dispatch_started, &mut budget, "movement") {
+                                let guard = native_action_result(outcome, &mut dispatch_started, &mut budget, "movement");
+                                budget.movement_finished(Instant::now(), guard.is_some());
+                                if let Some(reason) = guard {
                                     if client.needs_reconnect() {
                                         return Err(format!("Native movement bridge needs reconnect: {reason}"));
                                     }
@@ -1770,7 +1770,7 @@ fn run(shared: Arc<Shared>) {
                             _ => {}
                         }
                     }
-                    if u.mode != InputMode::Combat { return Ok(()); }
+                    if u.mode != InputMode::Combat || !command_ready { return Ok(()); }
                     let l = lease.as_ref().ok_or("Input lease missing")?;
                     if preflight_after.is_some_and(|until| Instant::now() < until)
                         || preflight_sequence.is_some_and(|seq| s.sequence <= seq)
@@ -2555,6 +2555,8 @@ mod tests {
                 "test",
             );
             assert!(!started);
+            assert!(!budget.movement_ready(Instant::now() + Duration::from_secs(1)));
+            assert!(budget.movement_ready(Instant::now() + Duration::from_secs(2)));
             assert!(!budget.ready(Instant::now() + Duration::from_secs(1)));
             assert!(budget.ready(Instant::now() + Duration::from_secs(2)));
         }

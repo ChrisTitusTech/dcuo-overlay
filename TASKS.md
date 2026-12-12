@@ -6,10 +6,12 @@
   Record the current position on enable, retain it across combat changes and
   clear it on Camp Off, Stop or a changed process, character or world.
 - [x] Support return movement without combat rules or targeting. Keep the
-  shared budget, native movement checks, input ownership and cancellation.
+  native movement checks, input ownership and cancellation.
   Restrict the noncombat Camp helper to activity and movement.
 - [x] Exercise the dock switch with synthetic clicks, the return thresholds,
   stale captures, binding changes, permission combinations and emergency Stop.
+- [x] Pace Camp steps independently of casts, targeting and anti-away.
+  Keep physical input backoff and emergency Stop shared across actions.
 - [ ] Verify movement in a live supported session using the matching app and
   helper build. Offline checks do not establish navigation around obstacles.
 
@@ -18,7 +20,7 @@
 - [x] Request anti-away on ordinary startup and when Auto Combat switches off.
   Restrict the helper to activity and observation, keep Broker available between
   events and require fresh gameplay after mode changes. Stop cancels both modes.
-- [x] Share one attempt budget across activity, movement, targeting and casts.
+- [x] Share one attempt budget across activity, targeting and casts.
   Log native acknowledgements and guards separately. Physical conflicts defer
   all new commands. Cancellation and confirmation stay responsive.
 - [x] Cover mode switches, emergency cancellation, user reset, restricted helper

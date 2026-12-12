@@ -3,6 +3,7 @@
 use std::collections::VecDeque;
 use std::time::{Duration, Instant};
 
+const MOVEMENT_INTERVAL: Duration = Duration::from_millis(16);
 const MIN_INTERVAL: Duration = Duration::from_millis(250);
 const WINDOW: Duration = Duration::from_secs(5);
 const WINDOW_ATTEMPTS: usize = 8;
@@ -12,15 +13,35 @@ const CONFLICT_BACKOFF: Duration = Duration::from_secs(2);
 pub(crate) struct CommandBudget {
     attempts: VecDeque<Instant>,
     conflict: Option<Instant>,
+    movement_after: Option<Instant>,
 }
 
 impl CommandBudget {
+    fn input_clear(&self, now: Instant) -> bool {
+        self.conflict.is_none_or(|then| {
+            now.checked_duration_since(then)
+                .is_some_and(|age| age >= CONFLICT_BACKOFF)
+        })
+    }
+
+    pub(crate) fn movement_ready(&self, now: Instant) -> bool {
+        self.input_clear(now) && self.movement_after.is_none_or(|until| now >= until)
+    }
+
+    // Each step represents one frame. Pace from the reply so a slow bridge
+    // never builds up a burst of overdue steps.
+    pub(crate) fn movement_finished(&mut self, now: Instant, guarded: bool) {
+        let delay = if guarded {
+            MIN_INTERVAL
+        } else {
+            MOVEMENT_INTERVAL
+        };
+        self.movement_after = Some(now + delay);
+    }
+
     pub(crate) fn ready(&self, now: Instant) -> bool {
         let elapsed = |then| now.checked_duration_since(then);
-        if self
-            .conflict
-            .is_some_and(|then| elapsed(then).is_none_or(|age| age < CONFLICT_BACKOFF))
-        {
+        if !self.input_clear(now) {
             return false;
         }
         if self
@@ -88,6 +109,36 @@ mod tests {
         budget.charge(start + WINDOW);
         assert!(!budget.ready(start + WINDOW));
         assert!(budget.ready(start + WINDOW + MIN_INTERVAL));
+    }
+
+    #[test]
+    fn movement_continues_through_a_full_window_without_consuming_commands() {
+        let start = Instant::now();
+        let mut budget = CommandBudget::default();
+        for index in 0..WINDOW_ATTEMPTS {
+            budget.charge(start + MIN_INTERVAL * index as u32);
+        }
+        for tick in 0..188 {
+            let now = start + Duration::from_secs(2) + Duration::from_millis(16 * tick);
+            assert!(!budget.ready(now));
+            assert!(budget.movement_ready(now));
+            budget.movement_finished(now, false);
+            assert!(!budget.movement_ready(now + Duration::from_millis(15)));
+        }
+        assert!(budget.ready(start + WINDOW));
+    }
+
+    #[test]
+    fn delayed_movement_replies_and_guards_restart_their_waits() {
+        let mut budget = CommandBudget::default();
+        let start = Instant::now();
+        budget.movement_finished(start, false);
+        let later = start + Duration::from_secs(1);
+        assert!(budget.movement_ready(later));
+        budget.movement_finished(later, true);
+        assert!(budget.ready(later));
+        assert!(!budget.movement_ready(later + Duration::from_millis(249)));
+        assert!(budget.movement_ready(later + Duration::from_millis(250)));
     }
 
     #[test]

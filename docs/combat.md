@@ -141,8 +141,11 @@ retains its explicit initial 30-second start request. Ctrl+Shift+F8 remains an
 optional arming shortcut while session permission is enabled. Ctrl+Alt application
 shortcuts are never registered.
 
-Casts, target selection, camp steps and activity share a local budget. Attempts
-must be at least 250 ms apart, with at most eight in any rolling five seconds.
+Casts, target selection and activity share a local budget. Attempts must be
+at least 250 ms apart, with at most eight in any rolling five seconds.
+Camp steps use a separate timer starting at each reply. The next step waits
+at least 16 ms after success or 250 ms after a guard. Only one request can
+be in flight at a time.
 A physical input conflict pauses new attempts for two seconds. These limits
 do not delay Stop, release or confirmation, and waiting does not queue commands.
 They are local defaults. The server's kick threshold, if any, remains unknown.

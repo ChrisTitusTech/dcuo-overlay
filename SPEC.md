@@ -148,8 +148,10 @@ Start returning beyond 100 horizontal units and stop within 35. Clear beyond
 2500 horizontal units or 400 vertical units. Apply the same input ownership,
 freshness, gameplay and cancellation checks with or without Auto Combat.
 
-New native actions share a rolling limit of eight attempts per five seconds,
-at least 250 ms apart. Physical input conflicts defer all actions for two seconds.
+Casts, targeting and activity share a rolling limit of eight attempts per five
+seconds, at least 250 ms apart. Camp movement waits at least 16 ms after an
+acknowledged step or 250 ms after a guard, independently of that limit.
+Physical input conflicts defer all actions for two seconds.
 Stop, release and pending confirmations bypass the limiter. Record guarded
 attempts separately from native acknowledgements and observed outcomes.
 
