@@ -875,11 +875,28 @@ fn accept_hotkey_reset(shared: &Shared, generation: u64, epoch: u64) -> Option<u
 fn native_action_result(
     result: crate::native_bridge::NativeActionResult,
     dispatch_started: &mut bool,
+    budget: &mut crate::command_budget::CommandBudget,
+    action: &str,
 ) -> Option<String> {
     match result {
-        crate::native_bridge::NativeActionResult::Completed => None,
+        crate::native_bridge::NativeActionResult::Completed => {
+            if !cfg!(test) {
+                crate::combat_log::record("ack", format!("{action} acknowledged by native helper"));
+            }
+            None
+        }
         crate::native_bridge::NativeActionResult::Guarded(reason) => {
             *dispatch_started = false;
+            // Only a typed no-invocation result may enter this branch. Text
+            // matching can extend a wait, never authorize an action.
+            let physical = reason.contains("physically held") || reason.contains("Physical ");
+            if physical {
+                budget.physical_conflict(Instant::now());
+            }
+            if !cfg!(test) {
+                let wait = if physical { " (2s input backoff)" } else { "" };
+                crate::combat_log::record("guard", format!("{action} skipped{wait}: {reason}"));
+            }
             Some(reason)
         }
     }
@@ -944,6 +961,7 @@ fn run(shared: Arc<Shared>) {
     let mut recovery_fresh_after: Option<Instant> = None;
     let mut returning_to_camp: Option<(Instant, f64)> = None;
     let mut camp_retry_after: Option<Instant> = None;
+    let mut budget = crate::command_budget::CommandBudget::default();
     let mut next_move_step: Option<Instant> = None;
     let mut next_activity: Option<Instant> = None;
     let mut preflight_after: Option<Instant> = None;
@@ -1447,6 +1465,11 @@ fn run(shared: Arc<Shared>) {
                     if native.as_ref().is_some_and(|client| client.needs_reconnect()) {
                         return Err("Native helper stopped; waiting for verified recovery".into());
                     }
+                    // Never delay cancellation, recovery or pending confirmations.
+                    // Re-evaluate the latest snapshot rather than queueing work.
+                    if !budget.ready(Instant::now()) {
+                        return Ok(());
+                    }
                     if shared.experimental
                         && next_activity.is_none_or(|until| Instant::now() >= until)
                     {
@@ -1511,6 +1534,7 @@ fn run(shared: Arc<Shared>) {
                             "Recording native activity to keep the character active",
                         );
                         let client = native.as_mut().ok_or("Native activity bridge unavailable")?;
+                        budget.charge(Instant::now());
                         dispatch_started = true;
                         let outcome = client
                             .activity(&s.binding, activity_deadline, || {
@@ -1526,7 +1550,7 @@ fn run(shared: Arc<Shared>) {
                                     || shared.authorization_epoch.load(Ordering::Acquire) != epoch
                                     || backend.validate(&s.binding, shared.experimental).is_err()
                             })?;
-                        let deferred = native_action_result(outcome, &mut dispatch_started);
+                        let deferred = native_action_result(outcome, &mut dispatch_started, &mut budget, "activity");
                         if client.needs_reconnect() {
                             return Err(format!("Native activity helper stopped: {}", deferred.as_deref().unwrap_or("activity confirmed")));
                         }
@@ -1637,6 +1661,7 @@ fn run(shared: Arc<Shared>) {
                                         anchor.xyz[1] as f32,
                                         anchor.xyz[2] as f32,
                                     ];
+                                    budget.charge(Instant::now());
                                     dispatch_started = true;
                                     let outcome = client.move_step(
                                         &s.binding,
@@ -1661,7 +1686,7 @@ fn run(shared: Arc<Shared>) {
                                         },
                                     )?;
                                     if let Some(reason) =
-                                        native_action_result(outcome, &mut dispatch_started)
+                                        native_action_result(outcome, &mut dispatch_started, &mut budget, "movement")
                                     {
                                         if client.needs_reconnect() {
                                             return Err(format!(
@@ -1762,6 +1787,7 @@ fn run(shared: Arc<Shared>) {
                                 "Selecting one native hostile target; awaiting fresh confirmation",
                             );
                             let client = native.as_mut().ok_or("Native target bridge unavailable")?;
+                            budget.charge(Instant::now());
                             dispatch_started = true;
                             let outcome = client
                                 .select_target(&u.config, &candidate, || {
@@ -1782,7 +1808,7 @@ fn run(shared: Arc<Shared>) {
                                             .is_err()
                                 })?;
                             if let Some(reason) =
-                                native_action_result(outcome, &mut dispatch_started)
+                                native_action_result(outcome, &mut dispatch_started, &mut budget, "target selection")
                             {
                                 preflight_after =
                                     Some(Instant::now() + Duration::from_millis(300));
@@ -1874,6 +1900,7 @@ fn run(shared: Arc<Shared>) {
                             return Err("Native combat currently supports ability slots 2/3".into());
                         }
                         let client = native.as_mut().ok_or("Native ability bridge unavailable")?;
+                        budget.charge(Instant::now());
                         dispatch_started = true;
                         let outcome = client
                             .cast(&u.config, intent, || {
@@ -1890,7 +1917,7 @@ fn run(shared: Arc<Shared>) {
                                     || Instant::now() >= intent.expires_at
                                     || backend.validate(&s.binding, shared.experimental).is_err()
                             })?;
-                        if let Some(reason) = native_action_result(outcome, &mut dispatch_started) {
+                        if let Some(reason) = native_action_result(outcome, &mut dispatch_started, &mut budget, "cast") {
                             preflight_after = Some(Instant::now() + Duration::from_millis(300));
                             preflight_sequence = Some(s.sequence);
                             publish(
@@ -2338,14 +2365,38 @@ mod tests {
         assert!(cast.check_deadline(now + Duration::from_secs(3)).is_err());
     }
     #[test]
+    fn physical_guard_inhibits_other_command_types_without_holding_delivery() {
+        let mut budget = crate::command_budget::CommandBudget::default();
+        for reason in [
+            "Physical modifier conflicts with native activity",
+            "Requested ability or modifier key is physically held",
+            "Physical key conflicts with camp return",
+            "Physical ability or modifier input conflicts with selection",
+        ] {
+            let mut started = true;
+            native_action_result(
+                crate::native_bridge::NativeActionResult::Guarded(reason.into()),
+                &mut started,
+                &mut budget,
+                "test",
+            );
+            assert!(!started);
+            assert!(!budget.ready(Instant::now() + Duration::from_secs(1)));
+            assert!(budget.ready(Instant::now() + Duration::from_secs(2)));
+        }
+    }
+    #[test]
     fn native_guarded_ack_cools_down_but_completed_or_unknown_dispatch_stays_uncertain() {
         let mut started = true;
+        let mut budget = crate::command_budget::CommandBudget::default();
         assert!(
             native_action_result(
                 crate::native_bridge::NativeActionResult::Guarded(
                     "Dispatch target outside declared range".into()
                 ),
-                &mut started
+                &mut started,
+                &mut budget,
+                "cast"
             )
             .is_some()
         );
@@ -2355,6 +2406,8 @@ mod tests {
             native_action_result(
                 crate::native_bridge::NativeActionResult::Completed,
                 &mut started,
+                &mut budget,
+                "cast"
             )
             .is_none()
         );

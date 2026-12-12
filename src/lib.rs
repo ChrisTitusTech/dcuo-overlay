@@ -16,6 +16,8 @@ pub mod combat_scan;
 pub mod combat_targeting;
 #[cfg(feature = "window")]
 pub mod combat_view;
+#[cfg(feature = "window")]
+mod command_budget;
 mod disconnect;
 pub mod discovery;
 pub mod feat_loader;
