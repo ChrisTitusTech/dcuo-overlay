@@ -17,4 +17,6 @@ printf 'Tapping Alt every five minutes in the focused window. Press Ctrl+C to st
 while true; do
     sleep 300
     xdotool key Alt_L
+    sleep 1
+    xdotool key Alt_L
 done
