@@ -1441,6 +1441,12 @@ fn run(shared: Arc<Shared>) {
                         }
                         return Ok(());
                     }
+                    // Stop revokes every permission, even if the action reply
+                    // arrived late. Finish any pending confirmation above, then
+                    // retire this helper before considering another intent.
+                    if native.as_ref().is_some_and(|client| client.needs_reconnect()) {
+                        return Err("Native helper stopped; waiting for verified recovery".into());
+                    }
                     if shared.experimental
                         && next_activity.is_none_or(|until| Instant::now() >= until)
                     {
@@ -1520,7 +1526,11 @@ fn run(shared: Arc<Shared>) {
                                     || shared.authorization_epoch.load(Ordering::Acquire) != epoch
                                     || backend.validate(&s.binding, shared.experimental).is_err()
                             })?;
-                        if let Some(reason) = native_action_result(outcome, &mut dispatch_started) {
+                        let deferred = native_action_result(outcome, &mut dispatch_started);
+                        if client.needs_reconnect() {
+                            return Err(format!("Native activity helper stopped: {}", deferred.as_deref().unwrap_or("activity confirmed")));
+                        }
+                        if let Some(reason) = deferred {
                             next_activity = Some(Instant::now() + Duration::from_secs(3));
                             publish(
                                 &shared,
@@ -1622,9 +1632,6 @@ fn run(shared: Arc<Shared>) {
                                     let client = native
                                         .as_mut()
                                         .ok_or("Native movement bridge unavailable")?;
-                                    if client.needs_reconnect() {
-                                        return Err("Native movement bridge needs reconnect".into());
-                                    }
                                     let target_xyz = [
                                         anchor.xyz[0] as f32,
                                         anchor.xyz[1] as f32,
@@ -1933,6 +1940,9 @@ fn run(shared: Arc<Shared>) {
                         native.as_ref().map(|client| client.host_identity()),
                         confirmation_pending
                             || dispatch_started
+                            || native
+                                .as_ref()
+                                .is_some_and(|client| client.needs_reconnect())
                             || pending.as_ref().is_some_and(Confirmation::requires_hold),
                     );
                     if retired_host.is_some() {

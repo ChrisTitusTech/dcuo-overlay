@@ -440,6 +440,8 @@ impl Client {
     fn send(&mut self, command: wire::Command) -> Result<u64, String> {
         if matches!(command, wire::Command::Stop | wire::Command::Shutdown) {
             self.permissions_revoked = true;
+        } else if self.permissions_revoked {
+            return Err("Native helper stopped; reconnect required".into());
         }
         self.sequence = self
             .sequence
@@ -566,6 +568,19 @@ impl Client {
         loop {
             if stop_sequence.is_none() && (cancelled() || Instant::now() >= expires) {
                 stop_sequence = Some(self.send(wire::Command::Stop)?);
+                if !cfg!(test) {
+                    let cause = if Instant::now() >= expires {
+                        "deadline reached"
+                    } else {
+                        "cancelled"
+                    };
+                    crate::combat_log::record(
+                        "bridge",
+                        format!(
+                            "Stop sent for {expected:?} request {sequence} ({cause}), draining acknowledgement"
+                        ),
+                    );
+                }
             }
             if Instant::now() >= acknowledgement_deadline {
                 return Err("Native acknowledgement timed out; outcome unknown".into());
@@ -816,6 +831,12 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn late_action_ack_is_drained_after_stop_without_replaying() {
+        for guarded in [false, true] {
+            late_activity_reply(guarded);
+        }
+    }
+    #[cfg(unix)]
+    fn late_activity_reply(guarded: bool) {
         use super::*;
         // Owned transport fixture, no game or desktop access. Stop replies
         // before the original request to reproduce the actual ordering race.
@@ -829,7 +850,7 @@ def emit(seq,outcome):
         print(json.dumps(dict(version=version,sequence=seq,tick=1000,outcome=outcome,reason='owned fixture',proof=None,identity=identity,host=host)),flush=True)
 def delayed(seq):
     time.sleep(.15)
-    emit(seq,'activity_recorded')
+    emit(seq,sys.argv[2])
 for line in sys.stdin:
     r=json.loads(line); op=r['command']['op']
     if op=='activity': threading.Thread(target=delayed,args=(r['sequence'],)).start()
@@ -837,7 +858,17 @@ for line in sys.stdin:
     elif op=='shutdown': break
 "#;
         let mut child = Command::new("python3")
-            .args(["-u", "-c", script, &wire::VERSION.to_string()])
+            .args([
+                "-u",
+                "-c",
+                script,
+                &wire::VERSION.to_string(),
+                if guarded {
+                    "guarded"
+                } else {
+                    "activity_recorded"
+                },
+            ])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -873,23 +904,22 @@ for line in sys.stdin:
             experimental: true,
             permissions_revoked: false,
         };
-        let sequence = client
-            .send(wire::Command::Activity {
-                activity: wire::Activity {
-                    context: wire::GameContext {
-                        session: 1,
-                        generation: 1,
-                        world: 2,
-                        pawn: 3,
-                        owner: 4,
-                        target: 0,
-                        target_id: 0,
-                        target_index: 0,
-                    },
-                    deadline_tick: 1050,
+        let action = wire::Command::Activity {
+            activity: wire::Activity {
+                context: wire::GameContext {
+                    session: 1,
+                    generation: 1,
+                    world: 2,
+                    pawn: 3,
+                    owner: 4,
+                    target: 0,
+                    target_id: 0,
+                    target_index: 0,
                 },
-            })
-            .unwrap();
+                deadline_tick: 1050,
+            },
+        };
+        let sequence = client.send(action.clone()).unwrap();
         assert_eq!(
             client
                 .await_action(
@@ -899,8 +929,13 @@ for line in sys.stdin:
                     || false
                 )
                 .unwrap(),
-            NativeActionResult::Completed
+            if guarded {
+                NativeActionResult::Guarded("owned fixture".into())
+            } else {
+                NativeActionResult::Completed
+            }
         );
+        assert!(client.send(action).is_err());
         // Exactly one action and one cancellation; no second action/retry.
         assert_eq!(client.sequence, 2);
         assert!(client.needs_reconnect());
