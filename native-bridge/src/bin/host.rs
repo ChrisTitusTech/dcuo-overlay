@@ -157,18 +157,21 @@ mod windows {
         background: bool,
         activity: bool,
         movement: bool,
+        camp_only: bool,
     }
     impl Options {
-        fn restricted_activity(&self) -> bool {
-            super::restricted_activity_mode(
-                self.fixture,
-                self.casts,
-                self.targeting,
-                self.experimental,
-                self.background,
-                self.activity,
-                self.movement,
-            )
+        fn restricted_mode(&self) -> bool {
+            super::RestrictedPermissions {
+                fixture: self.fixture,
+                casts: self.casts,
+                targeting: self.targeting,
+                experimental: self.experimental,
+                background: self.background,
+                activity: self.activity,
+                movement: self.movement,
+                camp_only: self.camp_only,
+            }
+            .valid()
         }
         fn parse() -> Result<Self, String> {
             let mut options = Self {
@@ -182,6 +185,7 @@ mod windows {
                 background: false,
                 activity: false,
                 movement: false,
+                camp_only: false,
             };
             let mut args = std::env::args_os().skip(1);
             while let Some(arg) = args.next() {
@@ -200,6 +204,7 @@ mod windows {
                     Some("--allow-background") => options.background = true,
                     Some("--enable-activity") => options.activity = true,
                     Some("--enable-movement") => options.movement = true,
+                    Some("--camp-only") => options.camp_only = true,
                     _ => return Err("Expected --dll ABSOLUTE_DLL (--pid PID | --xid XID) [--fixture] [--enable-casts]".into()),
                 }
             }
@@ -208,7 +213,8 @@ mod windows {
                 || options.pid.is_some() == options.xid.is_some()
                 || options.pid == Some(0)
                 || options.xid == Some(0)
-                || (options.experimental && !options.casts && !options.restricted_activity())
+                || (options.experimental && !options.casts && !options.restricted_mode())
+                || (options.camp_only && !options.restricted_mode())
                 || (options.background && (!options.fixture && !options.experimental))
                 || (options.background
                     && !options.casts
@@ -480,7 +486,7 @@ mod windows {
         });
         let mode = if options.fixture {
             MODE_FIXTURE
-        } else if options.casts || options.targeting || options.restricted_activity() {
+        } else if options.casts || options.targeting || options.restricted_mode() {
             MODE_GAME
         } else {
             MODE_OBSERVE
@@ -737,10 +743,11 @@ mod windows {
     }
 }
 
-// Experimental permission without casts is accepted only for this complete,
-// restricted game activity mode. Older hosts reject that option combination.
+// Restricted modes grant activity, or activity plus Camp movement. Older hosts
+// reject --camp-only; cast and targeting permission are never inherited.
 #[cfg(any(windows, test))]
-fn restricted_activity_mode(
+#[derive(Clone, Copy)]
+struct RestrictedPermissions {
     fixture: bool,
     casts: bool,
     targeting: bool,
@@ -748,23 +755,43 @@ fn restricted_activity_mode(
     background: bool,
     activity: bool,
     movement: bool,
-) -> bool {
-    !fixture && !casts && !targeting && experimental && background && activity && !movement
+    camp_only: bool,
+}
+#[cfg(any(windows, test))]
+impl RestrictedPermissions {
+    fn valid(self) -> bool {
+        !self.fixture
+            && !self.casts
+            && !self.targeting
+            && self.experimental
+            && self.background
+            && self.activity
+            && self.movement == self.camp_only
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
-    fn activity_only_requires_exact_restricted_permissions() {
-        let expected = [false, false, false, true, true, true, false];
-        let accepts =
-            |p: [bool; 7]| restricted_activity_mode(p[0], p[1], p[2], p[3], p[4], p[5], p[6]);
-        assert!(accepts(expected));
-        for index in 0..expected.len() {
-            let mut changed = expected;
-            changed[index] = !changed[index];
-            assert!(!accepts(changed), "changed permission {index}");
+    fn restricted_permissions_accept_only_activity_or_explicit_camp() {
+        for bits in 0..256u16 {
+            let flag = |index: u32| (bits & (1u16 << index)) != 0u16;
+            let permissions = RestrictedPermissions {
+                fixture: flag(0),
+                casts: flag(1),
+                targeting: flag(2),
+                experimental: flag(3),
+                background: flag(4),
+                activity: flag(5),
+                movement: flag(6),
+                camp_only: flag(7),
+            };
+            assert_eq!(
+                permissions.valid(),
+                bits == 0b00111000 || bits == 0b11111000,
+                "permission mask {bits}"
+            );
         }
     }
     #[test]

@@ -815,7 +815,7 @@ impl Probe {
             .show(ui, |ui| {
                 if crate::theme::stop_button(ui, "STOP GAME INPUTS", true)
                     .on_hover_text(
-                        "Immediately stop anti-away, combat and Broker inputs (Ctrl+Shift+F9).",
+                        "Immediately stop Camp, anti-away, combat and Broker inputs (Ctrl+Shift+F9).",
                     )
                     .clicked()
                 {

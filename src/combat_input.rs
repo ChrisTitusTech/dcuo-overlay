@@ -92,44 +92,94 @@ impl Default for Status {
         }
     }
 }
-/// Recorded world position for the Camp auto-return feature.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct CampAnchor {
-    pub world: u64,
-    pub xyz: [f64; 3],
-    pub max_drift: f64,
-    pub arrival_radius: f64,
+/// A camp belongs to one selected process, character and world.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct CampAnchor {
+    pub(crate) binding: Binding,
+    xyz: [f64; 3],
 }
 impl CampAnchor {
-    pub const DEFAULT_MAX_DRIFT: f64 = 100.0;
-    pub const DEFAULT_ARRIVAL_RADIUS: f64 = 35.0;
+    const MAX_DRIFT: f64 = 100.0;
+    const ARRIVAL_RADIUS: f64 = 35.0;
 
-    pub fn new(world: u64, xyz: [f64; 3]) -> Self {
-        Self {
-            world,
-            xyz,
-            max_drift: Self::DEFAULT_MAX_DRIFT,
-            arrival_radius: Self::DEFAULT_ARRIVAL_RADIUS,
+    pub(crate) fn capture(config: &Config, snapshot: &Snapshot, now: Instant) -> Option<Self> {
+        // Camp needs capture limits, not a valid set of ability rules.
+        let config = Config {
+            enabled: true,
+            freshness_ms: config.freshness_ms,
+            maximum_skew_ms: config.maximum_skew_ms,
+            intent_ttl_ms: config.intent_ttl_ms,
+            ..Config::default()
+        };
+        crate::combat::base_valid(&config, snapshot, now).ok()?;
+        let binding = &snapshot.binding;
+        let pos = observed(&snapshot.player.position, &config, snapshot, now)?;
+        if binding.build != crate::native::PROFILE_ID
+            || binding.profile != crate::native::COMBAT_ACTION_PROFILE
+            || binding.pawn == 0
+            || pos.world != binding.world
+            || !pos.xyz.iter().all(|v| v.is_finite())
+        {
+            return None;
         }
+        Some(Self {
+            binding: binding.clone(),
+            xyz: pos.xyz,
+        })
     }
 
-    pub fn horizontal_distance(&self, xyz: [f64; 3]) -> f64 {
+    pub(crate) fn distance_to(&self, current: &Self) -> f64 {
+        self.horizontal_distance(current.xyz)
+    }
+
+    fn horizontal_distance(&self, xyz: [f64; 3]) -> f64 {
         (xyz[0] - self.xyz[0]).hypot(xyz[1] - self.xyz[1])
     }
+
+    fn decision(&self, pos: &crate::combat::Position, returning: bool) -> CampDecision {
+        if pos.world != self.binding.world || !pos.xyz.iter().all(|v| v.is_finite()) {
+            return CampDecision::Wait;
+        }
+        let drift = self.horizontal_distance(pos.xyz);
+        if drift > 2500.0 || (pos.xyz[2] - self.xyz[2]).abs() > 400.0 {
+            CampDecision::Clear
+        } else if returning && drift <= Self::ARRIVAL_RADIUS {
+            CampDecision::Arrived(drift)
+        } else if returning || drift > Self::MAX_DRIFT {
+            CampDecision::Move(drift)
+        } else {
+            CampDecision::Wait
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum CampDecision {
+    Wait,
+    Clear,
+    Move(f64),
+    Arrived(f64),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InputMode {
+    Activity,
+    Camp,
+    Combat,
 }
 
 #[derive(Clone)]
 struct Update {
-    activity_only: bool,
+    mode: InputMode,
     config: Config,
     snapshot: Option<Snapshot>,
     intent: Option<Intent>,
 }
 #[derive(Default)]
 struct Mailbox {
-    authorization: Option<(Config, Option<Binding>, bool)>,
+    authorization: Option<(Config, Option<Binding>, InputMode)>,
     latest: Option<Update>,
-    camp: Option<CampAnchor>,
+    camp: Option<Arc<CampAnchor>>,
     stop: bool,
     pause: bool,
     fault: Option<Status>,
@@ -198,10 +248,12 @@ impl Runtime {
     pub fn update(&self, config: Config, snapshot: Option<Snapshot>, intent: Option<Intent>) {
         let _ = self.submit(config, snapshot, intent, None, false);
     }
-    /// Sets or clears the recorded Camp anchor without resetting an armed bridge.
-    pub fn set_camp(&self, camp: Option<CampAnchor>) {
+    pub(crate) fn camp(&self) -> Option<Arc<CampAnchor>> {
+        self.shared.mailbox.lock().ok()?.camp.clone()
+    }
+    pub(crate) fn set_camp(&self, camp: Option<CampAnchor>) {
         if let Ok(mut m) = self.shared.mailbox.lock() {
-            m.camp = camp;
+            m.camp = camp.map(Arc::new);
         }
         self.shared.wake.notify_one();
     }
@@ -277,26 +329,31 @@ impl Runtime {
         snapshot: Option<Snapshot>,
         intent: Option<Intent>,
         arm_deadline: Option<(Instant, u64)>,
-        activity_only: bool,
+        without_combat: bool,
     ) -> bool {
         let intent = snapshot.as_ref().and(intent);
         if let Ok(mut m) = self.shared.mailbox.lock() {
+            let mode = if !without_combat {
+                InputMode::Combat
+            } else if m.camp.is_some() {
+                InputMode::Camp
+            } else {
+                InputMode::Activity
+            };
             let binding = snapshot.as_ref().map(|s| s.binding.clone());
             if m.authorization
                 .as_ref()
-                .is_none_or(|(old_config, old_binding, old_activity)| {
-                    *old_activity != activity_only
-                        || old_config != &config
-                        || old_binding != &binding
+                .is_none_or(|(old_config, old_binding, old_mode)| {
+                    *old_mode != mode || old_config != &config || old_binding != &binding
                 })
             {
                 self.shared
                     .authorization_epoch
                     .fetch_add(1, Ordering::AcqRel);
-                m.authorization = Some((config.clone(), binding, activity_only));
+                m.authorization = Some((config.clone(), binding, mode));
             }
             m.latest = Some(Update {
-                activity_only,
+                mode,
                 config,
                 snapshot,
                 intent,
@@ -980,7 +1037,7 @@ fn run(shared: Arc<Shared>) {
     let mut returning_to_camp: Option<(Instant, f64)> = None;
     let mut camp_retry_after: Option<Instant> = None;
     let mut budget = crate::command_budget::CommandBudget::default();
-    let mut next_move_step: Option<Instant> = None;
+    let mut tracked_camp: Option<Arc<CampAnchor>> = None;
     let mut next_activity: Option<Instant> = None;
     let mut preflight_after: Option<Instant> = None;
     let mut preflight_sequence: Option<u64> = None;
@@ -1047,7 +1104,7 @@ fn run(shared: Arc<Shared>) {
             );
         }
         if let Some(u) = update {
-            let fingerprint = serde_json::to_string(&(u.activity_only, &u.config)).ok();
+            let fingerprint = Some((u.mode, u.config.clone()));
             // A failed optional capture does not establish a new session. Its
             // authorization epoch still cancels in-flight dispatch, and below
             // it inhibits all input until fresh same-context evidence returns.
@@ -1244,7 +1301,7 @@ fn run(shared: Arc<Shared>) {
                                     .into(),
                             );
                         }
-                        let s = if u.activity_only {
+                        let s = if u.mode != InputMode::Combat {
                             context_valid(u, Instant::now())?
                         } else {
                             let (s, action) = arm_eligible(u, Instant::now())?;
@@ -1275,7 +1332,9 @@ fn run(shared: Arc<Shared>) {
                                 State::Disarmed,
                                 "Starting native bridge; no events requested",
                             );
-                            let connect = if u.activity_only {
+                            let connect = if u.mode == InputMode::Camp {
+                                crate::native_bridge::Client::connect_camp
+                            } else if u.mode == InputMode::Activity {
                                 crate::native_bridge::Client::connect_activity
                             } else if shared.experimental {
                                 crate::native_bridge::Client::connect_experimental
@@ -1310,7 +1369,7 @@ fn run(shared: Arc<Shared>) {
                             recovery_after = Some(now + Duration::from_secs(1));
                             // A previous combat session may have been interrupted
                             // before the switch to activity only.
-                            let slots = if u.activity_only {
+                            let slots = if u.mode != InputMode::Combat {
                                 vec![wire::Slot::Two, wire::Slot::Three]
                             } else {
                                 recovery_slots(&u.config)?
@@ -1371,8 +1430,8 @@ fn run(shared: Arc<Shared>) {
                                 }
                             }
                         }
-                        if u.activity_only {
-                            Ok(None) // Leave Broker available between activity events.
+                        if u.mode != InputMode::Combat {
+                            Ok(None) // Leave Broker available between activity and Camp steps.
                         } else {
                             reserve(Owner::Combat).map(Some)
                         }
@@ -1507,19 +1566,18 @@ fn run(shared: Arc<Shared>) {
                         return Ok(());
                     }
                     let activity_due = shared.experimental && next_activity.is_none_or(|until| Instant::now() >= until);
-                    let temporary;
-                    let l = if u.activity_only {
-                        if !activity_due { return Ok(()); }
-                        let Ok(reservation) = reserve(Owner::Combat) else {
-                            next_activity = Some(Instant::now() + Duration::from_secs(1));
-                            return Ok(());
-                        };
-                        temporary = reservation;
-                        &temporary
-                    } else {
-                        lease.as_ref().ok_or("Input lease missing")?
-                    };
                     if activity_due {
+                        let temporary;
+                        let l = if u.mode != InputMode::Combat {
+                            let Ok(reservation) = reserve(Owner::Combat) else {
+                                next_activity = Some(Instant::now() + Duration::from_secs(1));
+                                return Ok(());
+                            };
+                            temporary = reservation;
+                            &temporary
+                        } else {
+                            lease.as_ref().ok_or("Input lease missing")?
+                        };
                         let activity_deadline = s
                             .expires_at
                             .min(s.capture_start + Duration::from_millis(u.config.freshness_ms));
@@ -1546,7 +1604,7 @@ fn run(shared: Arc<Shared>) {
                                 );
                                 return Ok(());
                             };
-                            if latest.activity_only != u.activity_only || latest.config != u.config
+                            if latest.mode != u.mode || latest.config != u.config
                                 || snapshot.binding != s.binding
                                 || snapshot.sequence < s.sequence
                             {
@@ -1618,153 +1676,102 @@ fn run(shared: Arc<Shared>) {
                         );
                         return Ok(());
                     }
-                    if u.activity_only { return Ok(()); }
-                    let camp_anchor = shared.mailbox.lock().ok().and_then(|m| m.camp);
-                    if let Some(anchor) = camp_anchor {
-                        if anchor.world != s.binding.world {
-                            returning_to_camp = None;
-                            camp_retry_after = None;
-                            if let Ok(mut m) = shared.mailbox.lock()
-                                && m.camp == Some(anchor)
-                            {
-                                m.camp = None;
-                            }
-                        } else if shared.experimental
-                            && camp_retry_after.is_none_or(|until| Instant::now() >= until)
-                            && let Some(pos) =
-                                observed(&s.player.position, &u.config, s, Instant::now())
-                                    .filter(|p| p.world == anchor.world)
-                        {
-                            let drift = anchor.horizontal_distance(pos.xyz);
-                            let dz = (pos.xyz[2] - anchor.xyz[2]).abs();
-                            if returning_to_camp.is_none() && drift > anchor.max_drift {
-                                if drift > 2500.0 || dz > 400.0 {
-                                    if let Ok(mut m) = shared.mailbox.lock()
-                                        && m.camp == Some(anchor)
-                                    {
-                                        m.camp = None;
-                                    }
-                                    crate::combat_log::record(
-                                        "camp",
-                                        format!("cleared: too far ({drift:.0}u, dz={dz:.0})"),
-                                    );
-                                    publish(&shared, State::Armed, "Camp too far away; cleared");
-                                } else {
-                                    returning_to_camp = Some((Instant::now(), drift));
-                                    crate::combat_log::record(
-                                        "camp",
-                                        format!("returning from {drift:.0}u"),
-                                    );
-                                }
-                            }
-                            if let Some((last_progress, best_drift)) = returning_to_camp {
-                                if drift <= anchor.arrival_radius {
-                                    returning_to_camp = None;
-                                    camp_retry_after = None;
-                                    crate::combat_log::record(
-                                        "camp",
-                                        format!("arrived ({drift:.0}u)"),
-                                    );
-                                    publish(
-                                        &shared,
-                                        State::Armed,
-                                        format!("Returned to camp ({drift:.0}u)"),
-                                    );
-                                } else if drift > 2500.0 || dz > 400.0 {
-                                    returning_to_camp = None;
-                                    if let Ok(mut m) = shared.mailbox.lock()
-                                        && m.camp == Some(anchor)
-                                    {
-                                        m.camp = None;
-                                    }
-                                    publish(&shared, State::Armed, "Camp out of range; cleared");
-                                } else if last_progress.elapsed() > Duration::from_secs(5) {
-                                    returning_to_camp = None;
-                                    camp_retry_after =
-                                        Some(Instant::now() + Duration::from_secs(3));
-                                    crate::combat_log::record(
-                                        "camp",
-                                        format!("stuck at {drift:.0}u; pausing 3s"),
-                                    );
-                                    publish(
-                                        &shared,
-                                        State::Armed,
-                                        format!("Camp return blocked at {drift:.0}u; retrying soon"),
-                                    );
-                                } else {
-                                    if drift + 5.0 < best_drift {
-                                        returning_to_camp = Some((Instant::now(), drift));
-                                    }
-                                    if next_move_step.is_some_and(|until| Instant::now() < until) {
-                                        return Ok(());
-                                    }
-                                    let move_deadline = Instant::now() + Duration::from_millis(350);
-                                    let epoch =
-                                        shared.authorization_epoch.load(Ordering::Acquire);
-                                    let client = native
-                                        .as_mut()
-                                        .ok_or("Native movement bridge unavailable")?;
-                                    let target_xyz = [
-                                        anchor.xyz[0] as f32,
-                                        anchor.xyz[1] as f32,
-                                        anchor.xyz[2] as f32,
-                                    ];
-                                    budget.charge(Instant::now());
-                                    dispatch_started = true;
-                                    let outcome = client.move_step(
-                                        &s.binding,
-                                        target_xyz,
-                                        anchor.arrival_radius as f32,
-                                        || {
-                                            if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
-                                                emergency_stop();
-                                                shared.stop.store(true, Ordering::Release);
-                                            }
-                                            shared.stop.load(Ordering::Acquire)
-                                                || Instant::now() >= move_deadline
-                                                || l.cancelled()
-                                                || shared.arm_epoch.load(Ordering::Acquire)
-                                                    != active_arm_epoch
-                                                || arm_generation != cancellation_generation()
-                                                || shared.authorization_epoch.load(Ordering::Acquire)
-                                                    != epoch
-                                                || backend
-                                                    .validate(&s.binding, shared.experimental)
-                                                    .is_err()
-                                        },
-                                    )?;
-                                    if let Some(reason) =
-                                        native_action_result(outcome, &mut dispatch_started, &mut budget, "movement")
-                                    {
-                                        if client.needs_reconnect() {
-                                            return Err(format!(
-                                                "Native movement bridge needs reconnect: {reason}"
-                                            ));
-                                        }
-                                        next_move_step =
-                                            Some(Instant::now() + Duration::from_millis(250));
-                                        publish(
-                                            &shared,
-                                            State::Armed,
-                                            format!("Camp return paused: {reason}"),
-                                        );
-                                    } else {
-                                        next_move_step =
-                                            Some(Instant::now() + Duration::from_millis(16));
-                                        publish(
-                                            &shared,
-                                            State::Executing,
-                                            format!("Returning to camp ({drift:.0}u)"),
-                                        );
-                                    }
-                                    return Ok(());
-                                }
-                            }
-                        }
-                    } else {
+                    if u.mode == InputMode::Activity { return Ok(()); }
+                    let anchor = shared.mailbox.lock().map_err(|_| "Input mailbox fault")?.camp.clone();
+                    if !matches!((&tracked_camp, &anchor), (Some(a), Some(b)) if Arc::ptr_eq(a,b)) {
                         returning_to_camp = None;
                         camp_retry_after = None;
+                        tracked_camp = anchor.clone();
                     }
+                    if let Some(anchor) = anchor {
+                        let now = Instant::now();
+                        let decision = if anchor.binding != s.binding {
+                            CampDecision::Clear
+                        } else if let Some(pos) = observed(&s.player.position, &u.config, s, now) {
+                            anchor.decision(pos, returning_to_camp.is_some())
+                        } else {
+                            CampDecision::Wait
+                        };
+                        match decision {
+                            CampDecision::Clear => {
+                                if let Ok(mut m) = shared.mailbox.lock()
+                                    && m.camp.as_ref().is_some_and(|active| Arc::ptr_eq(active, &anchor)) {
+                                    m.camp = None;
+                                }
+                                crate::combat_log::record("camp", "Cleared after binding change or excessive distance");
+                                if u.mode == InputMode::Camp {
+                                    return Err("Camp cleared; returning to anti-away".into());
+                                }
+                            }
+                            CampDecision::Arrived(drift) => {
+                                returning_to_camp = None;
+                                camp_retry_after = None;
+                                crate::combat_log::record("camp", format!("arrived ({drift:.0}u)"));
+                                publish(&shared, State::Armed, format!("Returned to camp ({drift:.0}u)"));
+                            }
+                            CampDecision::Move(drift) if shared.experimental && camp_retry_after.is_none_or(|until| now >= until) => {
+                                let temporary;
+                                let l = if u.mode == InputMode::Camp {
+                                    let Ok(reservation) = reserve(Owner::Combat) else { return Ok(()); };
+                                    temporary = reservation;
+                                    &temporary
+                                } else {
+                                    lease.as_ref().ok_or("Input lease missing")?
+                                };
+                                let (last_progress, best_drift) = *returning_to_camp.get_or_insert_with(|| {
+                                    crate::combat_log::record("camp", format!("returning from {drift:.0}u"));
+                                    (now, drift)
+                                });
+                                if drift + 5.0 < best_drift {
+                                    returning_to_camp = Some((now, drift));
+                                } else if now.duration_since(last_progress) > Duration::from_secs(5) {
+                                    returning_to_camp = None;
+                                    camp_retry_after = Some(now + Duration::from_secs(3));
+                                    publish(&shared, State::Armed, format!("Camp return blocked at {drift:.0}u; retrying soon"));
+                                    return Ok(());
+                                }
+                                let move_deadline = s.expires_at.min(s.capture_start + Duration::from_millis(u.config.freshness_ms));
+                                let epoch = shared.authorization_epoch.load(Ordering::Acquire);
+                                // Let a newer capture win before submission. Once submitted,
+                                // drain the acknowledgement under the original deadline.
+                                if shared.mailbox.lock().map_err(|_| "Input mailbox fault")?.latest.is_some() {
+                                    return Ok(());
+                                }
+                                let client = native.as_mut().ok_or("Native movement bridge unavailable")?;
+                                budget.charge(Instant::now());
+                                dispatch_started = true;
+                                let outcome = client.move_step(
+                                    &s.binding, anchor.xyz.map(|v| v as f32), CampAnchor::ARRIVAL_RADIUS as f32, move_deadline,
+                                    || {
+                                        if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
+                                            emergency_stop();
+                                            shared.stop.store(true, Ordering::Release);
+                                        }
+                                        shared.stop.load(Ordering::Acquire)
+                                            || Instant::now() >= move_deadline
+                                            || l.cancelled()
+                                            || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
+                                            || arm_generation != cancellation_generation()
+                                            || shared.authorization_epoch.load(Ordering::Acquire) != epoch
+                                            || !shared.mailbox.lock().is_ok_and(|m| m.camp.as_ref().is_some_and(|a| Arc::ptr_eq(a, &anchor)))
+                                            || backend.validate(&s.binding, shared.experimental).is_err()
+                                    },
+                                )?;
+                                if let Some(reason) = native_action_result(outcome, &mut dispatch_started, &mut budget, "movement") {
+                                    if client.needs_reconnect() {
+                                        return Err(format!("Native movement bridge needs reconnect: {reason}"));
+                                    }
+                                    publish(&shared, State::Armed, format!("Camp return paused: {reason}"));
+                                } else {
+                                    publish(&shared, State::Executing, format!("Returning to camp ({drift:.0}u)"));
+                                }
+                                return Ok(());
+                            }
+                            _ => {}
+                        }
+                    }
+                    if u.mode != InputMode::Combat { return Ok(()); }
+                    let l = lease.as_ref().ok_or("Input lease missing")?;
                     if preflight_after.is_some_and(|until| Instant::now() < until)
                         || preflight_sequence.is_some_and(|seq| s.sequence <= seq)
                     {
@@ -2165,7 +2172,7 @@ mod tests {
             minimum_interval_ms: 100,
         };
         Update {
-            activity_only: false,
+            mode: InputMode::Combat,
             config: Config {
                 enabled: true,
                 rules: vec![rule],
@@ -2414,6 +2421,92 @@ mod tests {
         assert!(cast.check_deadline(now + Duration::from_secs(3)).is_err());
     }
     #[test]
+    fn camp_capture_and_return_require_valid_positions_and_use_distinct_thresholds() {
+        use crate::combat::{Field, Position};
+        let now = Instant::now();
+        let mut snapshot = arm_fixture(now).snapshot.unwrap();
+        let config = Config::default();
+        let pos = |x, z| Position {
+            world: 1,
+            frame: 1,
+            xyz: [x, 0., z],
+        };
+        snapshot.player.position = Some(Field {
+            value: pos(0., 0.),
+            observed_at: now,
+        });
+        let anchor = CampAnchor::capture(&config, &snapshot, now).unwrap();
+        assert!(CampAnchor::capture(&config, &snapshot, snapshot.expires_at).is_none());
+        snapshot.player.position.as_mut().unwrap().value.world = 2;
+        assert!(CampAnchor::capture(&config, &snapshot, now).is_none());
+        snapshot.player.position.as_mut().unwrap().value = pos(f64::NAN, 0.);
+        assert!(CampAnchor::capture(&config, &snapshot, now).is_none());
+        assert_eq!(anchor.decision(&pos(100., 0.), false), CampDecision::Wait);
+        assert_eq!(
+            anchor.decision(&pos(101., 0.), false),
+            CampDecision::Move(101.)
+        );
+        assert_eq!(
+            anchor.decision(&pos(50., 0.), true),
+            CampDecision::Move(50.)
+        );
+        assert_eq!(
+            anchor.decision(&pos(35., 0.), true),
+            CampDecision::Arrived(35.)
+        );
+        assert_eq!(anchor.decision(&pos(40., 0.), false), CampDecision::Wait);
+        assert_eq!(anchor.decision(&pos(2501., 0.), true), CampDecision::Clear);
+        assert_eq!(
+            anchor.decision(&pos(120., 401.), false),
+            CampDecision::Clear
+        );
+        assert_eq!(
+            anchor.decision(&pos(f64::NAN, 0.), true),
+            CampDecision::Wait
+        );
+    }
+
+    #[test]
+    fn camp_without_combat_routes_only_to_restricted_movement_and_activity() {
+        let runtime = Runtime::experimental_without_worker();
+        let now = Instant::now();
+        let mut snapshot = arm_fixture(now).snapshot.unwrap();
+        snapshot.player.position = Some(crate::combat::Field {
+            value: crate::combat::Position {
+                world: 1,
+                frame: 1,
+                xyz: [1., 2., 3.],
+            },
+            observed_at: now,
+        });
+        let config = Config::ability_test();
+        let anchor = CampAnchor::capture(&config, &snapshot, now).unwrap();
+        for (camp, expected) in [
+            (None, InputMode::Activity),
+            (Some(anchor), InputMode::Camp),
+            (None, InputMode::Activity),
+        ] {
+            runtime.set_camp(camp);
+            assert!(runtime.activity_update(config.clone(), Some(snapshot.clone()), None));
+            let update = runtime
+                .shared
+                .mailbox
+                .lock()
+                .unwrap()
+                .latest
+                .take()
+                .unwrap();
+            assert_eq!(update.mode, expected);
+            assert!(
+                update.config.rules.is_empty()
+                    && !update.config.auto_target
+                    && update.intent.is_none()
+            );
+            assert!(context_valid(&update, now).is_ok());
+        }
+    }
+
+    #[test]
     fn activity_mailbox_strips_combat_permissions_and_obeys_gameplay_and_cancellation() {
         let _serial = LEASE_TEST.lock().unwrap();
         let runtime = Runtime::experimental_without_worker();
@@ -2431,7 +2524,7 @@ mod tests {
             .latest
             .take()
             .unwrap();
-        assert!(update.activity_only && !update.config.auto_target);
+        assert!(update.mode == InputMode::Activity && !update.config.auto_target);
         assert!(update.config.rules.is_empty() && update.intent.is_none());
         assert!(context_valid(&update, now).is_ok());
         assert!(arm_eligible(&update, now).is_err());

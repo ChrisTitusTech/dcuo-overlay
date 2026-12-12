@@ -135,11 +135,18 @@ and preserve the native input-source mode. Activity shares the single executor
 and must wait for any pending target/cast confirmation. Its original deadline
 cannot outlive the authorizing capture. Require both a consumed-event return and
 an immediate idle-counter reset; uncertain outcomes require read-only executor
-reconciliation. Combat Off cancels combat and requires a fresh activity-only
-authorization without cast, movement or selection permission. Stop and emergency
-Stop revoke both. Chat, menus, death, stale captures and unsupported context
-inhibit activity. Never patch idle counters or Away flags, reuse previous
+reconciliation. Combat Off cancels combat and requires fresh authorization
+without casting or target selection. Camp alone can also authorize movement.
+Stop and emergency Stop revoke all three features. Chat, menus, death, stale
+captures and unsupported context inhibit activity. Never patch idle counters or Away flags, reuse previous
 authorization or imply indefinite acceptance from a short test.
+
+Camp is a session toggle below Auto Combat. Enabling captures a fresh position
+for the selected process, character and world. Keep it across combat toggles,
+clear it on Stop, Camp Off or binding change, and never persist the anchor.
+Start returning beyond 100 horizontal units and stop within 35. Clear beyond
+2500 horizontal units or 400 vertical units. Apply the same input ownership,
+freshness, gameplay and cancellation checks with or without Auto Combat.
 
 New native actions share a rolling limit of eight attempts per five seconds,
 at least 250 ms apart. Physical input conflicts defer all actions for two seconds.

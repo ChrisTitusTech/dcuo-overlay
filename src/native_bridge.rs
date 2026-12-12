@@ -29,6 +29,25 @@ fn action_reply(
         ))
     }
 }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ConnectionMode {
+    Standard,
+    Targeting,
+    Experimental,
+    Activity,
+    Camp,
+}
+impl ConnectionMode {
+    fn experimental(self) -> bool {
+        matches!(self, Self::Experimental | Self::Activity | Self::Camp)
+    }
+    fn restricted(self) -> bool {
+        matches!(self, Self::Activity | Self::Camp)
+    }
+    fn movement(self) -> bool {
+        matches!(self, Self::Experimental | Self::Camp)
+    }
+}
 pub struct Client {
     child: Child,
     input: ChildStdin,
@@ -38,8 +57,7 @@ pub struct Client {
     host: wire::HostIdentity,
     sequence: u64,
     clock: (u64, Instant),
-    experimental: bool,
-    activity_only: bool,
+    mode: ConnectionMode,
     permissions_revoked: bool,
 }
 fn packet(reader: &mut impl BufRead) -> Result<Option<wire::Reply>, String> {
@@ -94,9 +112,7 @@ fn command(
     binding: &combat::Binding,
     host: &Path,
     dll: &Path,
-    targeting: bool,
-    experimental: bool,
-    activity_only: bool,
+    mode: ConnectionMode,
 ) -> Result<(Command, u64), String> {
     let pid = i32::try_from(binding.pid).map_err(|_| "Invalid game PID")?;
     let candidate = crate::process::candidate(pid).map_err(|e| e.to_string())?;
@@ -197,13 +213,7 @@ fn command(
     command
         .arg(host)
         .args(["--dll", &windows_dll, "--xid", &xid.to_string()]);
-    configure_permissions(
-        &mut command,
-        targeting,
-        experimental,
-        activity_only,
-        crate::native_game::PAIR_LIFETIME_PROVEN,
-    );
+    configure_permissions(&mut command, mode, crate::native_game::PAIR_LIFETIME_PROVEN);
     Ok((command, xid))
 }
 #[cfg(target_os = "linux")]
@@ -262,9 +272,7 @@ fn command(
     binding: &combat::Binding,
     host: &Path,
     dll: &Path,
-    targeting: bool,
-    experimental: bool,
-    activity_only: bool,
+    mode: ConnectionMode,
 ) -> Result<(Command, u64), String> {
     let mut command = Command::new(host);
     command.args([
@@ -273,37 +281,31 @@ fn command(
         "--pid",
         &binding.pid.to_string(),
     ]);
-    configure_permissions(
-        &mut command,
-        targeting,
-        experimental,
-        activity_only,
-        crate::native_game::PAIR_LIFETIME_PROVEN,
-    );
+    configure_permissions(&mut command, mode, crate::native_game::PAIR_LIFETIME_PROVEN);
     Ok((command, 0))
 }
-fn configure_permissions(
-    command: &mut Command,
-    targeting: bool,
-    experimental: bool,
-    activity_only: bool,
-    lifetime_proven: bool,
-) {
-    if activity_only {
+fn configure_permissions(command: &mut Command, mode: ConnectionMode, lifetime_proven: bool) {
+    if mode.restricted() {
         command.args([
             "--experimental-ability-pair",
             "--allow-background",
             "--enable-activity",
         ]);
+        if mode == ConnectionMode::Camp {
+            command.args(["--camp-only", "--enable-movement"]);
+        }
         return;
     }
     if lifetime_proven {
         command.arg("--enable-casts");
     }
-    if targeting {
+    if matches!(
+        mode,
+        ConnectionMode::Targeting | ConnectionMode::Experimental
+    ) {
         command.arg("--enable-targeting");
     }
-    if experimental {
+    if mode == ConnectionMode::Experimental {
         command.args([
             "--enable-casts",
             "--experimental-ability-pair",
@@ -318,36 +320,39 @@ impl Client {
         binding: &combat::Binding,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
-        Self::connect_mode(binding, false, false, false, cancelled)
+        Self::connect_mode(binding, ConnectionMode::Standard, cancelled)
     }
     pub fn connect_targeting(
         binding: &combat::Binding,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
-        Self::connect_mode(binding, true, false, false, cancelled)
+        Self::connect_mode(binding, ConnectionMode::Targeting, cancelled)
     }
     pub(crate) fn connect_experimental(
         binding: &combat::Binding,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
-        Self::connect_mode(binding, true, true, false, cancelled)
+        Self::connect_mode(binding, ConnectionMode::Experimental, cancelled)
     }
     pub(crate) fn connect_activity(
         binding: &combat::Binding,
         cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
-        Self::connect_mode(binding, false, true, true, cancelled)
+        Self::connect_mode(binding, ConnectionMode::Activity, cancelled)
+    }
+    pub(crate) fn connect_camp(
+        binding: &combat::Binding,
+        cancelled: impl FnMut() -> bool,
+    ) -> Result<Self, String> {
+        Self::connect_mode(binding, ConnectionMode::Camp, cancelled)
     }
     fn connect_mode(
         binding: &combat::Binding,
-        targeting: bool,
-        experimental: bool,
-        activity_only: bool,
+        mode: ConnectionMode,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<Self, String> {
         let (host, dll) = helper_paths()?;
-        let (mut command, xid) =
-            command(binding, &host, &dll, targeting, experimental, activity_only)?;
+        let (mut command, xid) = command(binding, &host, &dll, mode)?;
         let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -412,7 +417,9 @@ impl Client {
                 || identity.created == 0
                 || identity.hwnd == 0
                 || identity.mode
-                    != if crate::native_game::PAIR_LIFETIME_PROVEN || targeting || experimental {
+                    != if crate::native_game::PAIR_LIFETIME_PROVEN
+                        || mode != ConnectionMode::Standard
+                    {
                         wire::MODE_GAME
                     } else {
                         wire::MODE_OBSERVE
@@ -449,8 +456,7 @@ impl Client {
                     host,
                     sequence: 0,
                     clock: (tick, Instant::now()),
-                    experimental,
-                    activity_only,
+                    mode,
                     permissions_revoked: false,
                 };
                 client.observe_ready(&mut cancelled)?;
@@ -558,7 +564,7 @@ impl Client {
         slots: &[wire::Slot],
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
-        if !self.experimental || cancelled() {
+        if !self.mode.experimental() || cancelled() {
             return Ok(NativeActionResult::Guarded(
                 "Native recovery cancelled".into(),
             ));
@@ -651,7 +657,7 @@ impl Client {
         source_expires_at: Instant,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
-        if !self.experimental || cancelled() {
+        if !self.mode.experimental() || cancelled() {
             return Ok(NativeActionResult::Guarded(
                 "Native activity is not enabled or was cancelled".into(),
             ));
@@ -701,15 +707,21 @@ impl Client {
         binding: &combat::Binding,
         target: [f32; 3],
         arrival_radius: f32,
+        source_expires_at: Instant,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
-        if self.activity_only || !self.experimental || cancelled() {
+        if !self.mode.movement() || cancelled() {
             return Ok(NativeActionResult::Guarded(
                 "Native movement is not enabled or was cancelled".into(),
             ));
         }
         let now = Instant::now();
-        let expires_at = now + Duration::from_millis(350);
+        let expires_at = source_expires_at.min(now + Duration::from_millis(350));
+        if expires_at <= now {
+            return Ok(NativeActionResult::Guarded(
+                "Native movement observation expired".into(),
+            ));
+        }
         let Some(deadline_tick) = self
             .clock
             .0
@@ -742,7 +754,7 @@ impl Client {
         intent: &combat::Intent,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
-        if !crate::native_game::PAIR_LIFETIME_PROVEN && !self.experimental {
+        if !crate::native_game::PAIR_LIFETIME_PROVEN && !self.mode.experimental() {
             return Ok(NativeActionResult::Guarded(
                 "Native activation blocked: lifetime/release contract unvalidated".into(),
             ));
@@ -770,9 +782,9 @@ impl Client {
         checking: bool,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
-        if self.activity_only {
+        if self.mode.restricted() {
             return Ok(NativeActionResult::Guarded(
-                "Activity-only native session rejects combat actions".into(),
+                "Restricted native session rejects combat actions".into(),
             ));
         }
         let command = (|| {
@@ -864,7 +876,7 @@ mod tests {
     fn activity_only_never_grants_combat_even_with_lifetime_proof() {
         for lifetime in [false, true] {
             let mut command = super::Command::new("unused");
-            super::configure_permissions(&mut command, true, true, true, lifetime);
+            super::configure_permissions(&mut command, super::ConnectionMode::Activity, lifetime);
             let args: Vec<_> = command.get_args().collect();
             assert_eq!(
                 args,
@@ -877,6 +889,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn camp_permissions_exclude_casts_and_targeting_with_or_without_lifetime_proof() {
+        use super::*;
+        for lifetime in [false, true] {
+            let mut command = Command::new("unused");
+            configure_permissions(&mut command, ConnectionMode::Camp, lifetime);
+            assert_eq!(
+                command.get_args().collect::<Vec<_>>(),
+                [
+                    "--experimental-ability-pair",
+                    "--allow-background",
+                    "--enable-activity",
+                    "--camp-only",
+                    "--enable-movement"
+                ]
+            );
+        }
+        assert!(ConnectionMode::Camp.restricted());
+        assert!(ConnectionMode::Camp.movement());
+        assert!(!ConnectionMode::Activity.movement());
+        assert!(!ConnectionMode::Experimental.restricted());
+    }
+    #[test]
+    fn experimental_combat_retains_its_original_permissions() {
+        use super::*;
+        let mut command = Command::new("unused");
+        configure_permissions(&mut command, ConnectionMode::Experimental, false);
+        assert_eq!(
+            command.get_args().collect::<Vec<_>>(),
+            [
+                "--enable-targeting",
+                "--enable-casts",
+                "--experimental-ability-pair",
+                "--allow-background",
+                "--enable-activity",
+                "--enable-movement"
+            ]
+        );
+    }
     #[cfg(unix)]
     #[test]
     fn late_action_ack_is_drained_after_stop_without_replaying() {
@@ -950,8 +1001,7 @@ for line in sys.stdin:
             },
             sequence: 0,
             clock: (1000, Instant::now()),
-            experimental: true,
-            activity_only: false,
+            mode: ConnectionMode::Experimental,
             permissions_revoked: false,
         };
         let action = wire::Command::Activity {

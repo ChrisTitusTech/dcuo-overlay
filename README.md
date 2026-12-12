@@ -27,10 +27,14 @@ results remain held for an explicit reset; Off and Stop cancel recovery. See
 
 **Anti-away starts automatically**, even with Auto Combat off. On a supported
 game session it requests a small camera movement every 30 seconds while
-gameplay is eligible, including in the background. The activity-only helper
-cannot cast, select targets or return to camp. Use **Stop game inputs** or
-**Ctrl+Shift+F9** to stop both until you explicitly resume or restart the app.
-Pause, disconnect, chat, menus and unsafe or unknown gameplay inhibit activity.
+gameplay is eligible, including in the background. Pause, disconnect, chat,
+menus and unsafe or unknown gameplay inhibit activity.
+
+**Camp** is a separate toggle below Auto Combat. Turn it on to save your current
+spot. If you move more than 100 game units away, the companion steers back
+until you are within 35 units. Auto Combat can stay off. Turning Camp off
+clears the spot. **Stop game inputs** or **Ctrl+Shift+F9** stops Camp, combat
+and anti-away together.
 
 The Broker tab compares your observed listings with other sellers' asking prices.
 Keep the companion's Broker tab selected, open My Wares in game, then browse or

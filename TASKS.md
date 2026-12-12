@@ -1,5 +1,18 @@
 # Tasks
 
+## Independent Camp (2026-12-12)
+
+- [x] Place Camp below Auto Combat in the dock and standalone Combat panel.
+  Record the current position on enable, retain it across combat changes and
+  clear it on Camp Off, Stop or a changed process, character or world.
+- [x] Support return movement without combat rules or targeting. Keep the
+  shared budget, native movement checks, input ownership and cancellation.
+  Restrict the noncombat Camp helper to activity and movement.
+- [x] Exercise the dock switch with synthetic clicks, the return thresholds,
+  stale captures, binding changes, permission combinations and emergency Stop.
+- [ ] Verify movement in a live supported session using the matching app and
+  helper build. Offline checks do not establish navigation around obstacles.
+
 ## Independent anti-away and command pacing (2026-12-12)
 
 - [x] Request anti-away on ordinary startup and when Auto Combat switches off.

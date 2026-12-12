@@ -35,13 +35,12 @@ pub struct CombatView {
     experimental: bool,
     experimental_start: Option<Instant>,
     requested_on: bool,
-    activity_only: bool,
+    noncombat_requested: bool,
     request_generation: u64,
     resume_at: Option<Instant>,
     recovery_capture_after: Option<Instant>,
     recovery_sequence: Option<(Binding, u64)>,
     last_runtime_update: Option<RuntimeUpdateKey>,
-    camp: Option<crate::combat_input::CampAnchor>,
 }
 impl CombatView {
     pub fn new(mut config: Config, runtime_enabled: bool) -> Self {
@@ -83,13 +82,12 @@ impl CombatView {
             experimental: false,
             experimental_start: None,
             requested_on: false,
-            activity_only: false,
+            noncombat_requested: false,
             request_generation: crate::combat_input::cancellation_generation(),
             resume_at: None,
             recovery_capture_after: None,
             recovery_sequence: None,
             last_runtime_update: None,
-            camp: None,
         }
     }
     pub fn new_experimental(config: Config, runtime_enabled: bool) -> Self {
@@ -101,7 +99,7 @@ impl CombatView {
         view
     }
     pub(crate) fn enable_anti_away(&mut self) {
-        if !self.runtime_enabled || self.requested_on || self.activity_only {
+        if !self.runtime_enabled || self.requested_on || self.noncombat_requested {
             return;
         }
         if !self.experimental {
@@ -109,7 +107,7 @@ impl CombatView {
             self.runtime = Some(Runtime::new_experimental());
             self.experimental = true;
         }
-        self.activity_only = true;
+        self.noncombat_requested = true;
         self.request_generation = crate::combat_input::cancellation_generation();
         self.last_runtime_update = None;
         let now = Instant::now();
@@ -131,22 +129,24 @@ impl CombatView {
     }
     fn combat_off(&mut self) {
         let generation = self.request_generation;
-        self.stop();
+        self.stop_execution();
         if generation == crate::combat_input::cancellation_generation() {
             self.enable_anti_away();
             self.request_generation = generation;
+        } else {
+            self.stop();
         }
     }
     pub(crate) fn needs_observation(&self) -> bool {
-        self.config.enabled || self.activity_only
+        self.config.enabled || self.noncombat_requested
     }
     fn input_requested(&self) -> bool {
-        self.requested_on || self.activity_only
+        self.requested_on || self.noncombat_requested
     }
     fn activity_label(&self) -> &'static str {
-        if self.activity_only {
+        if self.noncombat_requested && self.runtime.as_ref().and_then(Runtime::camp).is_none() {
             "Anti-away only"
-        } else if self.requested_on {
+        } else if self.input_requested() {
             "Anti-away on"
         } else {
             "Anti-away off"
@@ -181,7 +181,7 @@ impl CombatView {
         experimental_rules_ready(&self.config)?;
         let previous = self.last_processed.clone();
         if self.input_requested() || self.allow_inputs {
-            self.stop();
+            self.stop_execution();
         }
         if !self.experimental {
             // Retain one executor for the application's experimental session;
@@ -263,7 +263,14 @@ impl CombatView {
         self.save.take()
     }
     pub fn stop(&mut self) {
-        self.activity_only = false;
+        if let Some(runtime) = &self.runtime {
+            runtime.set_camp(None);
+        }
+        self.stop_execution();
+    }
+    // Changing Auto Combat replaces the helper but retains the user's camp.
+    fn stop_execution(&mut self) {
+        self.noncombat_requested = false;
         self.requested_on = false;
         self.experimental_start = None;
         self.resume_at = None;
@@ -278,9 +285,7 @@ impl CombatView {
         self.was_armed = false;
         self.last_processed = None;
         self.evaluation = Evaluation::default();
-        self.camp = None;
         if let Some(runtime) = &self.runtime {
-            runtime.set_camp(None);
             runtime.stop();
         }
         self.status = Status {
@@ -359,6 +364,11 @@ impl CombatView {
     }
     pub fn poll(&mut self, ctx: &egui::Context, snapshot: Option<&Snapshot>, inhibited: bool) {
         self.inhibited = inhibited;
+        if let Some(anchor) = self.runtime.as_ref().and_then(Runtime::camp)
+            && snapshot.is_some_and(|s| anchor.binding != s.binding)
+        {
+            self.change_camp(None);
+        }
         if self.input_requested()
             && self.request_generation != crate::combat_input::cancellation_generation()
         {
@@ -440,14 +450,6 @@ impl CombatView {
             arm_deadline = self.experimental_start;
         }
         let now = Instant::now();
-        if let (Some(anchor), Some(snapshot)) = (self.camp, snapshot)
-            && anchor.world != snapshot.binding.world
-        {
-            self.camp = None;
-            if let Some(runtime) = &self.runtime {
-                runtime.set_camp(None);
-            }
-        }
         if let Some(snapshot) = snapshot {
             let previous = self
                 .evaluation
@@ -498,7 +500,7 @@ impl CombatView {
                 let mut config = self.config.clone();
                 config.enabled = effective_enabled;
                 self.last_runtime_update = None;
-                let accepted = if self.activity_only {
+                let accepted = if self.noncombat_requested {
                     runtime.activity_update(
                         config,
                         snapshot.cloned(),
@@ -536,7 +538,7 @@ impl CombatView {
                 if self.last_runtime_update != Some(update_key) {
                     let mut config = self.config.clone();
                     config.enabled = effective_enabled;
-                    if self.activity_only {
+                    if self.noncombat_requested {
                         runtime.activity_update(config, snapshot.cloned(), None);
                     } else {
                         runtime.update(
@@ -651,6 +653,7 @@ impl CombatView {
                 });
             });
 
+            self.camp_toggle(ui, snapshot);
             let (state_fg, state_bg) = match self.status.state {
                 State::Armed | State::Executing => (p.green, p.green_bg),
                 State::Blocked => (p.amber, p.amber_bg),
@@ -702,74 +705,53 @@ impl CombatView {
                     &mut self.config.auto_target,
                     egui::RichText::new("Auto-target").size(10.5),
                 );
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    self.camp_button(ui, snapshot, &p);
-                });
             });
         });
 
         self.finish_configuration(before, start_requested);
     }
 
-    fn camp_button(
-        &mut self,
-        ui: &mut egui::Ui,
-        snapshot: Option<&Snapshot>,
-        p: &crate::theme::Palette,
-    ) {
-        let player_pos = snapshot.and_then(|s| {
-            s.player
-                .position
-                .as_ref()
-                .filter(|f| f.value.world == s.binding.world)
-                .map(|f| f.value)
-        });
-        if let Some(anchor) = self.camp {
-            let drift = player_pos
-                .filter(|pos| pos.world == anchor.world)
-                .map(|pos| anchor.horizontal_distance(pos.xyz));
-            let straying = drift.is_some_and(|d| d > anchor.max_drift);
-            let label = match drift {
-                Some(d) => format!("Camp {d:.0}u x"),
-                None => "Camp x".into(),
-            };
-            let color = if straying { p.amber } else { p.green };
-            let btn = egui::Button::new(egui::RichText::new(label).size(10.5).color(color))
-                .fill(if straying { p.amber_bg } else { p.green_bg })
-                .corner_radius(egui::CornerRadius::same(4));
-            if ui
-                .add(btn)
-                .on_hover_text(format!(
-                    "Camp set at ({:.0}, {:.0}, {:.0}). Auto-returns if >{:.0}u away. Click to clear.",
-                    anchor.xyz[0], anchor.xyz[1], anchor.xyz[2], anchor.max_drift
-                ))
-                .clicked()
-            {
-                self.camp = None;
-                if let Some(runtime) = &self.runtime {
-                    runtime.set_camp(None);
-                }
-            }
-        } else {
-            let resp = ui
-                .add_enabled(
-                    player_pos.is_some(),
-                    egui::Button::new(egui::RichText::new("Camp").size(10.5))
-                        .corner_radius(egui::CornerRadius::same(4)),
-                )
-                .on_hover_text(
-                    "Record your current spot. If you stray >100u while armed, runs back to it.",
-                );
-            if resp.clicked()
-                && let Some(pos) = player_pos
-            {
-                let anchor = crate::combat_input::CampAnchor::new(pos.world, pos.xyz);
-                self.camp = Some(anchor);
-                if let Some(runtime) = &self.runtime {
-                    runtime.set_camp(Some(anchor));
-                }
-            }
+    fn change_camp(&mut self, anchor: Option<crate::combat_input::CampAnchor>) {
+        if anchor.is_some() && !self.input_requested() {
+            self.enable_anti_away();
         }
+        if let Some(runtime) = &self.runtime {
+            runtime.set_camp(anchor);
+        }
+        if self.noncombat_requested {
+            // Switch between restricted helpers on a fresh capture. Combat
+            // already supports movement and must finish pending confirmations.
+            self.suspend_execution();
+            self.last_runtime_update = None;
+        }
+    }
+
+    fn camp_toggle(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
+        let anchor = self.runtime.as_ref().and_then(Runtime::camp);
+        let position = snapshot
+            .filter(|_| self.runtime_enabled && !self.inhibited)
+            .and_then(|s| {
+                crate::combat_input::CampAnchor::capture(&self.config, s, Instant::now())
+            });
+        let mut enabled = anchor.is_some();
+        let can_change = enabled || position.is_some();
+        ui.horizontal(|ui| {
+            crate::theme::section_title(ui, "Camp");
+            // Keep the switch's egui ID stable as distance appears or disappears.
+            let distance = anchor.as_ref().zip(position.as_ref())
+                .filter(|(anchor, current)| anchor.binding == current.binding)
+                .map(|(anchor, current)| format!("{:.0}u", anchor.distance_to(current)))
+                .unwrap_or_default();
+            ui.small(distance);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let toggle = crate::theme::toggle_switch(ui, &mut enabled, can_change)
+                    .on_hover_text("Save your position and return when over 100 units away, even with Auto Combat off. Turn off to clear.")
+                    .on_disabled_hover_text("Waiting for a fresh player position.");
+                if toggle.changed() {
+                    self.change_camp(if enabled { position } else { None });
+                }
+            });
+        });
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
@@ -837,20 +819,22 @@ impl CombatView {
                             self.combat_off();
                         }
                     }
-                    if ui.button("Stop combat and anti-away").clicked() {
+                });
+                self.camp_toggle(ui, snapshot);
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("Stop combat, Camp and anti-away").clicked() {
                         self.stop();
                         start_requested = false;
                     }
                     if ui.button("Load slot 2/3 preset").clicked() {
                         self.load_ability_preset();
                     }
-                    self.camp_button(ui, snapshot, &p);
                 });
             }
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(
-                        "Runs in the background without a cast-count or duration limit · Anti-away moves the camera every 30s even with combat off · Ctrl+Shift+F9 stops both.",
+                        "Runs in the background without a cast-count or duration limit · Anti-away moves the camera every 30s even with combat off · Ctrl+Shift+F9 stops all inputs.",
                     )
                     .size(10.5)
                     .color(p.muted),
@@ -858,7 +842,7 @@ impl CombatView {
                 .truncate(),
             );
             let notice = if self.input_requested() && self.status.state == State::Blocked {
-                Some(if self.activity_only {
+                Some(if self.noncombat_requested {
                     "Anti-away is held. Resolve the issue, stop inputs, then use Resume anti-away."
                         .to_owned()
                 } else {
@@ -1894,7 +1878,7 @@ mod tests {
         view
     }
     #[test]
-    fn activity_only_uses_fresh_gameplay_without_persisting_combat_or_resuming_after_stop() {
+    fn noncombat_requested_uses_fresh_gameplay_without_persisting_combat_or_resuming_after_stop() {
         let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
         let mut view = inert_experiment(Config::default());
         let ctx = egui::Context::default();
@@ -1912,7 +1896,7 @@ mod tests {
         assert!(view.take_save().is_none());
         poll_inert(&mut view, &ctx, None, true);
         assert!(!view.allow_inputs);
-        assert!(view.activity_only);
+        assert!(view.noncombat_requested);
         crate::combat_input::emergency_stop();
         poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
         assert!(!view.needs_observation());
@@ -1943,32 +1927,120 @@ mod tests {
         view.stop();
         view.resume_anti_away();
         poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
-        assert!(view.allow_inputs && view.activity_only && !view.requested_on);
+        assert!(view.allow_inputs && view.noncombat_requested && !view.requested_on);
+    }
+
+    fn camp_observation() -> Snapshot {
+        let mut s = observation(Instant::now());
+        s.binding.build = crate::native::PROFILE_ID.into();
+        s.binding.profile = crate::native::COMBAT_ACTION_PROFILE.into();
+        s
     }
 
     #[test]
-    fn combat_off_requires_a_fresh_activity_only_arm_and_clears_camp() {
+    fn combat_off_preserves_camp_and_requires_a_fresh_noncombat_arm() {
         let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
         let mut view = inert_experiment(Config::ability_test());
         let ctx = egui::Context::default();
         view.enable_anti_away();
         view.begin_experimental_session().unwrap();
-        let snapshot = observation(Instant::now());
+        let snapshot = camp_observation();
         poll_inert(&mut view, &ctx, Some(&snapshot), false);
-        assert!(view.allow_inputs && view.requested_on && !view.activity_only);
-        view.camp = Some(crate::combat_input::CampAnchor {
-            world: 1,
-            xyz: [0.; 3],
-            arrival_radius: 25.,
-            max_drift: 100.,
-        });
+        assert!(view.allow_inputs && view.requested_on && !view.noncombat_requested);
+        let anchor =
+            crate::combat_input::CampAnchor::capture(&view.config, &snapshot, Instant::now())
+                .unwrap();
+        view.change_camp(Some(anchor.clone()));
         view.combat_off();
-        assert!(view.activity_only && !view.requested_on && view.camp.is_none());
+        assert!(view.noncombat_requested && !view.requested_on);
+        assert_eq!(
+            view.runtime.as_ref().unwrap().camp().as_deref(),
+            Some(&anchor)
+        );
         poll_inert(&mut view, &ctx, Some(&snapshot), false);
         assert!(!view.allow_inputs);
-        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        poll_inert(&mut view, &ctx, Some(&camp_observation()), false);
         assert!(view.allow_inputs && !view.automatic_combat_on());
         assert!(view.execution_evaluation.intent.is_none());
+        assert!(view.runtime.as_ref().unwrap().camp().is_some());
+        view.begin_experimental_session().unwrap();
+        assert!(view.requested_on && view.runtime.as_ref().unwrap().camp().is_some());
+        let mut other = camp_observation();
+        other.binding.process_start += 1;
+        poll_inert(&mut view, &ctx, Some(&other), false);
+        assert!(view.runtime.as_ref().unwrap().camp().is_none());
+    }
+
+    #[test]
+    fn dock_camp_toggle_below_combat_works_without_rules_and_stop_clears_it() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let ctx = egui::Context::default();
+        let mut view = inert_experiment(Config::default());
+        view.enable_anti_away();
+        let render = |view: &mut CombatView, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(168., 600.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| view.dock_ui(ui, Some(&camp_observation())),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let layout = render(&mut view, vec![]);
+        let row = |label: &str| {
+            layout
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.pos.y + text.galley.size().y / 2.)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let y = row("CAMP");
+        assert!(y > row("AUTO COMBAT"));
+        let pos = layout
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if (rect.rect.center().y - y).abs() < 4. && rect.rect.width() == 30. =>
+                {
+                    Some(rect.rect.center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        for expected in [true, false, true] {
+            for pressed in [true, false] {
+                let _ = render(
+                    &mut view,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::default(),
+                        },
+                    ],
+                );
+            }
+            assert_eq!(view.runtime.as_ref().unwrap().camp().is_some(), expected);
+            assert!(!view.automatic_combat_on() && view.config.rules.is_empty());
+        }
+        crate::combat_input::emergency_stop();
+        poll_inert(&mut view, &ctx, Some(&camp_observation()), false);
+        assert!(view.runtime.as_ref().unwrap().camp().is_none());
+        assert!(!view.input_requested());
     }
 
     #[test]

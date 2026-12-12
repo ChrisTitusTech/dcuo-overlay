@@ -53,9 +53,10 @@ affected action. The existing exact-build gate remains mandatory.
    stays on through temporary interruptions;
    each arm attempt has its own bounded deadline. Missing observations never
    authorize input or extend an existing request.
-5. Turn Auto Combat off to keep only anti-away. Use **Stop game inputs** or
-   **Ctrl+Shift+F9** to stop both. **Resume anti-away** on the Combat tab
-   resets any input fault and requests activity only after a fresh gameplay check.
+5. Turning Auto Combat off leaves Camp and anti-away independent. Use
+   **Stop game inputs** or **Ctrl+Shift+F9** to stop all three. **Resume anti-away** on the
+   Combat tab resets any input fault and requests activity only after a fresh
+   gameplay check.
    Pausing, disconnecting, opening in-game menus/chat or editing
    configuration pauses execution while preserving the on setting. It resumes
    automatically after a cooldown and fresh gameplay checks. Explicit Off/Stop
@@ -82,6 +83,20 @@ another fresh selection. Unknown target reads wait without another action. This
 target-only recovery does not clear uncertain native delivery, ability release
 or cooldown holds. Those use the separate native reconciliation below.
 
+**Camp** starts off. Use the switch below Auto Combat to record your current
+position. The distance next to the switch is horizontal, in game units. Camp
+works with no ability rules or target. It follows the same gameplay guards
+as combat and yields to physical movement keys. Return starts beyond 100 units
+and stops within 35. If progress stalls for five seconds, Camp waits three
+seconds before checking again. It steers directly and cannot route around
+obstacles.
+
+Switching Auto Combat on or off keeps the anchor. To move it, switch Camp off
+and back on at the new location. Stop, a changed game binding or a displacement
+over 2500 horizontal or 400 vertical units clears it. Camp with combat off uses
+a restricted helper with movement and activity permission only. Turning Camp
+off leaves anti-away running without movement permission when combat is off.
+
 Anti-away defaults on at ordinary startup and remains requested when Auto Combat
 is turned off. It uses a small original MouseX camera-axis event approximately
 every 30 seconds, including in the background. The view may shift slightly.
@@ -105,7 +120,7 @@ capture is required after successful proof before casting resumes. Unknown or
 unsafe state keeps waiting. A dispatch deadline remains fixed; the client drains
 its acknowledgement separately so a late valid result is not discarded.
 Ctrl+Shift+F9 and
-Stop game inputs disable both modes and cancel queued recovery. Restarting
+Stop game inputs clear Camp, disable combat and anti-away, and cancel recovery. Restarting
 the ordinary launcher requests anti-away only.
 
 The installed recovery build passed a six-minute watch with two owned-executor
