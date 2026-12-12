@@ -10,8 +10,14 @@ const MAX_RETURN_VERTICAL_DELTA: f64 = 400.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Steering {
-    Arrived { distance: f32 },
-    Move { forward: f32, strafe: f32, distance: f32 },
+    Arrived {
+        distance: f32,
+    },
+    Move {
+        forward: f32,
+        strafe: f32,
+        distance: f32,
+    },
 }
 
 /// Computes camera-relative `(forward, strafe)` unit inputs in `[-1.0, 1.0]`

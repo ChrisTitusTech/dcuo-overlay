@@ -173,16 +173,14 @@ pub fn parse_pactl_sink_inputs(output: &str, pid: i32) -> Vec<(u32, bool)> {
     let mut current_muted = false;
     let mut current_pid: Option<i32> = None;
 
-    let flush = |id: Option<u32>,
-                 muted: bool,
-                 stream_pid: Option<i32>,
-                 out: &mut Vec<(u32, bool)>| {
-        if let (Some(id), Some(spid)) = (id, stream_pid)
-            && spid == pid
-        {
-            out.push((id, muted));
-        }
-    };
+    let flush =
+        |id: Option<u32>, muted: bool, stream_pid: Option<i32>, out: &mut Vec<(u32, bool)>| {
+            if let (Some(id), Some(spid)) = (id, stream_pid)
+                && spid == pid
+            {
+                out.push((id, muted));
+            }
+        };
 
     for line in output.lines() {
         let trimmed = line.trim();

@@ -199,7 +199,11 @@ mod windows {
                 || options.xid == Some(0)
                 || (options.experimental && !options.casts)
                 || (options.background && (!options.fixture && !options.experimental))
-                || (options.background && !options.casts && !options.targeting && !options.activity && !options.movement)
+                || (options.background
+                    && !options.casts
+                    && !options.targeting
+                    && !options.activity
+                    && !options.movement)
                 || (options.activity && !options.fixture && !options.experimental)
                 || (options.movement && !options.fixture && !options.experimental)
             {
