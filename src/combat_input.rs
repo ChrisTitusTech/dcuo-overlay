@@ -92,6 +92,32 @@ impl Default for Status {
         }
     }
 }
+/// Recorded world position for the Camp auto-return feature.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CampAnchor {
+    pub world: u64,
+    pub xyz: [f64; 3],
+    pub max_drift: f64,
+    pub arrival_radius: f64,
+}
+impl CampAnchor {
+    pub const DEFAULT_MAX_DRIFT: f64 = 100.0;
+    pub const DEFAULT_ARRIVAL_RADIUS: f64 = 35.0;
+
+    pub fn new(world: u64, xyz: [f64; 3]) -> Self {
+        Self {
+            world,
+            xyz,
+            max_drift: Self::DEFAULT_MAX_DRIFT,
+            arrival_radius: Self::DEFAULT_ARRIVAL_RADIUS,
+        }
+    }
+
+    pub fn horizontal_distance(&self, xyz: [f64; 3]) -> f64 {
+        (xyz[0] - self.xyz[0]).hypot(xyz[1] - self.xyz[1])
+    }
+}
+
 #[derive(Clone)]
 struct Update {
     config: Config,
@@ -102,6 +128,7 @@ struct Update {
 struct Mailbox {
     authorization: Option<(Config, Option<Binding>)>,
     latest: Option<Update>,
+    camp: Option<CampAnchor>,
     stop: bool,
     pause: bool,
     fault: Option<Status>,
@@ -169,6 +196,13 @@ impl Runtime {
     /// Replaces the pending observation/intent; never queues an action backlog.
     pub fn update(&self, config: Config, snapshot: Option<Snapshot>, intent: Option<Intent>) {
         let _ = self.submit(config, snapshot, intent, None);
+    }
+    /// Sets or clears the recorded Camp anchor without resetting an armed bridge.
+    pub fn set_camp(&self, camp: Option<CampAnchor>) {
+        if let Ok(mut m) = self.shared.mailbox.lock() {
+            m.camp = camp;
+        }
+        self.shared.wake.notify_one();
     }
     /// Publish permission and the deliberate arm request in one mailbox operation.
     /// The caller's original deadline is retained while observations connect.
@@ -908,6 +942,9 @@ fn run(shared: Arc<Shared>) {
     let mut retired_host: Option<wire::HostIdentity> = None;
     let mut recovery_after: Option<Instant> = None;
     let mut recovery_fresh_after: Option<Instant> = None;
+    let mut returning_to_camp: Option<(Instant, f64)> = None;
+    let mut camp_retry_after: Option<Instant> = None;
+    let mut next_move_step: Option<Instant> = None;
     let mut next_activity: Option<Instant> = None;
     let mut preflight_after: Option<Instant> = None;
     let mut preflight_sequence: Option<u64> = None;
@@ -1499,6 +1536,150 @@ fn run(shared: Arc<Shared>) {
                             "Native activity confirmed; combat continues",
                         );
                         return Ok(());
+                    }
+                    let camp_anchor = shared.mailbox.lock().ok().and_then(|m| m.camp);
+                    if let Some(anchor) = camp_anchor {
+                        if anchor.world != s.binding.world {
+                            returning_to_camp = None;
+                            camp_retry_after = None;
+                            if let Ok(mut m) = shared.mailbox.lock()
+                                && m.camp == Some(anchor)
+                            {
+                                m.camp = None;
+                            }
+                        } else if shared.experimental
+                            && camp_retry_after.is_none_or(|until| Instant::now() >= until)
+                            && let Some(pos) =
+                                observed(&s.player.position, &u.config, s, Instant::now())
+                                    .filter(|p| p.world == anchor.world)
+                        {
+                            let drift = anchor.horizontal_distance(pos.xyz);
+                            let dz = (pos.xyz[2] - anchor.xyz[2]).abs();
+                            if returning_to_camp.is_none() && drift > anchor.max_drift {
+                                if drift > 2500.0 || dz > 400.0 {
+                                    if let Ok(mut m) = shared.mailbox.lock()
+                                        && m.camp == Some(anchor)
+                                    {
+                                        m.camp = None;
+                                    }
+                                    crate::combat_log::record(
+                                        "camp",
+                                        format!("cleared: too far ({drift:.0}u, dz={dz:.0})"),
+                                    );
+                                    publish(&shared, State::Armed, "Camp too far away; cleared");
+                                } else {
+                                    returning_to_camp = Some((Instant::now(), drift));
+                                    crate::combat_log::record(
+                                        "camp",
+                                        format!("returning from {drift:.0}u"),
+                                    );
+                                }
+                            }
+                            if let Some((last_progress, best_drift)) = returning_to_camp {
+                                if drift <= anchor.arrival_radius {
+                                    returning_to_camp = None;
+                                    camp_retry_after = None;
+                                    crate::combat_log::record(
+                                        "camp",
+                                        format!("arrived ({drift:.0}u)"),
+                                    );
+                                    publish(
+                                        &shared,
+                                        State::Armed,
+                                        format!("Returned to camp ({drift:.0}u)"),
+                                    );
+                                } else if drift > 2500.0 || dz > 400.0 {
+                                    returning_to_camp = None;
+                                    if let Ok(mut m) = shared.mailbox.lock()
+                                        && m.camp == Some(anchor)
+                                    {
+                                        m.camp = None;
+                                    }
+                                    publish(&shared, State::Armed, "Camp out of range; cleared");
+                                } else if last_progress.elapsed() > Duration::from_secs(5) {
+                                    returning_to_camp = None;
+                                    camp_retry_after =
+                                        Some(Instant::now() + Duration::from_secs(3));
+                                    crate::combat_log::record(
+                                        "camp",
+                                        format!("stuck at {drift:.0}u; pausing 3s"),
+                                    );
+                                    publish(
+                                        &shared,
+                                        State::Armed,
+                                        format!("Camp return blocked at {drift:.0}u; retrying soon"),
+                                    );
+                                } else {
+                                    if drift + 5.0 < best_drift {
+                                        returning_to_camp = Some((Instant::now(), drift));
+                                    }
+                                    if next_move_step.is_some_and(|until| Instant::now() < until) {
+                                        return Ok(());
+                                    }
+                                    let move_deadline = s.expires_at.min(
+                                        s.capture_start
+                                            + Duration::from_millis(u.config.freshness_ms),
+                                    );
+                                    let epoch =
+                                        shared.authorization_epoch.load(Ordering::Acquire);
+                                    let client = native
+                                        .as_mut()
+                                        .ok_or("Native movement bridge unavailable")?;
+                                    let target_xyz = [
+                                        anchor.xyz[0] as f32,
+                                        anchor.xyz[1] as f32,
+                                        anchor.xyz[2] as f32,
+                                    ];
+                                    dispatch_started = true;
+                                    let outcome = client.move_step(
+                                        &s.binding,
+                                        target_xyz,
+                                        anchor.arrival_radius as f32,
+                                        move_deadline,
+                                        || {
+                                            if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
+                                                emergency_stop();
+                                                shared.stop.store(true, Ordering::Release);
+                                            }
+                                            shared.stop.load(Ordering::Acquire)
+                                                || Instant::now() >= move_deadline
+                                                || l.cancelled()
+                                                || shared.arm_epoch.load(Ordering::Acquire)
+                                                    != active_arm_epoch
+                                                || arm_generation != cancellation_generation()
+                                                || shared.authorization_epoch.load(Ordering::Acquire)
+                                                    != epoch
+                                                || backend
+                                                    .validate(&s.binding, shared.experimental)
+                                                    .is_err()
+                                        },
+                                    )?;
+                                    if let Some(reason) =
+                                        native_action_result(outcome, &mut dispatch_started)
+                                    {
+                                        next_move_step =
+                                            Some(Instant::now() + Duration::from_millis(250));
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            format!("Camp return paused: {reason}"),
+                                        );
+                                    } else {
+                                        next_move_step =
+                                            Some(Instant::now() + Duration::from_millis(16));
+                                        publish(
+                                            &shared,
+                                            State::Executing,
+                                            format!("Returning to camp ({drift:.0}u)"),
+                                        );
+                                    }
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    } else {
+                        returning_to_camp = None;
+                        camp_retry_after = None;
                     }
                     if preflight_after.is_some_and(|until| Instant::now() < until)
                         || preflight_sequence.is_some_and(|seq| s.sequence <= seq)

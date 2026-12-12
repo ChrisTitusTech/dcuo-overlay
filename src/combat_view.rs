@@ -40,6 +40,7 @@ pub struct CombatView {
     recovery_capture_after: Option<Instant>,
     recovery_sequence: Option<(Binding, u64)>,
     last_runtime_update: Option<RuntimeUpdateKey>,
+    camp: Option<crate::combat_input::CampAnchor>,
 }
 impl CombatView {
     pub fn new(mut config: Config, runtime_enabled: bool) -> Self {
@@ -86,6 +87,7 @@ impl CombatView {
             recovery_capture_after: None,
             recovery_sequence: None,
             last_runtime_update: None,
+            camp: None,
         }
     }
     pub fn new_experimental(config: Config, runtime_enabled: bool) -> Self {
@@ -219,7 +221,9 @@ impl CombatView {
         self.was_armed = false;
         self.last_processed = None;
         self.evaluation = Evaluation::default();
+        self.camp = None;
         if let Some(runtime) = &self.runtime {
+            runtime.set_camp(None);
             runtime.stop();
         }
         self.status = Status {
@@ -379,6 +383,14 @@ impl CombatView {
             arm_deadline = self.experimental_start;
         }
         let now = Instant::now();
+        if let (Some(anchor), Some(snapshot)) = (self.camp, snapshot)
+            && anchor.world != snapshot.binding.world
+        {
+            self.camp = None;
+            if let Some(runtime) = &self.runtime {
+                runtime.set_camp(None);
+            }
+        }
         if let Some(snapshot) = snapshot {
             let previous = self
                 .evaluation
@@ -618,10 +630,74 @@ impl CombatView {
                     &mut self.config.auto_target,
                     egui::RichText::new("Auto-target").size(10.5),
                 );
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.camp_button(ui, snapshot, &p);
+                });
             });
         });
 
         self.finish_configuration(before, start_requested);
+    }
+
+    fn camp_button(
+        &mut self,
+        ui: &mut egui::Ui,
+        snapshot: Option<&Snapshot>,
+        p: &crate::theme::Palette,
+    ) {
+        let player_pos = snapshot.and_then(|s| {
+            s.player
+                .position
+                .as_ref()
+                .filter(|f| f.value.world == s.binding.world)
+                .map(|f| f.value)
+        });
+        if let Some(anchor) = self.camp {
+            let drift = player_pos
+                .filter(|pos| pos.world == anchor.world)
+                .map(|pos| anchor.horizontal_distance(pos.xyz));
+            let straying = drift.is_some_and(|d| d > anchor.max_drift);
+            let label = match drift {
+                Some(d) => format!("Camp {d:.0}u x"),
+                None => "Camp x".into(),
+            };
+            let color = if straying { p.amber } else { p.green };
+            let btn = egui::Button::new(egui::RichText::new(label).size(10.5).color(color))
+                .fill(if straying { p.amber_bg } else { p.green_bg })
+                .corner_radius(egui::CornerRadius::same(4));
+            if ui
+                .add(btn)
+                .on_hover_text(format!(
+                    "Camp set at ({:.0}, {:.0}, {:.0}). Auto-returns if >{:.0}u away. Click to clear.",
+                    anchor.xyz[0], anchor.xyz[1], anchor.xyz[2], anchor.max_drift
+                ))
+                .clicked()
+            {
+                self.camp = None;
+                if let Some(runtime) = &self.runtime {
+                    runtime.set_camp(None);
+                }
+            }
+        } else {
+            let resp = ui
+                .add_enabled(
+                    player_pos.is_some(),
+                    egui::Button::new(egui::RichText::new("Camp").size(10.5))
+                        .corner_radius(egui::CornerRadius::same(4)),
+                )
+                .on_hover_text(
+                    "Record your current spot. If you stray >100u while armed, runs back to it.",
+                );
+            if resp.clicked()
+                && let Some(pos) = player_pos
+            {
+                let anchor = crate::combat_input::CampAnchor::new(pos.world, pos.xyz);
+                self.camp = Some(anchor);
+                if let Some(runtime) = &self.runtime {
+                    runtime.set_camp(Some(anchor));
+                }
+            }
+        }
     }
 
     pub fn show(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
@@ -687,6 +763,7 @@ impl CombatView {
                     if ui.button("Load slot 2/3 preset").clicked() {
                         self.load_ability_preset();
                     }
+                    self.camp_button(ui, snapshot, &p);
                 });
             }
             ui.add(

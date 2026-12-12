@@ -7,18 +7,19 @@ use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-pub const VERSION: u32 = 6;
+pub const VERSION: u32 = 7;
 pub const MAX_PACKET: usize = 16 * 1024;
 pub const MAX_FRAMES: usize = 48;
 pub const MAX_DEADLINE_MS: u64 = 500;
-pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v6";
+pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v7";
 pub const MAPPING_PREFIX: &str = "Local\\DcuoNativeBridge-";
-pub const MAGIC: [u8; 8] = *b"DCUONB06";
+pub const MAGIC: [u8; 8] = *b"DCUONB07";
 pub const ALLOW_CASTS: u32 = 1;
 pub const ALLOW_TARGETING: u32 = 2;
 pub const ALLOW_EXPERIMENTAL_PAIR: u32 = 4;
 pub const ALLOW_BACKGROUND: u32 = 8;
 pub const ALLOW_ACTIVITY: u32 = 16;
+pub const ALLOW_MOVEMENT: u32 = 32;
 /// Desktop input and observation never inherit native background permission.
 /// Only an explicitly enabled experimental game bridge or owned fixture can.
 pub fn foreground_required(mode: u32, permissions: u32) -> bool {
@@ -101,6 +102,33 @@ impl Activity {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveStep {
+    pub context: GameContext,
+    pub target: [f32; 3],
+    pub arrival_radius: f32,
+    pub deadline_tick: u64,
+}
+impl MoveStep {
+    fn validate(&self, now_tick: u64) -> Result<(), String> {
+        let c = &self.context;
+        if self.deadline_tick <= now_tick
+            || self.deadline_tick - now_tick > MAX_DEADLINE_MS
+            || [c.session, c.world, c.pawn, c.owner].contains(&0)
+            || c.target != 0
+            || c.target_id != 0
+            || c.target_index != 0
+            || self.target.iter().any(|v| !v.is_finite())
+            || !self.arrival_radius.is_finite()
+            || !(1.0..=500.0).contains(&self.arrival_radius)
+        {
+            return Err("Expired or invalid native movement context".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Command {
     Observe,
@@ -110,6 +138,7 @@ pub enum Command {
     CheckTarget { cast: Cast },
     Activity { activity: Activity },
     CheckActivity { activity: Activity },
+    MoveStep { step: MoveStep },
     Recover { recovery: Recovery },
     Stop,
     Shutdown,
@@ -157,6 +186,9 @@ impl Request {
         if let Command::Activity { activity } | Command::CheckActivity { activity } = &self.command
         {
             activity.validate(now_tick)?;
+        }
+        if let Command::MoveStep { step } = &self.command {
+            step.validate(now_tick)?;
         }
         if let Command::Cast { cast }
         | Command::Check { cast }
@@ -210,6 +242,7 @@ pub enum Outcome {
     EventsDispatched,
     TargetSelected,
     ActivityRecorded,
+    MoveRecorded,
     Recovered,
     /// Fresh validated request; no original event was invoked. Never a replay
     /// or an uncertain/partial result. Safe to wait and re-plan from fresh data.

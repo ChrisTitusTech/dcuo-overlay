@@ -1,8 +1,9 @@
 use crate::mapping_nonce;
 use dcuo_companion::native_bridge_protocol::{
-    ALLOW_ACTIVITY, ALLOW_CASTS, ALLOW_EXPERIMENTAL_PAIR, ALLOW_TARGETING, Activity, Cast, Command,
-    MAX_FRAMES, MESSAGE_NAME, MODE_FIXTURE, MODE_GAME, MODE_OBSERVE, Outcome, Page, Proof,
-    Recovery, Reply, Request, VERSION, decode, encode, foreground_required,
+    ALLOW_ACTIVITY, ALLOW_CASTS, ALLOW_EXPERIMENTAL_PAIR, ALLOW_MOVEMENT, ALLOW_TARGETING,
+    Activity, Cast, Command, MAX_FRAMES, MESSAGE_NAME, MODE_FIXTURE, MODE_GAME, MODE_OBSERVE,
+    MoveStep, Outcome, Page, Proof, Recovery, Reply, Request, VERSION, decode, encode,
+    foreground_required,
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -288,6 +289,31 @@ fn process_request(
                 "Observed callback only; no activation".into()
             };
             Ok(Some((Outcome::Observed, reason, Some(proof))))
+        }
+        Command::MoveStep { step } => {
+            if page.mode == MODE_OBSERVE
+                || page.allow_casts.load(Ordering::Acquire) & ALLOW_MOVEMENT == 0
+            {
+                return Err("Native movement is not enabled".into());
+            }
+            if page.mode == MODE_GAME
+                && page.allow_casts.load(Ordering::Acquire) & ALLOW_EXPERIMENTAL_PAIR == 0
+            {
+                return Err("Native movement requires the experimental session".into());
+            }
+            check_request_context(page, step.deadline_tick, request.cancel_epoch)?;
+            check_foreground(page)?;
+            if module.game && page.mode == MODE_GAME {
+                return game_move(
+                    page,
+                    step,
+                    request.cancel_epoch,
+                    module,
+                    &_absolute_frames,
+                    invocation,
+                );
+            }
+            Err("Native movement requires exact DCGAME.EXE game mode".into())
         }
         Command::Activity { activity } | Command::CheckActivity { activity } => {
             let activate = matches!(request.command, Command::Activity { .. });
@@ -667,6 +693,108 @@ fn game_activity(
             "Native activity recorded; idle {:.3}s, Away {} (normal tick confirmation pending)",
             observed.elapsed, observed.away
         ),
+        Some(boundary.report()),
+    )))
+}
+
+fn game_move(
+    page: &Page,
+    step: &MoveStep,
+    epoch: u64,
+    module: &Module,
+    frames: &[u64],
+    invocation: &mut Invocation,
+) -> Result<Response, String> {
+    use dcuo_companion::native_game;
+    let frames: Vec<usize> = frames.iter().map(|p| *p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    if !boundary.safe() {
+        check_request_context(page, step.deadline_tick, epoch)?;
+        return Ok(None);
+    }
+    let mut plan = native_game::movement::prepare(module.base, &step.context, local_read)?;
+    plan.reread_validate(local_read)?;
+    host_alive(page)?;
+    check_foreground(page)?;
+    const VK_W: u16 = 0x57;
+    const VK_A: u16 = 0x41;
+    const VK_S: u16 = 0x53;
+    const VK_D: u16 = 0x44;
+    if [
+        VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_W, VK_A, VK_S, VK_D,
+    ]
+    .iter()
+    .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
+    {
+        return Err("Physical key conflicts with camp return".into());
+    }
+    let (_, frames) = capture_proof(module)?;
+    let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    let addresses = plan.addresses(&boundary)?;
+    check_request_context(page, step.deadline_tick, epoch)?;
+    if page.allow_casts.load(Ordering::Acquire) & (ALLOW_MOVEMENT | ALLOW_EXPERIMENTAL_PAIR)
+        != (ALLOW_MOVEMENT | ALLOW_EXPERIMENTAL_PAIR)
+    {
+        return Err("Native movement permission revoked before dispatch".into());
+    }
+    let steering = addresses.compute_steering(step.target, step.arrival_radius, local_read)?;
+    let (forward, strafe, distance) = match steering {
+        native_game::movement::Steering::Arrived { distance } => {
+            return Ok(Some((
+                Outcome::MoveRecorded,
+                format!("Arrived at camp ({distance:.0}u)"),
+                Some(boundary.report()),
+            )));
+        }
+        native_game::movement::Steering::Move {
+            forward,
+            strafe,
+            distance,
+        } => (forward, strafe, distance),
+    };
+    type Axis = unsafe extern "system" fn(*mut c_void, i32, u64, f32, f32, i32) -> i32;
+    let axis: Axis = unsafe { std::mem::transmute(addresses.axis()) };
+    invocation.started = true;
+    let mut cy = 0;
+    let mut cx = 0;
+    if forward.abs() > 0.01 {
+        cy = unsafe {
+            axis(
+                addresses.interaction() as _,
+                addresses.controller_id(),
+                addresses.left_y_key(),
+                forward,
+                1.0 / 60.0,
+                0,
+            )
+        };
+    }
+    if strafe.abs() > 0.01 {
+        cx = unsafe {
+            axis(
+                addresses.interaction() as _,
+                addresses.controller_id(),
+                addresses.left_x_key(),
+                strafe,
+                1.0 / 60.0,
+                0,
+            )
+        };
+    }
+    Ok(Some((
+        Outcome::MoveRecorded,
+        format!("Camp step ({distance:.0}u, fwd={forward:.2}, str={strafe:.2}, c={cy}/{cx})"),
         Some(boundary.report()),
     )))
 }

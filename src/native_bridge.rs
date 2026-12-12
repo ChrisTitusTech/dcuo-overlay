@@ -207,6 +207,7 @@ fn command(
             "--experimental-ability-pair",
             "--allow-background",
             "--enable-activity",
+            "--enable-movement",
         ]);
     }
     Ok((command, xid))
@@ -289,6 +290,7 @@ fn command(
             "--experimental-ability-pair",
             "--allow-background",
             "--enable-activity",
+            "--enable-movement",
         ]);
     }
     Ok((command, 0))
@@ -647,6 +649,52 @@ impl Client {
         self.await_action(
             sequence,
             wire::Outcome::ActivityRecorded,
+            expires_at,
+            &mut cancelled,
+        )
+    }
+
+    pub(crate) fn move_step(
+        &mut self,
+        binding: &combat::Binding,
+        target: [f32; 3],
+        arrival_radius: f32,
+        source_expires_at: Instant,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<NativeActionResult, String> {
+        if !self.experimental || cancelled() {
+            return Ok(NativeActionResult::Guarded(
+                "Native movement is not enabled or was cancelled".into(),
+            ));
+        }
+        let now = Instant::now();
+        let expires_at = source_expires_at.min(now + Duration::from_millis(200));
+        if expires_at <= now {
+            return Ok(NativeActionResult::Guarded(
+                "Native movement observation expired".into(),
+            ));
+        }
+        let Some(deadline_tick) = self
+            .clock
+            .0
+            .checked_add(expires_at.duration_since(self.clock.1).as_millis() as u64)
+            .and_then(|t| t.checked_sub(2))
+        else {
+            return Ok(NativeActionResult::Guarded(
+                "Native movement deadline overflow".into(),
+            ));
+        };
+        let sequence = self.send(wire::Command::MoveStep {
+            step: wire::MoveStep {
+                context: Self::context(binding),
+                target,
+                arrival_radius,
+                deadline_tick,
+            },
+        })?;
+        self.await_action(
+            sequence,
+            wire::Outcome::MoveRecorded,
             expires_at,
             &mut cancelled,
         )

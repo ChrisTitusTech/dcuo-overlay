@@ -156,6 +156,7 @@ mod windows {
         experimental: bool,
         background: bool,
         activity: bool,
+        movement: bool,
     }
     impl Options {
         fn parse() -> Result<Self, String> {
@@ -169,6 +170,7 @@ mod windows {
                 experimental: false,
                 background: false,
                 activity: false,
+                movement: false,
             };
             let mut args = std::env::args_os().skip(1);
             while let Some(arg) = args.next() {
@@ -186,6 +188,7 @@ mod windows {
                     Some("--experimental-ability-pair") => options.experimental = true,
                     Some("--allow-background") => options.background = true,
                     Some("--enable-activity") => options.activity = true,
+                    Some("--enable-movement") => options.movement = true,
                     _ => return Err("Expected --dll ABSOLUTE_DLL (--pid PID | --xid XID) [--fixture] [--enable-casts]".into()),
                 }
             }
@@ -196,8 +199,9 @@ mod windows {
                 || options.xid == Some(0)
                 || (options.experimental && !options.casts)
                 || (options.background && (!options.fixture && !options.experimental))
-                || (options.background && !options.casts && !options.targeting && !options.activity)
+                || (options.background && !options.casts && !options.targeting && !options.activity && !options.movement)
                 || (options.activity && !options.fixture && !options.experimental)
+                || (options.movement && !options.fixture && !options.experimental)
             {
                 return Err(
                     "An absolute existing DLL and exactly one nonzero --pid or --xid are required"
@@ -500,7 +504,8 @@ mod windows {
                 } else {
                     0
                 }
-                | if options.activity { ALLOW_ACTIVITY } else { 0 },
+                | if options.activity { ALLOW_ACTIVITY } else { 0 }
+                | if options.movement { ALLOW_MOVEMENT } else { 0 },
             Ordering::Release,
         );
         let atom = Atom(unsafe { GlobalAddAtomW(name.as_ptr()) });
