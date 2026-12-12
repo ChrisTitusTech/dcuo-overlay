@@ -2,8 +2,8 @@
 
 Open the normal DCUO Companion and select **Combat**. The supported native
 experiment is available there; no command-line flag or start hotkey is required.
-Ordinary startup stays disarmed. The release-lifetime guarantee is still
-unresolved, so execution remains an explicit session-only experiment. The user
+Auto Combat starts off. Anti-away starts independently. The release-lifetime
+guarantee is still unresolved, so casts require explicit session authorization. The user
 removed the previous eight-attempt cap: it runs while toggled on, with no
 cast-count or session-duration limit. See
 [native activation evidence and limits](combat-native-activation.md).
@@ -53,8 +53,9 @@ affected action. The existing exact-build gate remains mandatory.
    stays on through temporary interruptions;
    each arm attempt has its own bounded deadline. Missing observations never
    authorize input or extend an existing request.
-5. Turn the toggle off, click **Stop combat** / **Stop game inputs**, or press
-   **Ctrl+Shift+F9** to stop.
+5. Turn Auto Combat off to keep only anti-away. Use **Stop game inputs** or
+   **Ctrl+Shift+F9** to stop both. **Resume anti-away** on the Combat tab
+   resets any input fault and requests activity only after a fresh gameplay check.
    Pausing, disconnecting, opening in-game menus/chat or editing
    configuration pauses execution while preserving the on setting. It resumes
    automatically after a cooldown and fresh gameplay checks. Explicit Off/Stop
@@ -81,14 +82,16 @@ another fresh selection. Unknown target reads wait without another action. This
 target-only recovery does not clear uncertain native delivery, ability release
 or cooldown holds. Those use the separate native reconciliation below.
 
-The same enabled session keeps the character active with a small original
-MouseX camera-axis event every 30 seconds, even while waiting for targets. It
-works without game focus and requires no desktop key broadcasts. The view may
-shift slightly; character movement is not part of this activity event. Off/Stop
-disable it, and gameplay guards such as chat, menus or death also pause it.
+Anti-away defaults on at ordinary startup and remains requested when Auto Combat
+is turned off. It uses a small original MouseX camera-axis event approximately
+every 30 seconds, including in the background. The view may shift slightly.
+The activity-only helper has no cast, target selection or movement permissions.
+It shares one executor with combat and releases the input reservation between
+events so Broker can run. Chat, menus, death, pauses, disconnection and missing
+gameplay evidence inhibit input. Smoke mode never enables anti-away.
 The native activity result must confirm both consumption and an idle-counter
 reset. Unsupported bindings/routes inhibit the event; unknown delivery waits
-for native reconciliation. This permission is never saved across app starts.
+for native reconciliation. No previous session authorization is reused.
 
 A native preflight rejection that explicitly confirms no original event was
 invoked enters the normal cooldown and re-plans from fresh state (ABI3).
@@ -102,8 +105,8 @@ capture is required after successful proof before casting resumes. Unknown or
 unsafe state keeps waiting. A dispatch deadline remains fixed; the client drains
 its acknowledgement separately so a late valid result is not discarded.
 Ctrl+Shift+F9 and
-Stop game inputs turn combat off and cancel queued recovery. Requested-on intent
-and permission are never saved; restarting the ordinary launcher stays off.
+Stop game inputs disable both modes and cancel queued recovery. Restarting
+the ordinary launcher requests anti-away only.
 
 The installed recovery build passed a six-minute watch with two owned-executor
 interruptions. Both recovered automatically; the watch added 109 confirmed casts
@@ -111,7 +114,7 @@ across both slots, with no hard hold. One recovery waited for cooldown readiness
 before resuming. This is bounded local validation, not indefinite acceptance.
 
 The existing command remains an optional shortcut to open Combat with observations
-and the preset prepared, while staying disarmed:
+and the preset prepared, with Auto Combat off:
 
 ```sh
 dcuo-companion --combat
@@ -123,7 +126,16 @@ retains its explicit initial 30-second start request. Ctrl+Shift+F8 remains an
 optional arming shortcut while session permission is enabled. Ctrl+Alt application
 shortcuts are never registered.
 
-The rotating `combat.log` records UTC event times. Look for `[bridge]` when
+Casts, target selection, camp steps and activity share a local budget. Attempts
+must be at least 250 ms apart, with at most eight in any rolling five seconds.
+A physical input conflict pauses new attempts for two seconds. These limits
+do not delay Stop, release or confirmation, and waiting does not queue commands.
+They are local defaults. The server's kick threshold, if any, remains unknown.
+
+The rotating `combat.log` records UTC event times. A `[cast]` or `[target]`
+entry indicates an attempt. A `[guard]` records a skipped action. An `[ack]`
+records a successful native reply. Check the subsequent cooldown or target
+confirmation to establish the observed game result. Look for `[bridge]` when
 a deadline or cancellation sends Stop while a reply is pending. Stop permanently
 revokes that helper. A late reply still counts for the original request, and a
 dispatched ability still requires its cooldown confirmation before another action.

@@ -1,5 +1,19 @@
 # Tasks
 
+## Independent anti-away and command pacing (2026-12-12)
+
+- [x] Request anti-away on ordinary startup and when Auto Combat switches off.
+  Restrict the helper to activity and observation, keep Broker available between
+  events and require fresh gameplay after mode changes. Stop cancels both modes.
+- [x] Share one attempt budget across activity, movement, targeting and casts.
+  Log native acknowledgements and guards separately. Physical conflicts defer
+  all new commands. Cancellation and confirmation stay responsive.
+- [x] Cover mode switches, emergency cancellation, user reset, restricted helper
+  flags, activity-only recovery and pacing with synthetic checks.
+- [ ] Live validation requires the updated app, host and DLL together. Verify
+  activity-only operation, combat on/off and Stop. No server rate limit or
+  prevention of the previous kick has been established.
+
 ## Stopped helpers and disconnect evidence (2026-12-12)
 
 - [x] Reject reuse after Stop, drain late replies, retain pending confirmations
@@ -7,9 +21,9 @@
   and guarded activity replies passed 12 consecutive offline runs.
 - [x] Record fresh disconnect codes alongside the combat timeline. Offline
   fixtures cover stale, partial, invalid, repeated and replaced records.
-- [ ] Confirm the next live disconnect record and correlate it with the log.
-  The earlier server kick remains unexplained. Preventing helper reuse has
-  not been shown to prevent kicks.
+- [x] Captured <0x0006,33,0> before shutdown replaced it with <0x0001,0,0>.
+  No recurring helper permission failure or immediate command burst preceded
+  the kick. The server-side reason remains unknown.
 
 ## Automatic executor reconciliation (2026-12-11, locally validated)
 

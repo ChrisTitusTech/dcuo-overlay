@@ -120,13 +120,14 @@ impl CampAnchor {
 
 #[derive(Clone)]
 struct Update {
+    activity_only: bool,
     config: Config,
     snapshot: Option<Snapshot>,
     intent: Option<Intent>,
 }
 #[derive(Default)]
 struct Mailbox {
-    authorization: Option<(Config, Option<Binding>)>,
+    authorization: Option<(Config, Option<Binding>, bool)>,
     latest: Option<Update>,
     camp: Option<CampAnchor>,
     stop: bool,
@@ -195,7 +196,7 @@ impl Runtime {
     }
     /// Replaces the pending observation/intent; never queues an action backlog.
     pub fn update(&self, config: Config, snapshot: Option<Snapshot>, intent: Option<Intent>) {
-        let _ = self.submit(config, snapshot, intent, None);
+        let _ = self.submit(config, snapshot, intent, None, false);
     }
     /// Sets or clears the recorded Camp anchor without resetting an armed bridge.
     pub fn set_camp(&self, camp: Option<CampAnchor>) {
@@ -221,7 +222,7 @@ impl Runtime {
         deadline: Instant,
         generation: u64,
     ) -> bool {
-        self.submit(config, snapshot, None, Some((deadline, generation)))
+        self.submit(config, snapshot, None, Some((deadline, generation)), false)
     }
     /// Only an explicit user start/reset may clear an uncertain native result.
     pub fn reset_fault(&self) {
@@ -257,28 +258,45 @@ impl Runtime {
         }
         self.shared.wake.notify_one();
     }
+    pub(crate) fn activity_update(
+        &self,
+        mut config: Config,
+        snapshot: Option<Snapshot>,
+        arm: Option<(Instant, u64)>,
+    ) -> bool {
+        if !self.shared.experimental {
+            return false;
+        }
+        config.rules.clear();
+        config.auto_target = false;
+        self.submit(config, snapshot, None, arm, true)
+    }
     fn submit(
         &self,
         config: Config,
         snapshot: Option<Snapshot>,
         intent: Option<Intent>,
         arm_deadline: Option<(Instant, u64)>,
+        activity_only: bool,
     ) -> bool {
         let intent = snapshot.as_ref().and(intent);
         if let Ok(mut m) = self.shared.mailbox.lock() {
             let binding = snapshot.as_ref().map(|s| s.binding.clone());
             if m.authorization
                 .as_ref()
-                .is_none_or(|(old_config, old_binding)| {
-                    old_config != &config || old_binding != &binding
+                .is_none_or(|(old_config, old_binding, old_activity)| {
+                    *old_activity != activity_only
+                        || old_config != &config
+                        || old_binding != &binding
                 })
             {
                 self.shared
                     .authorization_epoch
                     .fetch_add(1, Ordering::AcqRel);
-                m.authorization = Some((config.clone(), binding));
+                m.authorization = Some((config.clone(), binding, activity_only));
             }
             m.latest = Some(Update {
+                activity_only,
                 config,
                 snapshot,
                 intent,
@@ -1007,7 +1025,6 @@ fn run(shared: Arc<Shared>) {
             preflight_after = None;
             preflight_sequence = None;
             if stop {
-                next_activity = None;
                 timed_out_targets.clear();
             }
             deliberate_request = false;
@@ -1030,7 +1047,7 @@ fn run(shared: Arc<Shared>) {
             );
         }
         if let Some(u) = update {
-            let fingerprint = serde_json::to_string(&u.config).ok();
+            let fingerprint = serde_json::to_string(&(u.activity_only, &u.config)).ok();
             // A failed optional capture does not establish a new session. Its
             // authorization epoch still cancels in-flight dispatch, and below
             // it inhibits all input until fresh same-context evidence returns.
@@ -1227,14 +1244,22 @@ fn run(shared: Arc<Shared>) {
                                     .into(),
                             );
                         }
-                        let (s, action) = arm_eligible(u, Instant::now())?;
+                        let s = if u.activity_only {
+                            context_valid(u, Instant::now())?
+                        } else {
+                            let (s, action) = arm_eligible(u, Instant::now())?;
+                            backend.supported(action)?;
+                            if shared.experimental
+                                && !matches!(action.kind, ActionKind::Ability(2 | 3))
+                            {
+                                pending_arm = None;
+                                return Err(
+                                    "Native combat currently supports ability slots 2/3".into()
+                                );
+                            }
+                            s
+                        };
                         backend.validate(&s.binding, shared.experimental)?;
-                        backend.supported(action)?;
-                        if shared.experimental && !matches!(action.kind, ActionKind::Ability(2 | 3))
-                        {
-                            pending_arm = None;
-                            return Err("Native combat currently supports ability slots 2/3".into());
-                        }
                         if recovery_fresh_after.is_some_and(|after| s.capture_start <= after) {
                             return Err("Waiting for a newer capture after native recovery".into());
                         }
@@ -1248,9 +1273,11 @@ fn run(shared: Arc<Shared>) {
                             publish(
                                 &shared,
                                 State::Disarmed,
-                                "Starting native ability bridge; no events requested",
+                                "Starting native bridge; no events requested",
                             );
-                            let connect = if shared.experimental {
+                            let connect = if u.activity_only {
+                                crate::native_bridge::Client::connect_activity
+                            } else if shared.experimental {
                                 crate::native_bridge::Client::connect_experimental
                             } else {
                                 crate::native_bridge::Client::connect
@@ -1281,7 +1308,13 @@ fn run(shared: Arc<Shared>) {
                                 return Err("Waiting for native recovery cooldown".into());
                             }
                             recovery_after = Some(now + Duration::from_secs(1));
-                            let slots = recovery_slots(&u.config)?;
+                            // A previous combat session may have been interrupted
+                            // before the switch to activity only.
+                            let slots = if u.activity_only {
+                                vec![wire::Slot::Two, wire::Slot::Three]
+                            } else {
+                                recovery_slots(&u.config)?
+                            };
                             let epoch = shared.authorization_epoch.load(Ordering::Acquire);
                             let outcome = native
                                 .as_mut()
@@ -1338,12 +1371,16 @@ fn run(shared: Arc<Shared>) {
                                 }
                             }
                         }
-                        reserve(Owner::Combat)
+                        if u.activity_only {
+                            Ok(None) // Leave Broker available between activity events.
+                        } else {
+                            reserve(Owner::Combat).map(Some)
+                        }
                     });
                 match result {
                     Ok(l) => {
                         pending_arm = None;
-                        lease = Some(l);
+                        lease = l;
                         armed = true;
                         deliberate_request = false;
                         shared.stop.store(false, Ordering::Release);
@@ -1386,8 +1423,7 @@ fn run(shared: Arc<Shared>) {
                 .as_ref()
                 .ok_or_else(|| "Observation unavailable".into())
                 .and_then(|u| {
-                    let l = lease.as_ref().ok_or("Input lease missing")?;
-                    if l.cancelled()
+                    if lease.as_ref().is_some_and(Lease::cancelled)
                         || shared.stop.load(Ordering::Acquire)
                         || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
                         || arm_generation != cancellation_generation()
@@ -1470,9 +1506,20 @@ fn run(shared: Arc<Shared>) {
                     if !budget.ready(Instant::now()) {
                         return Ok(());
                     }
-                    if shared.experimental
-                        && next_activity.is_none_or(|until| Instant::now() >= until)
-                    {
+                    let activity_due = shared.experimental && next_activity.is_none_or(|until| Instant::now() >= until);
+                    let temporary;
+                    let l = if u.activity_only {
+                        if !activity_due { return Ok(()); }
+                        let Ok(reservation) = reserve(Owner::Combat) else {
+                            next_activity = Some(Instant::now() + Duration::from_secs(1));
+                            return Ok(());
+                        };
+                        temporary = reservation;
+                        &temporary
+                    } else {
+                        lease.as_ref().ok_or("Input lease missing")?
+                    };
+                    if activity_due {
                         let activity_deadline = s
                             .expires_at
                             .min(s.capture_start + Duration::from_millis(u.config.freshness_ms));
@@ -1493,13 +1540,13 @@ fn run(shared: Arc<Shared>) {
                                     &shared,
                                     State::Armed,
                                     format!(
-                                        "Deferred native activity ({}); combat continues",
+                                        "Deferred native activity ({})",
                                         defer_activity.unwrap_or("context pending")
                                     ),
                                 );
                                 return Ok(());
                             };
-                            if latest.config != u.config
+                            if latest.activity_only != u.activity_only || latest.config != u.config
                                 || snapshot.binding != s.binding
                                 || snapshot.sequence < s.sequence
                             {
@@ -1524,7 +1571,7 @@ fn run(shared: Arc<Shared>) {
                             publish(
                                 &shared,
                                 State::Armed,
-                                format!("Deferred native activity ({reason}); combat continues"),
+                                format!("Deferred native activity ({reason})"),
                             );
                             return Ok(());
                         }
@@ -1559,7 +1606,7 @@ fn run(shared: Arc<Shared>) {
                             publish(
                                 &shared,
                                 State::Armed,
-                                format!("Deferred native activity ({reason}); combat continues"),
+                                format!("Deferred native activity ({reason})"),
                             );
                             return Ok(());
                         }
@@ -1567,10 +1614,11 @@ fn run(shared: Arc<Shared>) {
                         publish(
                             &shared,
                             State::Armed,
-                            "Native activity confirmed; combat continues",
+                            "Native activity confirmed",
                         );
                         return Ok(());
                     }
+                    if u.activity_only { return Ok(()); }
                     let camp_anchor = shared.mailbox.lock().ok().and_then(|m| m.camp);
                     if let Some(anchor) = camp_anchor {
                         if anchor.world != s.binding.world {
@@ -2117,6 +2165,7 @@ mod tests {
             minimum_interval_ms: 100,
         };
         Update {
+            activity_only: false,
             config: Config {
                 enabled: true,
                 rules: vec![rule],
@@ -2364,6 +2413,38 @@ mod tests {
         assert_eq!(guard_failure(false, true), State::Blocked);
         assert!(cast.check_deadline(now + Duration::from_secs(3)).is_err());
     }
+    #[test]
+    fn activity_mailbox_strips_combat_permissions_and_obeys_gameplay_and_cancellation() {
+        let _serial = LEASE_TEST.lock().unwrap();
+        let runtime = Runtime::experimental_without_worker();
+        let now = Instant::now();
+        let snapshot = arm_fixture(now).snapshot;
+        let config = Config::ability_test();
+        let generation = cancellation_generation();
+        let arm = Some((now + Duration::from_secs(1), generation));
+        assert!(runtime.activity_update(config.clone(), snapshot.clone(), arm));
+        let mut update = runtime
+            .shared
+            .mailbox
+            .lock()
+            .unwrap()
+            .latest
+            .take()
+            .unwrap();
+        assert!(update.activity_only && !update.config.auto_target);
+        assert!(update.config.rules.is_empty() && update.intent.is_none());
+        assert!(context_valid(&update, now).is_ok());
+        assert!(arm_eligible(&update, now).is_err());
+        update.snapshot.as_mut().unwrap().player.gameplay = None;
+        assert!(context_valid(&update, now).is_err());
+        runtime.stop();
+        assert!(!runtime.activity_update(config.clone(), snapshot.clone(), arm));
+        runtime.test_complete_cancellation();
+        emergency_stop();
+        assert!(!runtime.activity_update(config, snapshot, arm));
+        assert!(!runtime.test_has_arm_request());
+    }
+
     #[test]
     fn physical_guard_inhibits_other_command_types_without_holding_delivery() {
         let mut budget = crate::command_budget::CommandBudget::default();

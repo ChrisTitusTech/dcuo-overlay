@@ -35,6 +35,7 @@ pub struct CombatView {
     experimental: bool,
     experimental_start: Option<Instant>,
     requested_on: bool,
+    activity_only: bool,
     request_generation: u64,
     resume_at: Option<Instant>,
     recovery_capture_after: Option<Instant>,
@@ -82,6 +83,7 @@ impl CombatView {
             experimental: false,
             experimental_start: None,
             requested_on: false,
+            activity_only: false,
             request_generation: crate::combat_input::cancellation_generation(),
             resume_at: None,
             recovery_capture_after: None,
@@ -97,6 +99,58 @@ impl CombatView {
         view.experimental = true;
         view.only_monsters = true;
         view
+    }
+    pub(crate) fn enable_anti_away(&mut self) {
+        if !self.runtime_enabled || self.requested_on || self.activity_only {
+            return;
+        }
+        if !self.experimental {
+            self.runtime = None;
+            self.runtime = Some(Runtime::new_experimental());
+            self.experimental = true;
+        }
+        self.activity_only = true;
+        self.request_generation = crate::combat_input::cancellation_generation();
+        self.last_runtime_update = None;
+        let now = Instant::now();
+        self.resume_at = Some(now);
+        self.recovery_capture_after = Some(now);
+        self.status = Status {
+            state: State::CoolingDown,
+            reason: "Anti-away waiting for fresh gameplay".into(),
+        };
+    }
+    // Only the explicit resume control can reset a fault in activity-only mode.
+    fn resume_anti_away(&mut self) {
+        if !self.input_requested() && self.runtime_enabled {
+            if let Some(runtime) = &self.runtime {
+                runtime.reset_fault();
+            }
+            self.enable_anti_away();
+        }
+    }
+    fn combat_off(&mut self) {
+        let generation = self.request_generation;
+        self.stop();
+        if generation == crate::combat_input::cancellation_generation() {
+            self.enable_anti_away();
+            self.request_generation = generation;
+        }
+    }
+    pub(crate) fn needs_observation(&self) -> bool {
+        self.config.enabled || self.activity_only
+    }
+    fn input_requested(&self) -> bool {
+        self.requested_on || self.activity_only
+    }
+    fn activity_label(&self) -> &'static str {
+        if self.activity_only {
+            "Anti-away only"
+        } else if self.requested_on {
+            "Anti-away on"
+        } else {
+            "Anti-away off"
+        }
     }
     pub fn enable_experimental_session(&mut self) {
         self.prepare_experimental_configuration();
@@ -126,7 +180,7 @@ impl CombatView {
         }
         experimental_rules_ready(&self.config)?;
         let previous = self.last_processed.clone();
-        if self.requested_on || self.allow_inputs {
+        if self.input_requested() || self.allow_inputs {
             self.stop();
         }
         if !self.experimental {
@@ -166,7 +220,9 @@ impl CombatView {
         }
         if before != self.config {
             self.config.version = self.config.version.saturating_add(1);
-            if self.requested_on {
+            if self.requested_on && !self.config.enabled {
+                self.combat_off();
+            } else if self.input_requested() {
                 self.suspend_execution();
             } else {
                 self.stop();
@@ -207,6 +263,7 @@ impl CombatView {
         self.save.take()
     }
     pub fn stop(&mut self) {
+        self.activity_only = false;
         self.requested_on = false;
         self.experimental_start = None;
         self.resume_at = None;
@@ -302,12 +359,12 @@ impl CombatView {
     }
     pub fn poll(&mut self, ctx: &egui::Context, snapshot: Option<&Snapshot>, inhibited: bool) {
         self.inhibited = inhibited;
-        if self.requested_on
+        if self.input_requested()
             && self.request_generation != crate::combat_input::cancellation_generation()
         {
             self.stop();
         }
-        if self.requested_on
+        if self.input_requested()
             && let Some(fault) = self.runtime.as_ref().and_then(Runtime::fault)
         {
             self.suspend_execution();
@@ -321,7 +378,7 @@ impl CombatView {
             return;
         }
         let now = Instant::now();
-        if self.requested_on
+        if self.input_requested()
             && self.allow_inputs
             && self
                 .runtime
@@ -336,8 +393,8 @@ impl CombatView {
         {
             self.suspend_execution();
         }
-        if inhibited || !self.config.enabled {
-            if self.requested_on {
+        if inhibited || !self.needs_observation() {
+            if self.input_requested() {
                 self.suspend_execution();
             } else if self.allow_inputs || self.experimental_start.is_some() {
                 self.stop();
@@ -354,9 +411,9 @@ impl CombatView {
                 .runtime
                 .as_ref()
                 .and_then(Runtime::fault)
-                .filter(|_| self.requested_on)
+                .filter(|_| self.input_requested())
                 .unwrap_or(Status {
-                    state: if self.requested_on {
+                    state: if self.input_requested() {
                         State::CoolingDown
                     } else {
                         State::Disarmed
@@ -372,7 +429,7 @@ impl CombatView {
             return;
         }
         let mut arm_deadline = None;
-        if self.requested_on
+        if self.input_requested()
             && !self.allow_inputs
             && snapshot.is_some_and(|s| self.fresh_for_resume(s, now))
         {
@@ -428,24 +485,34 @@ impl CombatView {
                 ..Evaluation::default()
             };
         }
-        let armed = self.allow_inputs
+        let armed = self.requested_on
+            && self.allow_inputs
             && self.runtime.as_ref().is_some_and(|runtime| {
                 matches!(runtime.status().state, State::Armed | State::Executing)
             });
         self.evaluate_execution(snapshot, now, armed);
         if let Some(runtime) = &self.runtime {
             let effective_enabled =
-                self.config.enabled && (self.allow_inputs || arm_deadline.is_some());
+                self.needs_observation() && (self.allow_inputs || arm_deadline.is_some());
             if let Some(deadline) = arm_deadline {
                 let mut config = self.config.clone();
                 config.enabled = effective_enabled;
                 self.last_runtime_update = None;
-                if runtime.arm_at_generation(
-                    config,
-                    snapshot.cloned(),
-                    deadline,
-                    self.request_generation,
-                ) {
+                let accepted = if self.activity_only {
+                    runtime.activity_update(
+                        config,
+                        snapshot.cloned(),
+                        Some((deadline, self.request_generation)),
+                    )
+                } else {
+                    runtime.arm_at_generation(
+                        config,
+                        snapshot.cloned(),
+                        deadline,
+                        self.request_generation,
+                    )
+                };
+                if accepted {
                     self.allow_inputs = true;
                     self.experimental_start = None;
                     self.resume_at = None;
@@ -469,23 +536,27 @@ impl CombatView {
                 if self.last_runtime_update != Some(update_key) {
                     let mut config = self.config.clone();
                     config.enabled = effective_enabled;
-                    runtime.update(
-                        config,
-                        snapshot.cloned(),
-                        if self.allow_inputs {
-                            self.execution_evaluation.intent.clone()
-                        } else {
-                            None
-                        },
-                    );
+                    if self.activity_only {
+                        runtime.activity_update(config, snapshot.cloned(), None);
+                    } else {
+                        runtime.update(
+                            config,
+                            snapshot.cloned(),
+                            if self.allow_inputs {
+                                self.execution_evaluation.intent.clone()
+                            } else {
+                                None
+                            },
+                        );
+                    }
                     self.last_runtime_update = Some(update_key);
                 }
             }
             self.status = runtime
                 .fault()
-                .filter(|_| self.requested_on)
+                .filter(|_| self.input_requested())
                 .unwrap_or_else(|| runtime.status());
-            if self.requested_on
+            if self.input_requested()
                 && (self.status.state == State::Disarmed
                     || (!self.allow_inputs && self.status.state != State::Blocked))
             {
@@ -497,7 +568,7 @@ impl CombatView {
                 reason: "Preview mode; input worker is disabled".into(),
             };
         }
-        if self.requested_on
+        if self.input_requested()
             || self.allow_inputs
             || matches!(self.status.state, State::Executing | State::Armed)
         {
@@ -574,7 +645,7 @@ impl CombatView {
                         if enabled {
                             start_requested = true;
                         } else {
-                            self.stop();
+                            self.combat_off();
                         }
                     }
                 });
@@ -588,7 +659,8 @@ impl CombatView {
             ui.horizontal(|ui| {
                 crate::theme::pill(ui, &format!("{:?}", self.status.state), state_fg, state_bg)
                     .on_hover_text(&self.status.reason);
-                if self.requested_on && self.inhibited {
+                ui.small(self.activity_label());
+                if self.input_requested() && self.inhibited {
                     ui.label(egui::RichText::new("Paused").size(10.0).color(p.amber))
                         .on_hover_text("Waiting for connected, unpaused game.");
                 }
@@ -719,6 +791,15 @@ impl CombatView {
         crate::theme::card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.strong("Combat");
+                ui.small(self.activity_label());
+                if !self.input_requested()
+                    && self.runtime_enabled
+                    && ui.small_button("Resume anti-away")
+                        .on_hover_text("Reset any input fault and request anti-away only after a fresh gameplay check.")
+                        .clicked()
+                {
+                    self.resume_anti_away();
+                }
                 let (state_fg, state_bg) = match self.status.state {
                     State::Armed | State::Executing => (p.green, p.green_bg),
                     State::Blocked => (p.amber, p.amber_bg),
@@ -753,10 +834,10 @@ impl CombatView {
                         if enabled {
                             start_requested = true;
                         } else {
-                            self.stop();
+                            self.combat_off();
                         }
                     }
-                    if ui.button("Stop combat").clicked() {
+                    if ui.button("Stop combat and anti-away").clicked() {
                         self.stop();
                         start_requested = false;
                     }
@@ -769,15 +850,20 @@ impl CombatView {
             ui.add(
                 egui::Label::new(
                     egui::RichText::new(
-                        "Runs in the background without a cast-count or duration limit · 30s camera keep-alive · Ctrl+Shift+F9 stops immediately.",
+                        "Runs in the background without a cast-count or duration limit · Anti-away moves the camera every 30s even with combat off · Ctrl+Shift+F9 stops both.",
                     )
                     .size(10.5)
                     .color(p.muted),
                 )
                 .truncate(),
             );
-            let notice = if self.requested_on && self.status.state == State::Blocked {
-                Some("Combat is held. Resolve the reported issue, then toggle off and on to explicitly reset it.".to_owned())
+            let notice = if self.input_requested() && self.status.state == State::Blocked {
+                Some(if self.activity_only {
+                    "Anti-away is held. Resolve the issue, stop inputs, then use Resume anti-away."
+                        .to_owned()
+                } else {
+                    "Combat is held. Resolve the reported issue, then toggle off and on to explicitly reset it.".to_owned()
+                })
             } else if self.inhibited {
                 Some(
                     "Waiting for a connected, unpaused game; the enabled toggle is retained."
@@ -819,7 +905,8 @@ impl CombatView {
                     }
                 }
                 ui.checkbox(&mut self.config.auto_target, "Auto-target hostile in range");
-                ui.checkbox(&mut self.config.enabled, "Observe nearby NPCs");
+                ui.checkbox(&mut self.config.enabled, "Observe nearby NPCs")
+                    .on_hover_text("Anti-away still requires gameplay observations while active.");
             });
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
@@ -1806,6 +1893,84 @@ mod tests {
         view.runtime = Some(Runtime::experimental_without_worker());
         view
     }
+    #[test]
+    fn activity_only_uses_fresh_gameplay_without_persisting_combat_or_resuming_after_stop() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let mut view = inert_experiment(Config::default());
+        let ctx = egui::Context::default();
+        let stale = observation(Instant::now());
+        view.enable_anti_away();
+        assert!(view.needs_observation());
+        assert!(!view.config.enabled);
+        assert!(!view.automatic_combat_on());
+        poll_inert(&mut view, &ctx, Some(&stale), false);
+        assert!(!view.allow_inputs);
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        assert!(view.allow_inputs);
+        assert!(view.runtime.as_ref().unwrap().test_has_arm_request());
+        assert!(view.execution_evaluation.intent.is_none());
+        assert!(view.take_save().is_none());
+        poll_inert(&mut view, &ctx, None, true);
+        assert!(!view.allow_inputs);
+        assert!(view.activity_only);
+        crate::combat_input::emergency_stop();
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        assert!(!view.needs_observation());
+        assert!(!view.allow_inputs);
+        assert!(!view.runtime.as_ref().unwrap().test_has_arm_request());
+        view.enable_anti_away();
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        assert!(view.allow_inputs);
+        view.stop();
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        assert!(!view.input_requested());
+        assert!(!view.allow_inputs);
+    }
+
+    #[test]
+    fn activity_start_does_not_clear_fault_but_explicit_resume_can_reset_it() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let mut view = inert_experiment(Config::default());
+        let ctx = egui::Context::default();
+        view.runtime
+            .as_ref()
+            .unwrap()
+            .test_publish(State::Blocked, "uncertain outcome");
+        view.enable_anti_away();
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        assert_eq!(view.status.state, State::Blocked);
+        assert!(!view.allow_inputs);
+        view.stop();
+        view.resume_anti_away();
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        assert!(view.allow_inputs && view.activity_only && !view.requested_on);
+    }
+
+    #[test]
+    fn combat_off_requires_a_fresh_activity_only_arm_and_clears_camp() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let mut view = inert_experiment(Config::ability_test());
+        let ctx = egui::Context::default();
+        view.enable_anti_away();
+        view.begin_experimental_session().unwrap();
+        let snapshot = observation(Instant::now());
+        poll_inert(&mut view, &ctx, Some(&snapshot), false);
+        assert!(view.allow_inputs && view.requested_on && !view.activity_only);
+        view.camp = Some(crate::combat_input::CampAnchor {
+            world: 1,
+            xyz: [0.; 3],
+            arrival_radius: 25.,
+            max_drift: 100.,
+        });
+        view.combat_off();
+        assert!(view.activity_only && !view.requested_on && view.camp.is_none());
+        poll_inert(&mut view, &ctx, Some(&snapshot), false);
+        assert!(!view.allow_inputs);
+        poll_inert(&mut view, &ctx, Some(&observation(Instant::now())), false);
+        assert!(view.allow_inputs && !view.automatic_combat_on());
+        assert!(view.execution_evaluation.intent.is_none());
+    }
+
     #[test]
     fn checkbox_enables_the_session_and_turning_it_off_cancels_active_permission() {
         let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();

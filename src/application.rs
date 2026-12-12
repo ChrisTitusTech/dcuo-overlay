@@ -427,20 +427,18 @@ impl Probe {
             controller.lookup_reference(&preferences.api_base, &name, &preferences.world);
         }
         let startup_scan = !name.is_empty() && options.pid.is_some();
-        let mut combat = if options.experimental_combat {
-            crate::combat_view::CombatView::new_experimental(
-                preferences.combat.clone(),
-                options.smoke.is_none(),
-            )
-        } else {
-            crate::combat_view::CombatView::new(preferences.combat.clone(), options.smoke.is_none())
-        };
+        let mut combat = crate::combat_view::CombatView::new_experimental(
+            preferences.combat.clone(),
+            options.smoke.is_none(),
+        );
         combat.set_only_monsters(preferences.only_monsters);
         if options.combat {
             combat.prepare_requested_abilities();
         }
         if options.experimental_combat && options.smoke.is_none() {
             combat.enable_experimental_session();
+        } else if options.smoke.is_none() {
+            combat.enable_anti_away();
         }
         let mut character = crate::character_view::CharacterView::default();
         character.faction = preferences.feat_faction.clone();
@@ -641,7 +639,7 @@ impl eframe::App for Probe {
         self.controller
             .set_feats_enabled(matches!(self.tab, Tab::Character));
         self.controller
-            .set_combat_enabled(self.combat.config().enabled);
+            .set_combat_enabled(self.combat.needs_observation());
         // One Broker reader and input lifecycle serve every companion tab.
         self.controller
             .set_broker_enabled(self.broker.needs_reads(self.tab == Tab::Broker));
@@ -784,7 +782,8 @@ impl Probe {
     fn persist_combat_save(&mut self) {
         if let Some(config) = self.combat.take_save() {
             self.preferences.combat = config.clone();
-            self.controller.set_combat_enabled(config.enabled);
+            self.controller
+                .set_combat_enabled(self.combat.needs_observation());
             let msg = if self.smoke.is_some() {
                 "Smoke mode: combat preferences not saved".into()
             } else {
@@ -815,7 +814,9 @@ impl Probe {
             .show_separator_line(false)
             .show(ui, |ui| {
                 if crate::theme::stop_button(ui, "STOP GAME INPUTS", true)
-                    .on_hover_text("Immediately stop all combat and Broker inputs (Ctrl+Shift+F9).")
+                    .on_hover_text(
+                        "Immediately stop anti-away, combat and Broker inputs (Ctrl+Shift+F9).",
+                    )
                     .clicked()
                 {
                     self.emergency_stop_all();
