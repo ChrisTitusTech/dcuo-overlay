@@ -183,15 +183,9 @@ impl CharacterView {
             catalog.missions.len(), total_feats, identified_feats, catalog.reviewed_on
         ));
         let mut counts = [0usize; 3];
-        for mission in &catalog.missions {
-            for (_, state) in mission.visible_feats_with_faction(
-                "",
-                true,
-                reference,
-                progress,
-                live,
-                Some(&self.faction),
-            ) {
+        let missions = catalog.sorted_missions(reference, progress, live, Some(&self.faction));
+        for row in &missions {
+            for (_, state) in &row.feats {
                 counts[match state {
                     Completion::Incomplete => 0,
                     Completion::Completed => 1,
@@ -200,7 +194,7 @@ impl CharacterView {
             }
         }
         ui.horizontal_wrapped(|ui| {
-            ui.small("All applicable catalog feats:");
+            ui.small("Only confirmed incomplete feats count toward remaining points.");
             ui.colored_label(egui::Color32::GOLD, format!("{} incomplete", counts[0]));
             ui.colored_label(
                 egui::Color32::LIGHT_GREEN,
@@ -212,21 +206,15 @@ impl CharacterView {
             .id_salt("character-solo-feats")
             .show(ui, |ui| {
                 let mut count = 0;
-                for mission in catalog.sorted_missions() {
-                    let feats = mission.visible_feats_with_faction(
-                        &self.search,
-                        self.show_completed,
-                        reference,
-                        progress,
-                        live,
-                        Some(&self.faction),
-                    );
+                let query = self.search.trim().to_lowercase();
+                for row in missions {
+                    let mission = row.mission;
+                    let mut feats = row.feats;
+                    feats.retain(|(feat, state)| {
+                        mission.matches_filters(feat, *state, &query, self.show_completed)
+                    });
                     let coverage_gap = mission.feats.is_empty()
-                        && (self.search.trim().is_empty()
-                            || mission
-                                .name
-                                .to_lowercase()
-                                .contains(&self.search.trim().to_lowercase()));
+                        && (query.is_empty() || mission.name.to_lowercase().contains(&query));
                     if feats.is_empty() && !coverage_gap {
                         continue;
                     }
@@ -245,7 +233,11 @@ impl CharacterView {
                             _ => "Normal minimum CR and level unknown".into(),
                         };
                         ui.separator();
-                        ui.strong(format!("{} - {}", mission.name, entry));
+                        let points = row.points.map_or_else(
+                            || "Points unknown".into(),
+                            |n| format!("{n} remaining feat points"),
+                        );
+                        ui.strong(format!("{} - {points} - {entry}", mission.name));
                         if coverage_gap {
                             ui.label("Feat list not yet available.");
                         }
@@ -369,6 +361,7 @@ mod tests {
             assert!(!text.contains("API unavailable"));
             output.textures_delta.clear();
             assert_eq!(text.contains("Synthetic Feat"), show);
+            assert_eq!(text.contains("0 remaining feat points"), show);
         }
     }
     #[test]

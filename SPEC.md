@@ -792,8 +792,10 @@ excluded; missing or ambiguous evidence does not become an exo marker.
 
 ## Character solo-feat checklist
 
-The Character tab prioritizes solo On Duty deeds/feats, sorted by current Normal
-entry CR ascending (level-30 entries first). Show each feat's point reward and
+Rank solo On Duty missions by remaining feat points descending. Sum known rewards
+for confirmed incomplete feats after faction and eligibility filtering, before
+search or Show done. Unknown totals sort last. Break ties by Normal entry CR
+(level-30 entries first), then name. Show each mission total, feat reward and
 requirements. Completed feats are hidden by default with a Show completed toggle.
 With a supported connected game, completion comes from character-owned native
 feat rows and client definitions. Bind the native manager's current entity to the

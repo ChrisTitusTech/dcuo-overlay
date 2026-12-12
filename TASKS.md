@@ -1840,13 +1840,14 @@ Codex review found no actionable regressions in the final implementation.
 
 ## Character solo-feat checklist
 
-User requests all solo On Duty feats ordered by CR, feat-point rewards (clarified,
-not allocated skill points), and completed feats hidden with an unhide option.
+Solo missions now rank by confirmed incomplete feat points, highest first.
+Completed and unknown statuses add no points. Search and Show done preserve
+mission totals. Normal entry CR and name break ties.
 Workers: solo_feat_catalog (catalog/source research), feat_api_research (completion
 client), player_detection_review (model/view), all gpt-6.1-sol. Lead owns wiring,
 background lifecycle, dependency/contracts, live operator, review and publication.
 
-Acceptance includes lowest-CR first, level-30 entries first, completed toggle,
+Acceptance includes highest remaining points first, completed toggle,
 faction filtering where known, unknown status for missing IDs/data, cancellation
 and stale-result rejection on character changes, full bounded Census pagination,
 and visible catalog gaps. Public sources currently expose incomplete feat/ID

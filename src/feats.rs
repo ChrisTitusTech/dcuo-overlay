@@ -171,26 +171,75 @@ impl Catalog {
         }
         Ok(catalog)
     }
-    pub fn sorted_missions(&self) -> Vec<&Mission> {
-        let mut missions: Vec<_> = self.missions.iter().collect();
-        missions.sort_by(|a, b| {
+    pub fn sorted_missions<'a>(
+        &'a self,
+        reference: Option<&CharacterReference>,
+        progress: Option<&Progress>,
+        live: Option<&crate::feat_memory::Snapshot>,
+        faction_filter: Option<&str>,
+    ) -> Vec<RankedMission<'a>> {
+        let mut missions: Vec<_> = self
+            .missions
+            .iter()
+            .map(|mission| {
+                let feats = mission.visible_feats_with_faction(
+                    "",
+                    true,
+                    reference,
+                    progress,
+                    live,
+                    faction_filter,
+                );
+                let points = feats
+                    .iter()
+                    .filter_map(|(feat, state)| match state {
+                        Completion::Incomplete => feat.points.map(u64::from),
+                        Completion::Completed => Some(0),
+                        Completion::Unknown => None,
+                    })
+                    .reduce(|a, b| a + b);
+                RankedMission {
+                    mission,
+                    points,
+                    feats,
+                }
+            })
+            .collect();
+        missions.sort_by_cached_key(|row| {
+            let m = row.mission;
             (
-                a.min_cr.or(a.min_level.map(|_| 0)).unwrap_or(u32::MAX),
-                a.name.to_lowercase(),
-                &a.name,
-                &a.key,
+                std::cmp::Reverse(row.points),
+                m.min_cr.or(m.min_level.map(|_| 0)).unwrap_or(u32::MAX),
+                m.name.to_lowercase(),
+                &m.name,
+                &m.key,
             )
-                .cmp(&(
-                    b.min_cr.or(b.min_level.map(|_| 0)).unwrap_or(u32::MAX),
-                    b.name.to_lowercase(),
-                    &b.name,
-                    &b.key,
-                ))
         });
         missions
     }
 }
+
+pub struct RankedMission<'a> {
+    pub mission: &'a Mission,
+    pub points: Option<u64>,
+    pub feats: Vec<(&'a Feat, Completion)>,
+}
+
 impl Mission {
+    pub fn matches_filters(
+        &self,
+        feat: &Feat,
+        state: Completion,
+        query: &str,
+        show_completed: bool,
+    ) -> bool {
+        (show_completed || state != Completion::Completed)
+            && (query.is_empty()
+                || [&self.name, &feat.name, &feat.requirement]
+                    .iter()
+                    .any(|s| s.to_lowercase().contains(query)))
+    }
+
     pub fn visible_feats<'a>(
         &'a self,
         query: &str,
@@ -247,18 +296,7 @@ impl Mission {
                 } else {
                     completion(feat, reference, progress)
                 };
-                if !show_completed && state == Completion::Completed {
-                    return None;
-                }
-                if !query.is_empty()
-                    && ![
-                        self.name.as_str(),
-                        feat.name.as_str(),
-                        feat.requirement.as_str(),
-                    ]
-                    .iter()
-                    .any(|s| s.to_lowercase().contains(&query))
-                {
+                if !self.matches_filters(feat, state, &query, show_completed) {
                     return None;
                 }
                 Some((feat, state))
@@ -519,16 +557,49 @@ mod tests {
         ]})
     }
     #[test]
-    fn cr_order_is_ascending_with_unknown_last_and_name_ties() {
-        let catalog = Catalog::parse(&fixture().to_string()).unwrap();
-        assert_eq!(
+    fn mission_totals_respect_faction_then_break_ties_by_name() {
+        let mut catalog = Catalog::parse(&fixture().to_string()).unwrap();
+        let mut feat = catalog.missions[3].feats.pop().unwrap();
+        feat.points = Some(30);
+        feat.id = Some("3".into());
+        catalog.missions[0].feats.push(feat);
+        let reference = character();
+        let mut progress = Progress {
+            character_id: reference.id.clone(),
+            completed: HashSet::new(),
+            received_at: Instant::now(),
+        };
+        let ranked = |filter, progress: Option<&Progress>| {
             catalog
-                .sorted_missions()
-                .iter()
-                .map(|m| m.key.as_str())
-                .collect::<Vec<_>>(),
-            ["level", "a", "b", "unknown"]
+                .sorted_missions(Some(&reference), progress, None, Some(filter))
+                .into_iter()
+                .map(|row| (row.mission.key.as_str(), row.points))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ranked("", Some(&progress)),
+            [
+                ("level", Some(35)),
+                ("unknown", Some(30)),
+                ("a", None),
+                ("b", None)
+            ]
         );
+        assert_eq!(
+            ranked("Hero", Some(&progress)),
+            [
+                ("unknown", Some(30)),
+                ("level", Some(10)),
+                ("a", None),
+                ("b", None)
+            ]
+        );
+        progress.completed.insert("2".into());
+        assert_eq!(
+            &ranked("", Some(&progress))[..2],
+            &[("unknown", Some(30)), ("level", Some(10))]
+        );
+        assert!(ranked("", None).iter().all(|(_, points)| points.is_none()));
     }
     #[test]
     fn completion_requires_matching_character_and_known_id() {

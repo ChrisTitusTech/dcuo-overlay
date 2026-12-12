@@ -456,7 +456,7 @@ add guarded discovery and cache regressions, and verify its map marker live.
 
 ### Character solo-feat follow-up
 
-Build the CR-ordered Character checklist with feat-point rewards, default hiding
+Rank Character missions by remaining feat points, with default hiding
 of completed entries, source-linked catalog coverage and character-bound Census
 completion reads. Lead owns application wiring, lifecycle, integration and checks;
 solo_feat_catalog owns sourced catalog; feat_api_research owns bounded completion

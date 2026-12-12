@@ -57,8 +57,9 @@ and merges new findings. The cached API character faction filters both API and
 memory views consistently; it does not verify live identity. The All/Hero/Villain
 filter is saved across launches and can be changed on Character. A new character
 lookup selects that reference faction; connecting a process preserves the reference.
-Missions are ordered by Normal-entry CR (level-30 missions first); each documented
-feat shows its reward points. Completed feats are hidden unless Show completed is
+Missions with the most remaining feat points appear first. Totals count only
+confirmed incomplete feats with known rewards for the selected faction. Search
+and Show done do not change totals. Completed feats are hidden unless Show done is
 checked. Search matches mission names, feat names and requirements. Character
 details and experimental Log remain available.
 
