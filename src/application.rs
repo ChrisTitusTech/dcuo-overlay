@@ -376,6 +376,7 @@ struct Probe {
     feats: crate::feat_loader::Loader,
     broker: crate::broker_view::BrokerView,
     combat: crate::combat_view::CombatView,
+    audio: crate::audio::AudioController,
     broker_owner: Option<(i32, u64, usize, u64)>,
     initialized: bool,
     detected_map_source_for: Option<(i32, u64)>,
@@ -461,6 +462,7 @@ impl Probe {
             },
             broker: crate::broker_view::BrokerView::default(),
             combat,
+            audio: crate::audio::AudioController::new(),
             broker_owner: None,
             settings: false,
             about: false,
@@ -1010,6 +1012,45 @@ impl Probe {
                                             self.dock_open = !self.dock_open;
                                             self.save_ui_prefs();
                                         }
+                                    }
+                                    let game_pid = view
+                                        .connected
+                                        .then(|| view.build.as_ref().map(|b| b.pid).or(view.selected_pid))
+                                        .flatten();
+                                    if self.smoke.is_none() {
+                                        self.audio.poll(game_pid);
+                                    }
+                                    let audio = self.audio.state();
+                                    let mute_text = if audio.muted {
+                                        egui::RichText::new("Muted")
+                                            .size(10.5)
+                                            .strong()
+                                            .color(p.amber)
+                                    } else {
+                                        egui::RichText::new("Mute").size(10.5)
+                                    };
+                                    let mute_tip = if let Some(err) = &audio.error {
+                                        format!("Audio mute unavailable: {err}")
+                                    } else if game_pid.is_none() {
+                                        "Connect to DCUO to mute all in-game audio streams.".into()
+                                    } else if audio.muted {
+                                        format!(
+                                            "All DCUO audio streams muted ({}). Click to unmute.",
+                                            audio.stream_count
+                                        )
+                                    } else {
+                                        "Mute all DCUO in-game audio streams (OS mixer, no memory writes).".into()
+                                    };
+                                    let mute_btn = ui
+                                        .add_enabled(
+                                            game_pid.is_some(),
+                                            egui::Button::selectable(audio.muted, mute_text),
+                                        )
+                                        .on_hover_text(mute_tip);
+                                    if mute_btn.clicked()
+                                        && let Some(pid) = game_pid
+                                    {
+                                        self.audio.toggle(pid);
                                     }
                                     if self.tab == Tab::Map
                                         && ui

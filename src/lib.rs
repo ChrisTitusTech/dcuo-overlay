@@ -1,6 +1,7 @@
 //! Bounded Linux feasibility primitives. No game memory profiles are supported yet.
 
 pub mod api;
+pub mod audio;
 #[cfg(feature = "window")]
 pub mod character_view;
 pub mod combat;
