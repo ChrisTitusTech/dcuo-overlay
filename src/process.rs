@@ -63,7 +63,9 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 pub fn bounded_text(path: &Path) -> io::Result<String> {
-    let mut bytes = Vec::new();
+    // procfs reports zero file size. Reserve enough for a typical stat row
+    // so each fresh identity check avoids several tiny reads and reallocations.
+    let mut bytes = Vec::with_capacity(1024);
     File::open(path)?
         .take(MAX_PROC_BYTES + 1)
         .read_to_end(&mut bytes)?;
