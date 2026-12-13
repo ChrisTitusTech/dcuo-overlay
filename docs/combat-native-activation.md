@@ -379,12 +379,12 @@ The script creates and removes a
 private Wine prefix and never selects a game process.
 
 For a local development installation, copy only `dcuo-native-host.exe` and the
-optimized Windows DLL (now renamed `dcuo_native_bridge_v8.dll`) into a new immutable
+optimized Windows DLL (now renamed `dcuo_native_bridge_v9.dll`) into a new immutable
 subdirectory of `~/.local/libexec/dcuo-companion/native/`. Point `current` there
 using a symlink. Do not overwrite a DLL already loaded by Wine. The client
 resolves the directory once so the host and DLL come from the same installation.
 The fixture is not installed. An explicit `DCUO_NATIVE_BRIDGE_DIR` overrides the
-base directory for development. ABI8 helpers reject mismatched protocol versions.
+base directory for development. ABI9 helpers reject mismatched protocol versions.
 
 The installed companion uses the tested helper pair through `current`. Normal
 launcher startup stays disarmed. Open Combat, choose abilities and auto-targeting,

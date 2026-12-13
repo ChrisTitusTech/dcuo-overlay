@@ -148,8 +148,11 @@ Start returning beyond 100 horizontal units and stop within 35.
 Use a separate 250 ms retry after five seconds without progress or an initial
 Camp-only interruption. Keep at least one second between native recovery proofs.
 Pause on outward movement over five units per capture and require a fresh
-settled position after 250 ms. Only confirmed progress permits repeated
-steps within a capture. After a second stall, hold until observed progress
+settled position after 250 ms. Allow repeated steps after over 0.5 units of
+measured progress or up to four frames to test a corrected heading. ABI9
+carries a signed steering correction based on two agreeing displacements
+after acknowledged steps. Keep the original anchor and all native distance
+checks. After a second stall, hold until observed progress
 or a new anchor. Clear beyond 2500 horizontal units or 400 vertical units. Apply the same input ownership,
 freshness, gameplay and cancellation checks with or without Auto Combat.
 When both the retired and replacement helpers are restricted to activity or

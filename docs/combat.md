@@ -93,8 +93,14 @@ works with no ability rules or target. It follows the same gameplay guards
 as combat and yields to physical movement keys. Return starts beyond 100 units
 and stops within 35. Camp pauses when the distance grows by more than five
 units between captures. After 250 ms without another such increase, a fresh
-position can allow another step. Only a decrease of more than five units
-allows multiple steps on one capture. Each step still checks the live position.
+position can allow another step. A decrease of more than half a unit after
+a submitted step allows multiple steps on one capture. Each step still
+checks the live position. Two consistent displacements following acknowledged
+steps can correct the angle for this return. After a correction from small
+steps Camp can try up to four frames on one capture to establish the new
+direction. Longer samples qualify only during sustained inward movement.
+Stale samples and large outward knockbacks cannot calibrate the angle.
+The anchor and arrival, distance and elevation limits stay unchanged.
 
 After five seconds without progress, Camp waits 250 ms and tries once more.
 A second stall pauses the return until you move closer or reset Camp.

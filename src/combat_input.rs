@@ -1095,6 +1095,7 @@ fn run(shared: Arc<Shared>) {
             break;
         }
         if stop || pause {
+            camp_return.heading.interrupt();
             if pending.as_ref().is_some_and(Confirmation::requires_hold) {
                 if shared.experimental {
                     preserve_retired_host(
@@ -1752,6 +1753,11 @@ fn run(shared: Arc<Shared>) {
                                 if !camp_return.active() {
                                     crate::combat_log::record("camp", format!("returning from {drift:.0}u"));
                                 }
+                                let pos = s.player.position.as_ref().ok_or("Camp position missing")?;
+                                let offset = [anchor.xyz[0] - pos.value.xyz[0], anchor.xyz[1] - pos.value.xyz[1]];
+                                if camp_return.heading.observe(s.capture_start, offset) {
+                                    crate::combat_log::record("camp", "Adjusted movement heading after consistent displacement");
+                                }
                                 match camp_return.observe(s.capture_start, drift, now) {
                                     Step::Move => {}
                                     Step::Wait => {
@@ -1791,7 +1797,7 @@ fn run(shared: Arc<Shared>) {
                                 dispatch_started = true;
                                 camp_return.submitted();
                                 let outcome = client.move_step(
-                                    &s.binding, anchor.xyz.map(|v| v as f32), CampAnchor::ARRIVAL_RADIUS as f32, move_deadline,
+                                    &s.binding, anchor.xyz.map(|v| v as f32), CampAnchor::ARRIVAL_RADIUS as f32, camp_return.heading.bias, move_deadline,
                                     || {
                                         if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
                                             emergency_stop();
@@ -1810,11 +1816,13 @@ fn run(shared: Arc<Shared>) {
                                 let guard = native_action_result(outcome, &mut dispatch_started, &mut budget, "movement");
                                 budget.movement_finished(Instant::now(), guard.is_some());
                                 if let Some(reason) = guard {
+                                    camp_return.heading.interrupt();
                                     if client.needs_reconnect() {
                                         return Err(format!("Native movement bridge needs reconnect: {reason}"));
                                     }
                                     publish(&shared, State::Armed, format!("Camp return paused: {reason}"));
                                 } else {
+                                    camp_return.heading.acknowledge(Instant::now(), offset);
                                     publish(&shared, State::Executing, format!("Returning to camp ({drift:.0}u)"));
                                 }
                                 return Ok(());

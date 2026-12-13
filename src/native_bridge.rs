@@ -707,6 +707,7 @@ impl Client {
         binding: &combat::Binding,
         target: [f32; 3],
         arrival_radius: f32,
+        heading_bias: i16,
         source_expires_at: Instant,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
@@ -737,6 +738,7 @@ impl Client {
                 context: Self::context(binding),
                 target,
                 arrival_radius,
+                heading_bias,
                 deadline_tick,
             },
         })?;

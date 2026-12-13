@@ -1,5 +1,5 @@
-//! Exact-build, read-only resolution of the original analog movement axes
-//! (`XBOXTYPES_LEFTY` -> `aBaseY`, `XBOXTYPES_LEFTX` -> `aStrafe`) and live
+//! Exact-build, read-only resolution of the original keyboard movement axes
+//! (`keyBaseY` and `keyStrafe`) and live
 //! camera-relative steering toward a camp anchor.
 use super::*;
 
@@ -108,6 +108,7 @@ impl Addresses {
         &self,
         target: [f32; 3],
         arrival_radius: f32,
+        heading_bias: i16,
         mut read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
     ) -> Result<Steering, String> {
         let loc = read(add(self.pawn, 0xd0)?, 12)?;
@@ -118,7 +119,13 @@ impl Addresses {
         ];
         let yaw_bytes = read(add(self.controller, 0xe0)?, 4)?;
         let yaw_units = word(&yaw_bytes, 0) as i32;
-        steer_toward(pos, yaw_units, target, arrival_radius)
+        // Keep arrival, distance and elevation checks against the actual anchor.
+        steer_toward(
+            pos,
+            yaw_units.wrapping_add(i32::from(heading_bias)),
+            target,
+            arrival_radius,
+        )
     }
 }
 
@@ -329,6 +336,37 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn correction_rotates_input_but_preserves_real_anchor_guards() {
+        let addresses = Addresses {
+            interaction: 0,
+            axis: 0,
+            controller: 0x40000,
+            pawn: 0x50000,
+            left_x_key: 0,
+            left_y_key: 0,
+            _thread_local: PhantomData,
+        };
+        let corrected = |target| {
+            addresses.compute_steering(target, 35., i16::MIN, |address, size| {
+                match (address, size) {
+                    (0x500d0, 12) => Ok(vec![0; 12]),
+                    (0x400e0, 4) => Ok(vec![0; 4]),
+                    _ => Err("unexpected read".into()),
+                }
+            })
+        };
+        assert!(
+            matches!(corrected([300.,0.,0.]), Ok(Steering::Move { forward, distance, .. }) if forward < -0.99 && distance == 300.)
+        );
+        assert!(matches!(
+            corrected([30., 0., 0.]),
+            Ok(Steering::Arrived { .. })
+        ));
+        assert!(corrected([2501., 0., 0.]).is_err());
+        assert!(corrected([300., 0., 401.]).is_err());
+    }
 
     #[test]
     fn steering_handles_cardinal_yaws_arrival_and_bounds() {

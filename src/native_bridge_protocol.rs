@@ -7,13 +7,13 @@ use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-pub const VERSION: u32 = 8;
+pub const VERSION: u32 = 9;
 pub const MAX_PACKET: usize = 16 * 1024;
 pub const MAX_FRAMES: usize = 48;
 pub const MAX_DEADLINE_MS: u64 = 500;
-pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v8";
+pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v9";
 pub const MAPPING_PREFIX: &str = "Local\\DcuoNativeBridge-";
-pub const MAGIC: [u8; 8] = *b"DCUONB08";
+pub const MAGIC: [u8; 8] = *b"DCUONB09";
 pub const ALLOW_CASTS: u32 = 1;
 pub const ALLOW_TARGETING: u32 = 2;
 pub const ALLOW_EXPERIMENTAL_PAIR: u32 = 4;
@@ -107,6 +107,8 @@ pub struct MoveStep {
     pub context: GameContext,
     pub target: [f32; 3],
     pub arrival_radius: f32,
+    /// Signed correction in 1/65536 turns, independent of the real anchor.
+    pub heading_bias: i16,
     pub deadline_tick: u64,
 }
 impl MoveStep {

@@ -14,7 +14,7 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
-PROTOCOL_VERSION = 8
+PROTOCOL_VERSION = 9
 BIN = ROOT / "target/x86_64-pc-windows-gnu/debug"
 
 

@@ -15,7 +15,11 @@
   input backoff, emergency Stop and fresh dispatch validation.
 - [x] Skip the NPC roster outside the Combat tab when Auto Combat is off.
   Keep current player and dock observations without target or cast evidence.
-- [ ] Verify knockback and obstacle handling in a live session.
+- [x] Use ABI9 to correct steering from observed displacement. Test small
+  steps, bounded starts, inward arcs and overlapping acknowledgements.
+  Three Camp-only returns on the same restored test anchor reached 28, 20 and
+  10 units with Auto Combat off.
+- [ ] Verify actual knockback and obstacle handling separately.
 
 ## Independent Camp (2026-12-12)
 
@@ -36,7 +40,7 @@
   stale captures, binding changes, permission combinations and emergency Stop.
 - [x] Pace Camp steps independently of casts, targeting and anti-away.
   Keep physical input backoff and emergency Stop shared across actions.
-- [ ] Verify movement in a live supported session using the matching app and
+- [x] Verify movement in a live supported session using the matching app and
   helper build. Offline checks do not establish navigation around obstacles.
 
 ## Independent anti-away and command pacing (2026-12-12)

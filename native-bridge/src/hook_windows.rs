@@ -759,7 +759,12 @@ fn game_move(
     {
         return Err("Native movement permission revoked before dispatch".into());
     }
-    let steering = addresses.compute_steering(step.target, step.arrival_radius, local_read)?;
+    let steering = addresses.compute_steering(
+        step.target,
+        step.arrival_radius,
+        step.heading_bias,
+        local_read,
+    )?;
     let (forward, strafe, distance) = match steering {
         native_game::movement::Steering::Arrived { distance } => {
             return Ok(Some((
