@@ -202,6 +202,24 @@ impl Default for Config {
     }
 }
 impl Config {
+    // Disabled slots must not enlarge the active scan. Keep the range control
+    // available when both slots are disabled so they can be configured again.
+    pub fn auto_combat_range(&self) -> Option<f64> {
+        let slots = self
+            .rules
+            .iter()
+            .filter(|r| matches!(r.action.kind, ActionKind::Ability(2 | 3)));
+        let enabled = slots.clone().any(|r| r.enabled);
+        slots
+            .filter(|r| !enabled || r.enabled)
+            .map(|r| r.hard_range.min(r.enter_range))
+            .reduce(f64::max)
+    }
+
+    pub fn roster_radius(&self) -> f64 {
+        self.auto_combat_range().unwrap_or(self.display_radius)
+    }
+
     pub fn ability_test() -> Self {
         let mut config = Self {
             enabled: true,
@@ -374,12 +392,13 @@ impl Evaluator {
             suppress(&mut out, None, reason);
             return out;
         }
+        let radius = config.roster_radius();
         for entity in &snapshot.entities {
             let distance = distance(config, snapshot, entity, now).ok();
             out.proximity.push(Proximity {
                 key: entity.key,
                 distance,
-                within: distance.map(|d| d <= config.display_radius),
+                within: distance.map(|d| d <= radius),
             });
         }
         if self
@@ -681,6 +700,21 @@ impl Intent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roster_tracks_active_slots_instead_of_saved_display_radius() {
+        let mut config = Config::ability_test();
+        config.display_radius = 5000.;
+        assert_eq!(config.roster_radius(), 1500.);
+        config.rules[0].enter_range = 600.;
+        config.rules[1].enter_range = 900.;
+        assert_eq!(config.roster_radius(), 900.);
+        config.rules[1].enabled = false;
+        assert_eq!(config.roster_radius(), 600.);
+        config.rules.clear();
+        assert_eq!(config.roster_radius(), 5000.);
+    }
+
     fn f<T>(value: T, now: Instant) -> Option<Field<T>> {
         Some(Field {
             value,

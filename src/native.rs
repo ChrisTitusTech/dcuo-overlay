@@ -57,6 +57,36 @@ fn object_table_capture_change(before: &[u8], after: &[u8]) -> Result<bool, Stri
 // A missing chain or missing selected actor is unknown, never evidence of an
 // empty selection. Include mode generation/class in the before/after proof.
 type CombatTarget = (usize, u32, usize, usize);
+
+// Preserve the selected identity for the final coherence check even when
+// its actor is outside the roster. It supplies no range or relationship proof.
+fn restrict_roster(
+    records: &mut Vec<crate::combat_memory::Record>,
+    position: [f32; 3],
+    radius: f64,
+    selected: Option<usize>,
+) -> Option<crate::combat::EntityKey> {
+    let mut current = None;
+    let limit = radius * radius;
+    records.retain(|r| {
+        if Some(r.actor) == selected {
+            current = Some(crate::combat::EntityKey {
+                object_index: r.index,
+                object_id: r.entity_id,
+                lifetime: r.actor as u64,
+            });
+        }
+        let distance_squared = r
+            .position
+            .iter()
+            .zip(position)
+            .map(|(a, b)| (f64::from(*a) - f64::from(b)).powi(2))
+            .sum::<f64>();
+        distance_squared.is_finite() && distance_squared <= limit
+    });
+    current
+}
+
 fn coherent_target_state(
     before: Option<CombatTarget>,
     after: Option<CombatTarget>,
@@ -487,7 +517,7 @@ fn next_scan_cursor(index: u32, interrupted: bool) -> usize {
 }
 pub struct Reader {
     combat_enabled: bool,
-    combat_roster: bool,
+    combat_roster: Option<f64>,
     combat_sequence: u64,
     combat_relationship_scan: crate::combat_scan::Scheduler,
     combat_relationship_checks: (usize, usize),
@@ -678,7 +708,7 @@ impl Reader {
         let candidate_pid = candidate.identity.pid;
         let mut reader = Self {
             combat_enabled: false,
-            combat_roster: true,
+            combat_roster: Some(f64::MAX),
             combat_sequence: 0,
             combat_relationship_scan: crate::combat_scan::Scheduler::default(),
             combat_relationship_checks: (0, 0),
@@ -1847,11 +1877,12 @@ impl Reader {
             self.feats_attempt = None;
         }
     }
-    pub fn set_combat_roster_enabled(&mut self, enabled: bool) {
-        if self.combat_roster != enabled {
+    pub fn set_combat_roster_radius(&mut self, radius: f64) {
+        let limit = (radius.is_finite() && radius > 0.).then_some(radius);
+        if self.combat_roster != limit {
             self.combat_relationship_scan = crate::combat_scan::Scheduler::default();
             self.combat_relationship_checks = (0, 0);
-            self.combat_roster = enabled;
+            self.combat_roster = limit;
         }
     }
     pub fn set_combat_enabled(&mut self, enabled: bool) {
@@ -2167,6 +2198,7 @@ impl Reader {
         let local_client = self.ptr(add(pawn, 0x5c)?)?;
         let target = self
             .combat_roster
+            .is_some()
             .then(|| self.combat_target(owner).ok())
             .flatten();
         let ability_result = self.combat_bindings(owner).and_then(|bindings| {
@@ -2184,7 +2216,7 @@ impl Reader {
                 let cinematic =
                     u32_at(&self.read(add(owner.objects[2].0, 0x4c0)?, 4)?, 0)? & 0x20000 != 0;
                 let gameplay = !facts.chat_open && facts.ui_mode == 0 && !cinematic;
-                if bindings && self.combat_roster {
+                if bindings && self.combat_roster.is_some() {
                     action_facts = Some((
                         facts.input_window && facts.combo_idle,
                         facts.abilities.clone(),
@@ -2246,7 +2278,7 @@ impl Reader {
         // The dock needs player and ability facts. Only combat or its roster
         // view needs the pawn-list walk and relationship checks. No target
         // state or dispatch evidence may be inferred from a skipped scan.
-        let mut captured = if self.combat_roster {
+        let mut captured = if self.combat_roster.is_some() {
             crate::combat_memory::capture(
                 crate::combat_memory::Context {
                     world,
@@ -2275,8 +2307,17 @@ impl Reader {
         let target =
             target.filter(|before| self.combat_target(owner).ok().as_ref() == Some(before));
         let mut entities = Vec::new();
-        let mut current_target = None;
         let mut records = captured.records;
+        let mut current_target = restrict_roster(
+            &mut records,
+            position,
+            self.combat_roster.unwrap_or_default(),
+            target.map(|t| t.3),
+        )
+        .map(|value| Field {
+            value,
+            observed_at: started,
+        });
         records.sort_by(|a, b| {
             let rank = |record: &crate::combat_memory::Record| {
                 let selected = target.is_some_and(|(_, _, _, actor)| actor == record.actor);
@@ -2349,12 +2390,6 @@ impl Reader {
                 object_id: record.entity_id,
                 lifetime: record.actor as u64,
             };
-            if target.is_some_and(|(_, _, _, actor)| actor == record.actor) {
-                current_target = Some(Field {
-                    value: key,
-                    observed_at: started,
-                });
-            }
             let (hostile, targetable) = if checked.contains(&key) {
                 let native_entity = self.ptr(add(record.client_entity, 8)?)?;
                 if u64_at(&self.read(add(native_entity, 0x48)?, 8)?, 0)? != record.entity_id {
@@ -2522,7 +2557,7 @@ impl Reader {
             .unwrap_or(false)
         });
         let final_target = (|| -> Result<CombatTarget, String> {
-            if !self.combat_roster {
+            if self.combat_roster.is_none() {
                 return Err("Roster disabled".into());
             }
             let final_table = self.read(self.rva(OBJECTS_RVA)?, 16)?;
@@ -2601,7 +2636,7 @@ impl Reader {
                 actions,
             },
             entities,
-            coverage: if !self.combat_roster {
+            coverage: if self.combat_roster.is_none() {
                 Coverage::Unavailable
             } else if captured.complete {
                 Coverage::Complete
@@ -2802,7 +2837,7 @@ impl Reader {
             let result = self.combat_snapshot(&before, position, values, observed_at);
             self.collectible_deadline.set(None);
             match result {
-                Ok(snapshot) if !self.combat_roster => (
+                Ok(snapshot) if self.combat_roster.is_none() => (
                     Some(Arc::new(snapshot)),
                     "Player only; nearby NPCs not scanned".into(),
                 ),
@@ -2888,6 +2923,41 @@ impl Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roster_excludes_distant_actors_without_losing_selection() {
+        let record = |actor, position| crate::combat_memory::Record {
+            actor,
+            position,
+            index: actor as u32,
+            class: 1,
+            client_entity: 2,
+            entity_id: actor as u64,
+            max_health: 10.,
+            health: 10.,
+            npc: true,
+            dead: false,
+            attacking: false,
+            name: None,
+        };
+        let mut records = vec![
+            record(1, [310., 20., 430.]),
+            record(2, [310., 20., 431.]),
+            record(3, [10., 20., 30.]),
+        ];
+        let selected = restrict_roster(&mut records, [10., 20., 30.], 500., Some(2));
+        assert_eq!(records.iter().map(|r| r.actor).collect::<Vec<_>>(), [1, 3]);
+        let chain = Some((1, 1, 1, 2));
+        assert_eq!(
+            coherent_target_state(chain, chain, selected)
+                .unwrap()
+                .unwrap()
+                .lifetime,
+            2
+        );
+        assert_eq!(coherent_target_state(chain, None, selected), None);
+    }
+
     #[test]
     fn target_state_requires_coherent_chain_and_selected_lifetime() {
         let empty = (0x10000, 7, 0x20000, 0);
@@ -3770,7 +3840,7 @@ mod tests {
             .remove(0);
         let mut reader = Reader {
             combat_enabled: false,
-            combat_roster: true,
+            combat_roster: Some(f64::MAX),
             combat_sequence: 0,
             combat_relationship_scan: crate::combat_scan::Scheduler::default(),
             combat_relationship_checks: (0, 0),

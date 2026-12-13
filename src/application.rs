@@ -638,8 +638,9 @@ impl eframe::App for Probe {
         }
         self.controller
             .set_feats_enabled(matches!(self.tab, Tab::Character));
-        self.controller.set_combat_roster_enabled(
-            self.tab == Tab::Combat || self.combat.automatic_combat_on(),
+        self.controller.set_combat_roster_radius(
+            (self.tab == Tab::Combat || self.combat.automatic_combat_on())
+                .then(|| self.combat.config().roster_radius()),
         );
         self.controller
             .set_combat_enabled(self.combat.needs_observation());

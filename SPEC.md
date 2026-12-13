@@ -84,7 +84,7 @@ Relationship checks prioritize living NPCs rather than letting nearby corpses
 consume the query budget. Check at most 16 candidates per capture, reserving
 the living selected NPC and nearest living in-range NPC, then rotating through
 remaining in-range candidates by stable session-local entity keys. Spare slots
-may cover farther NPCs. Scope cursor state to the current owner/pawn/world;
+may cover farther NPCs within the roster radius. Scope cursor state to the current owner/pawn/world;
 movement and list ordering must not starve candidates. Store no relationship
 permissions between captures. Missing/unqueried fields remain unknown and the
 existing 200 ms capture, read/byte and execution-time validation bounds remain.
@@ -522,8 +522,12 @@ bounds and suppress rules whose required coverage is missing.
 
 ### Nearby and action range
 
-The user configures a discovery/display radius and a separate range policy per
-action. Prove coordinate axes, world units and player/entity positions in the
+Nearby NPCs uses Auto Combat Max range for discovery and display. Use the
+largest enabled slot 2/3 range, limited by each rule's entry and hard limits.
+With no enabled slots, use configured slots for preview. With no slot rules,
+use the standalone display radius. Preserve selected identity outside the
+radius without granting action or relationship evidence.
+Prove coordinate axes, world units and player/entity positions in the
 same coordinate frame. Compute center-to-center 3D distance in world coordinates;
 show horizontal distance and vertical separation where useful. Until unit scale
 is proven, label values game units. Reject non-finite inputs, overflow, different

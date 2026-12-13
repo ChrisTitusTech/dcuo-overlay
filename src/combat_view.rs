@@ -29,7 +29,6 @@ pub struct CombatView {
     inhibited: bool,
     save: Option<Config>,
     status: Status,
-    only_nearby: bool,
     only_monsters: bool,
     last_processed: Option<(Binding, u64)>,
     experimental: bool,
@@ -76,7 +75,6 @@ impl CombatView {
             inhibited: false,
             save: None,
             status: Status::default(),
-            only_nearby: true,
             only_monsters: false,
             last_processed: None,
             experimental: false,
@@ -910,16 +908,7 @@ impl CombatView {
             });
             ui.add_space(2.0);
             ui.horizontal_wrapped(|ui| {
-                let current_max_range = self
-                    .config
-                    .rules
-                    .iter()
-                    .filter(|r| matches!(r.action.kind, ActionKind::Ability(2 | 3)))
-                    .map(|r| r.hard_range.min(r.enter_range))
-                    .fold(None, |acc: Option<f64>, v| {
-                        Some(acc.map_or(v, |prev| prev.max(v)))
-                    });
-                if let Some(mut max_range) = current_max_range {
+                if let Some(mut max_range) = self.config.auto_combat_range() {
                     ui.label(egui::RichText::new("Max range").size(11.0).color(p.muted));
                     let changed = ui
                         .add(
@@ -1041,12 +1030,16 @@ impl CombatView {
                 crate::theme::section_title(ui, "Nearby NPCs");
                 ui.add_space(6.0);
                 ui.label(egui::RichText::new("Radius").size(11.0).color(p.muted));
-                ui.add(
-                    egui::DragValue::new(&mut self.config.display_radius)
-                        .range(1.0..=1_000_000.0)
-                        .speed(10.),
-                );
-                ui.checkbox(&mut self.only_nearby, "Within radius only");
+                if let Some(range) = self.config.auto_combat_range() {
+                    ui.label(format!("{range:.0}"))
+                        .on_hover_text("Matches Auto Combat Max range");
+                } else {
+                    ui.add(
+                        egui::DragValue::new(&mut self.config.display_radius)
+                            .range(1.0..=1_000_000.0)
+                            .speed(10.),
+                    );
+                }
                 ui.checkbox(&mut self.only_monsters, "Monsters only");
             });
             self.roster(ui, snapshot);
@@ -1186,13 +1179,25 @@ impl CombatView {
         let age = now.saturating_duration_since(snapshot.capture_start);
         let stale =
             now >= snapshot.expires_at || age > Duration::from_millis(self.config.freshness_ms);
+        // Also filter the previous capture immediately when Max range shrinks.
+        let radius = self.config.roster_radius();
+        let mut rows: Vec<_> = snapshot
+            .entities
+            .iter()
+            .take(MAX_ENTITIES)
+            .filter_map(|entity| {
+                let distance = display_distance(snapshot, entity, now, self.config.freshness_ms)?;
+                (distance <= radius).then_some((entity, distance))
+            })
+            .collect();
+        rows.sort_by(|a, b| a.1.total_cmp(&b.1));
         let obs_summary = format!(
             "Obs #{} · {:>4} ms{} · {:?} · {} sightings",
             snapshot.sequence,
             age.as_millis(),
             if stale { " STALE" } else { "" },
             snapshot.coverage,
-            snapshot.entities.len()
+            rows.len()
         );
         ui.add(
             egui::Label::new(
@@ -1219,23 +1224,6 @@ impl CombatView {
             )
             .truncate(),
         );
-        let mut rows: Vec<_> = snapshot
-            .entities
-            .iter()
-            .take(MAX_ENTITIES)
-            .map(|entity| {
-                (
-                    entity,
-                    display_distance(snapshot, entity, now, self.config.freshness_ms),
-                )
-            })
-            .collect();
-        rows.sort_by(|a, b| match (a.1, b.1) {
-            (Some(a), Some(b)) => a.total_cmp(&b),
-            (Some(_), None) => std::cmp::Ordering::Less,
-            (None, Some(_)) => std::cmp::Ordering::Greater,
-            _ => a.0.key.cmp(&b.0.key),
-        });
         egui::ScrollArea::both()
             .id_salt("combat-roster-scroll")
             .auto_shrink([false, false])
@@ -1262,11 +1250,6 @@ impl CombatView {
                         ui.end_row();
                         let mut shown = 0;
                         for (entity, distance) in rows {
-                            if self.only_nearby
-                                && distance.is_some_and(|d| d > self.config.display_radius)
-                            {
-                                continue;
-                            }
                             let class_val = entity
                                 .classification
                                 .as_ref()
@@ -1315,11 +1298,7 @@ impl CombatView {
                             ui.label(class);
                             ui.label(
                                 egui::RichText::new(
-                                    distance
-                                        .map(|d| {
-                                            format!("{d:>6.1}{}", if stale { "*" } else { "" })
-                                        })
-                                        .unwrap_or_else(|| "   -- ".into()),
+                                    format!("{distance:>6.1}{}", if stale { "*" } else { "" })
                                 )
                                 .monospace(),
                             );

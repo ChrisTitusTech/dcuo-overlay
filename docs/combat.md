@@ -8,11 +8,17 @@ removed the previous eight-attempt cap: it runs while toggled on, with no
 cast-count or session-duration limit. See
 [native activation evidence and limits](combat-native-activation.md).
 
+**Nearby NPCs** follows **Max range** automatically. If enabled slots have
+different ranges, the largest applies to the roster. Individual actions keep
+their own limits. With no slot 2/3 rules, the radius is editable separately.
+The reader checks positions before sorting and querying relationships. A
+selected actor outside the radius stays selected but has no roster row.
+
 The experimental Combat tab reads the selected game's loaded NPCs, positions,
 health and independently available native hostility/targetability. Relationship
 checks cover up to sixteen living NPCs per capture. The living selected NPC and
 nearest in-range NPC receive priority; remaining slots rotate through other
-living in-range NPCs, then farther candidates. Corpses and non-NPC actors do not
+living in-range NPCs, then other candidates inside the roster radius. Corpses and non-NPC actors do not
 spend this budget. Status reports this capture's checked/living counts. Other
 rows retain unknown relationships, and every query result is read afresh;
 rotation never reuses an old hostility proof. Partial scans do not establish

@@ -1,5 +1,11 @@
 # Tasks
 
+## Nearby NPC range (2026-12-12)
+
+- [x] Share Max range between Auto Combat, proximity evaluation and the
+  roster. Exclude distant actors before sorting and relationship checks.
+  Verify the inclusive 3D boundary and out-of-range selection offline.
+
 ## Auto Combat skill pacing (2026-12-12)
 
 - [x] Removed the shared 60-second skill interval after disconnects continued.
