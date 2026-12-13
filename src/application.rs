@@ -843,7 +843,11 @@ impl Probe {
                         self.about = !self.about;
                     }
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(egui::RichText::new("Quit").size(10.5)).clicked() {
+                        let quit = ui.button(egui::RichText::new("Quit").size(10.5));
+                        if self.smoke.is_some() && quit.gained_focus() {
+                            eprintln!("smoke-focus=Quit");
+                        }
+                        if quit.clicked() {
                             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                         }
                     });
@@ -993,7 +997,13 @@ impl Probe {
                                 (Tab::WikiItems, "Wiki"),
                                 (Tab::Diagnostics, "Diag"),
                             ] {
-                                ui.selectable_value(&mut self.tab, tab, label);
+                                let response = ui.selectable_value(&mut self.tab, tab, label);
+                                if self.smoke.is_some() && response.gained_focus() {
+                                    eprintln!("smoke-focus={label}");
+                                }
+                                if self.smoke.is_some() && response.changed() {
+                                    eprintln!("smoke-selected={label}");
+                                }
                             }
 
                             ui.with_layout(

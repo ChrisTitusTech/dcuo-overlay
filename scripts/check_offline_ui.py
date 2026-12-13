@@ -88,17 +88,30 @@ for scale in (0.75, 1.0, 2.0):
                     f"scale={scale} Character idle CPU={(after[0] - before[0]) / (time.monotonic() - t) * 100:.2f}% RSS={after[1]:.1f}MiB",
                     flush=True,
                 )
-                # Exercise keyboard focus and activation in the actual managed window.
-                for _ in range(4):
-                    subprocess.run(
-                        ["xdotool", "key", "--window", wid, "Tab"],
-                        check=True,
-                        timeout=5,
-                    )
-                subprocess.run(
-                    ["xdotool", "key", "--window", wid, "space"], check=True, timeout=5
-                )
+                # The dock changes focus order and is hidden in narrow windows.
+                # Only activate a control after the smoke app confirms its focus.
+                def activate(label):
+                    offset = os.fstat(log.fileno()).st_size
+                    for _ in range(48):
+                        subprocess.run(
+                            ["xdotool", "key", "--window", wid, "Tab"],
+                            check=True, timeout=5,
+                        )
+                        time.sleep(0.08)
+                        data = os.pread(log.fileno(), 65536, offset)
+                        offset += len(data)
+                        if f"smoke-focus={label}".encode() in data.splitlines():
+                            subprocess.run(
+                                ["xdotool", "key", "--window", wid, "space"],
+                                check=True, timeout=5,
+                            )
+                            return
+                    raise RuntimeError(f"Could not focus {label} at scale {scale}")
+
+                activate("Map")
                 time.sleep(0.5)
+                if b"smoke-selected=Map" not in os.pread(log.fileno(), 65536, 0).splitlines():
+                    raise RuntimeError("Map tab did not activate")
                 capture(wid, f"keyboard-{scale}.png")
                 before = usage()
                 t = time.monotonic()
@@ -108,16 +121,12 @@ for scale in (0.75, 1.0, 2.0):
                     f"scale={scale} Map idle CPU={(after[0] - before[0]) / (time.monotonic() - t) * 100:.2f}% RSS={after[1]:.1f}MiB",
                     flush=True,
                 )
-                # From the focused Map tab: Diagnostics, Settings, About, Quit.
-                for _ in range(4):
-                    subprocess.run(
-                        ["xdotool", "key", "--window", wid, "Tab"],
-                        check=True,
-                        timeout=5,
-                    )
+                # Quit lives in the dock. Ensure it is visible at 2x scale.
                 subprocess.run(
-                    ["xdotool", "key", "--window", wid, "space"], check=True, timeout=5
+                    ["xdotool", "windowsize", wid, "1100", "840"], check=True, timeout=5
                 )
+                time.sleep(0.25)
+                activate("Quit")
                 if p.wait(timeout=10) != 0:
                     raise RuntimeError("Companion did not exit cleanly")
             finally:
