@@ -92,6 +92,10 @@ impl Default for Status {
         }
     }
 }
+// Camp resumes on its own cadence. Physical conflicts and repeated native
+// recovery proofs retain their longer, independent backoffs.
+pub(crate) const CAMP_RETRY: Duration = Duration::from_millis(250);
+
 /// A camp belongs to one selected process, character and world.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct CampAnchor {
@@ -1705,7 +1709,7 @@ fn run(shared: Arc<Shared>) {
                         let decision = if anchor.binding != s.binding {
                             CampDecision::Clear
                         } else if let Some(pos) = observed(&s.player.position, &u.config, s, now) {
-                            anchor.decision(pos, returning_to_camp.is_some())
+                            anchor.decision(pos, returning_to_camp.is_some() || camp_retry_after.is_some())
                         } else {
                             CampDecision::Wait
                         };
@@ -1744,7 +1748,7 @@ fn run(shared: Arc<Shared>) {
                                     returning_to_camp = Some((now, drift));
                                 } else if now.duration_since(last_progress) > Duration::from_secs(5) {
                                     returning_to_camp = None;
-                                    camp_retry_after = Some(now + Duration::from_secs(3));
+                                    camp_retry_after = Some(now + CAMP_RETRY);
                                     publish(&shared, State::Armed, format!("Camp return blocked at {drift:.0}u; retrying soon"));
                                     return Ok(());
                                 }
@@ -2046,8 +2050,17 @@ fn run(shared: Arc<Shared>) {
                                 .is_some_and(|client| client.needs_reconnect())
                             || pending.as_ref().is_some_and(Confirmation::requires_hold),
                     );
-                    if retired_host.is_some() {
-                        recovery_after = Some(Instant::now() + Duration::from_secs(1));
+                    if let Some(retired) = retired_host {
+                        let camp_only = retired.restricted
+                            && current.as_ref().is_some_and(|u| u.mode == InputMode::Camp);
+                        let delay = if camp_only {
+                            CAMP_RETRY
+                        } else {
+                            Duration::from_secs(1)
+                        };
+                        // Never shorten an outstanding proof retry deadline.
+                        recovery_after =
+                            Some(recovery_after.map_or(now + delay, |at| at.max(now + delay)));
                     }
                 }
                 pending_arm = None;

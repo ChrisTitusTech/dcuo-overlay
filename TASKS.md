@@ -7,6 +7,9 @@
 
 ## Independent Camp (2026-12-12)
 
+- [x] Retain pre-delay movement and ABI8 restricted recovery. Use an independent
+  250 ms retry for stalled Camp returns and initial Camp-only reconnects.
+  Keep the arrival threshold through stalls and preserve native proof backoff.
 - [x] Keep the retired helper's permissions across reconnects. ABI8 separates
   restricted recovery from combat readiness after a Camp movement timeout.
   Require host retirement, released inputs, empty queue and fresh gameplay

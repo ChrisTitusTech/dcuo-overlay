@@ -298,7 +298,14 @@ impl CombatView {
             let now = Instant::now();
             self.recovery_capture_after = Some(now);
             self.recovery_sequence = self.last_processed.clone();
-            self.resume_at = Some(now + Duration::from_secs(1));
+            let camp_only =
+                self.noncombat_requested && self.runtime.as_ref().and_then(Runtime::camp).is_some();
+            let delay = if camp_only {
+                crate::combat_input::CAMP_RETRY
+            } else {
+                Duration::from_secs(1)
+            };
+            self.resume_at = Some(now + delay);
             self.experimental_start = None;
             self.allow_inputs = false;
             self.execution_evaluator.reset();
@@ -1935,6 +1942,35 @@ mod tests {
         s.binding.build = crate::native::PROFILE_ID.into();
         s.binding.profile = crate::native::COMBAT_ACTION_PROFILE.into();
         s
+    }
+
+    #[test]
+    fn camp_resume_uses_its_own_timer_and_still_needs_a_new_capture() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let mut view = inert_experiment(Config::default());
+        let ctx = egui::Context::default();
+        view.enable_anti_away();
+        let snapshot = camp_observation();
+        let anchor =
+            crate::combat_input::CampAnchor::capture(&view.config, &snapshot, Instant::now())
+                .unwrap();
+        view.change_camp(Some(anchor));
+        let before = camp_observation();
+        poll_inert(&mut view, &ctx, Some(&before), false);
+        assert!(view.allow_inputs);
+        view.suspend_execution();
+        let start = view.recovery_capture_after.unwrap();
+        let retry = view.resume_at.unwrap();
+        assert!(retry > start && retry < start + Duration::from_secs(1));
+        poll_inert(&mut view, &ctx, Some(&camp_observation()), false);
+        assert!(!view.allow_inputs);
+        view.resume_at = Some(Instant::now());
+        poll_inert(&mut view, &ctx, Some(&before), false);
+        assert!(!view.allow_inputs);
+        let mut next = camp_observation();
+        next.sequence = before.sequence + 1;
+        poll_inert(&mut view, &ctx, Some(&next), false);
+        assert!(view.allow_inputs && !view.automatic_combat_on());
     }
 
     #[test]

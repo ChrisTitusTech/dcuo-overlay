@@ -144,7 +144,10 @@ authorization or imply indefinite acceptance from a short test.
 Camp is a session toggle below Auto Combat. Enabling captures a fresh position
 for the selected process, character and world. Keep it across combat toggles,
 clear it on Stop, Camp Off or binding change, and never persist the anchor.
-Start returning beyond 100 horizontal units and stop within 35. Clear beyond
+Start returning beyond 100 horizontal units and stop within 35.
+Use a separate 250 ms retry after five seconds without progress or an initial
+Camp-only interruption. Keep at least one second between native recovery proofs.
+Clear beyond
 2500 horizontal units or 400 vertical units. Apply the same input ownership,
 freshness, gameplay and cancellation checks with or without Auto Combat.
 When both the retired and replacement helpers are restricted to activity or
