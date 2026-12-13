@@ -13,6 +13,10 @@ use std::{
     thread::{self, JoinHandle},
     time::{Duration, Instant},
 };
+#[path = "camp_return.rs"]
+mod camp_return;
+use camp_return::{CampReturn, Step};
+
 #[cfg(target_os = "linux")]
 #[path = "combat_input_linux.rs"]
 mod platform;
@@ -1063,8 +1067,9 @@ fn run(shared: Arc<Shared>) {
     let mut retired_host: Option<RetiredHost> = None;
     let mut recovery_after: Option<Instant> = None;
     let mut recovery_fresh_after: Option<Instant> = None;
-    let mut returning_to_camp: Option<(Instant, f64)> = None;
-    let mut camp_retry_after: Option<Instant> = None;
+    let mut camp_return = CampReturn::default();
+    let mut next_idle_check = Instant::now();
+    let mut idle_camp_capture = None;
     let mut budget = crate::command_budget::CommandBudget::default();
     let mut tracked_camp: Option<Arc<CampAnchor>> = None;
     let mut next_activity: Option<Instant> = None;
@@ -1512,10 +1517,25 @@ fn run(shared: Arc<Shared>) {
                     {
                         return Err("Stop requested".into());
                     }
+                    // Keep polling emergency Stop, but avoid process-map and window
+                    // discovery on every 10 ms tick when no action can be sent.
+                    let now = Instant::now();
+                    let idle = u.mode == InputMode::Activity || (u.mode == InputMode::Camp
+                        && u.snapshot.as_ref().is_some_and(|s| Some(s.capture_start) == idle_camp_capture));
+                    if idle
+                        && pending.is_none()
+                        && next_activity.is_some_and(|due| now < due)
+                        && native.as_ref().is_some_and(|client| !client.needs_reconnect())
+                        && now < next_idle_check
+                    {
+                        return Ok(());
+                    }
                     backend.validate(
                         binding.as_ref().ok_or("Game binding unavailable")?,
                         shared.experimental,
                     )?;
+                    next_idle_check = now + Duration::from_millis(100);
+                    idle_camp_capture = None;
                     if let Some(confirmation) = &pending {
                         confirmation.check_deadline(Instant::now())?;
                     }
@@ -1699,17 +1719,16 @@ fn run(shared: Arc<Shared>) {
                     }
                     if u.mode == InputMode::Activity { return Ok(()); }
                     let anchor = shared.mailbox.lock().map_err(|_| "Input mailbox fault")?.camp.clone();
-                    if !matches!((&tracked_camp, &anchor), (Some(a), Some(b)) if Arc::ptr_eq(a,b)) {
-                        returning_to_camp = None;
-                        camp_retry_after = None;
-                        tracked_camp = anchor.clone();
-                    }
                     if let Some(anchor) = anchor {
+                        if tracked_camp.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &anchor)) {
+                            camp_return = CampReturn::default();
+                            tracked_camp = Some(anchor.clone());
+                        }
                         let now = Instant::now();
                         let decision = if anchor.binding != s.binding {
                             CampDecision::Clear
                         } else if let Some(pos) = observed(&s.player.position, &u.config, s, now) {
-                            anchor.decision(pos, returning_to_camp.is_some() || camp_retry_after.is_some())
+                            anchor.decision(pos, camp_return.active())
                         } else {
                             CampDecision::Wait
                         };
@@ -1725,12 +1744,33 @@ fn run(shared: Arc<Shared>) {
                                 }
                             }
                             CampDecision::Arrived(drift) => {
-                                returning_to_camp = None;
-                                camp_retry_after = None;
+                                camp_return = CampReturn::default();
                                 crate::combat_log::record("camp", format!("arrived ({drift:.0}u)"));
                                 publish(&shared, State::Armed, format!("Returned to camp ({drift:.0}u)"));
                             }
-                            CampDecision::Move(drift) if shared.experimental && camp_retry_after.is_none_or(|until| now >= until) => {
+                            CampDecision::Move(drift) if shared.experimental => {
+                                if !camp_return.active() {
+                                    crate::combat_log::record("camp", format!("returning from {drift:.0}u"));
+                                }
+                                match camp_return.observe(s.capture_start, drift, now) {
+                                    Step::Move => {}
+                                    Step::Wait => {
+                                        idle_camp_capture = Some(s.capture_start);
+                                        return Ok(());
+                                    }
+                                    Step::Receding => {
+                                        publish(&shared, State::Armed, "Camp paused while distance increases");
+                                        return Ok(());
+                                    }
+                                    Step::Stalled => {
+                                        publish(&shared, State::Armed, "Camp blocked; retrying after a fresh position");
+                                        return Ok(());
+                                    }
+                                    Step::Hold => {
+                                        publish(&shared, State::Armed, "Camp paused until closer to anchor or reset");
+                                        return Ok(());
+                                    }
+                                }
                                 if !budget.movement_ready(now) { return Ok(()); }
                                 let temporary;
                                 let l = if u.mode == InputMode::Camp {
@@ -1740,18 +1780,6 @@ fn run(shared: Arc<Shared>) {
                                 } else {
                                     lease.as_ref().ok_or("Input lease missing")?
                                 };
-                                let (last_progress, best_drift) = *returning_to_camp.get_or_insert_with(|| {
-                                    crate::combat_log::record("camp", format!("returning from {drift:.0}u"));
-                                    (now, drift)
-                                });
-                                if drift + 5.0 < best_drift {
-                                    returning_to_camp = Some((now, drift));
-                                } else if now.duration_since(last_progress) > Duration::from_secs(5) {
-                                    returning_to_camp = None;
-                                    camp_retry_after = Some(now + CAMP_RETRY);
-                                    publish(&shared, State::Armed, format!("Camp return blocked at {drift:.0}u; retrying soon"));
-                                    return Ok(());
-                                }
                                 let move_deadline = s.expires_at.min(s.capture_start + Duration::from_millis(u.config.freshness_ms));
                                 let epoch = shared.authorization_epoch.load(Ordering::Acquire);
                                 // Let a newer capture win before submission. Once submitted,
@@ -1761,6 +1789,7 @@ fn run(shared: Arc<Shared>) {
                                 }
                                 let client = native.as_mut().ok_or("Native movement bridge unavailable")?;
                                 dispatch_started = true;
+                                camp_return.submitted();
                                 let outcome = client.move_step(
                                     &s.binding, anchor.xyz.map(|v| v as f32), CampAnchor::ARRIVAL_RADIUS as f32, move_deadline,
                                     || {
@@ -1790,6 +1819,7 @@ fn run(shared: Arc<Shared>) {
                                 }
                                 return Ok(());
                             }
+                            CampDecision::Wait => idle_camp_capture = Some(s.capture_start),
                             _ => {}
                         }
                     }
@@ -2085,12 +2115,8 @@ fn run(shared: Arc<Shared>) {
         let Ok(m) = shared.mailbox.lock() else {
             break;
         };
-        let wait_ms = if armed
-            || pending_arm.is_some()
-            || pending.is_some()
-            || retired_host.is_some()
-            || recovery_after.is_some()
-        {
+        // A retained recovery ticket alone cannot rearm a stopped worker.
+        let wait_ms = if armed || pending_arm.is_some() || pending.is_some() {
             10
         } else {
             100

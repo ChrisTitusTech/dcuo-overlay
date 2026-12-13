@@ -5,6 +5,16 @@
 - [x] Removed the shared 60-second skill interval after disconnects continued.
   Keep ability cooldowns, per-rule timing and the shared command budget.
 
+## Camp progress and idle work (2026-12-12)
+
+- [x] Pause as distance increases, bound stalled retries and require observed
+  progress before repeating steps on a capture. Exercise outward, stationary
+  and approaching position sequences offline.
+- [x] Reuse the worker X11 connection, deduplicate disabled updates and
+  sample disk writes for successful movement acknowledgements. Keep physical
+  input backoff, emergency Stop and fresh dispatch validation.
+- [ ] Verify knockback and obstacle handling in a live session.
+
 ## Independent Camp (2026-12-12)
 
 - [x] Retain pre-delay movement and ABI8 restricted recovery. Use an independent

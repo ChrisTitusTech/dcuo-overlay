@@ -87,11 +87,21 @@ or cooldown holds. Those use the separate native reconciliation below.
 position. The distance next to the switch is horizontal, in game units. Camp
 works with no ability rules or target. It follows the same gameplay guards
 as combat and yields to physical movement keys. Return starts beyond 100 units
-and stops within 35. If progress stalls for five seconds, Camp retries after 250 ms
-and keeps the 35-unit arrival threshold. Camp-only reconnects use the same
-independent delay. Repeated native proof attempts stay at least a second apart.
-Camp steers directly and cannot route around
-obstacles.
+and stops within 35. Camp pauses when the distance grows by more than five
+units between captures. After 250 ms without another such increase, a fresh
+position can allow another step. Only a decrease of more than five units
+allows multiple steps on one capture. Each step still checks the live position.
+
+After five seconds without progress, Camp waits 250 ms and tries once more.
+A second stall pauses the return until you move closer or reset Camp.
+Camp steers directly and cannot route around obstacles. Camp-only reconnects
+use a separate 250 ms delay. Repeated native proof attempts stay at least
+a second apart.
+
+The on-disk combat trace samples successful movement acknowledgements at
+most once per second with a running count. The last partial second may only
+appear in the recent in-memory trace. An acknowledgement does not prove
+that the character moved. Guards and disconnects are outside this sampling.
 
 Switching Auto Combat on or off keeps the anchor. To move it, switch Camp off
 and back on at the new location. Stop, a changed game binding or a displacement
