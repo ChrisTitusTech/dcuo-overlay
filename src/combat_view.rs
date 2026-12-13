@@ -369,6 +369,23 @@ impl CombatView {
             self.execution_evaluation = Evaluation::default();
         }
     }
+    fn publish_disabled(&mut self) {
+        let key = RuntimeUpdateKey {
+            config_version: self.config.version,
+            effective_enabled: false,
+            snapshot_sequence: None,
+            allow_inputs: false,
+            intent: None,
+        };
+        if self.last_runtime_update != Some(key)
+            && let Some(runtime) = &self.runtime
+        {
+            let mut disabled = self.config.clone();
+            disabled.enabled = false;
+            runtime.update(disabled, None, None);
+            self.last_runtime_update = Some(key);
+        }
+    }
     pub fn poll(&mut self, ctx: &egui::Context, snapshot: Option<&Snapshot>, inhibited: bool) {
         self.inhibited = inhibited;
         if let Some(anchor) = self.runtime.as_ref().and_then(Runtime::camp)
@@ -385,13 +402,9 @@ impl CombatView {
             && let Some(fault) = self.runtime.as_ref().and_then(Runtime::fault)
         {
             self.suspend_execution();
-            if let Some(runtime) = &self.runtime {
-                let mut disabled = self.config.clone();
-                disabled.enabled = false;
-                runtime.update(disabled, None, None);
-            }
+            self.publish_disabled();
             self.status = fault;
-            ctx.request_repaint_after(Duration::from_millis(50));
+            ctx.request_repaint_after(Duration::from_millis(150));
             return;
         }
         let now = Instant::now();
@@ -419,11 +432,7 @@ impl CombatView {
             self.evaluator.reset();
             self.last_processed = None;
             self.evaluation = Evaluation::default();
-            if let Some(runtime) = &self.runtime {
-                let mut disabled = self.config.clone();
-                disabled.enabled = false;
-                runtime.update(disabled, None, None);
-            }
+            self.publish_disabled();
             self.status = self
                 .runtime
                 .as_ref()
@@ -442,7 +451,7 @@ impl CombatView {
                     }
                     .into(),
                 });
-            ctx.request_repaint_after(Duration::from_millis(50));
+            ctx.request_repaint_after(Duration::from_millis(150));
             return;
         }
         let mut arm_deadline = None;

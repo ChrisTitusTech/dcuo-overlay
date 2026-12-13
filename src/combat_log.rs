@@ -1,21 +1,51 @@
 //! Bounded in-memory and on-disk combat event trace for diagnosing live runs.
 use std::{
+    borrow::Cow,
     collections::VecDeque,
     fs::{self, OpenOptions},
     io::Write,
     path::PathBuf,
     sync::{Mutex, OnceLock},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 const MAX_MEMORY_ENTRIES: usize = 120;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
+const MOVEMENT_ACK: &str = "[ack] movement acknowledged by native helper";
+const MOVEMENT_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct LogState {
     entries: VecDeque<String>,
     last_message: String,
     repeat_count: u32,
+    movement_sample: Option<(Instant, u64)>,
+}
+
+impl LogState {
+    // Successful Camp steps can arrive every 16 ms, interleaved with state
+    // updates. Keep the full in-memory trace while sampling only this exact
+    // success on disk. Counts are cumulative, so intervening events never
+    // require delayed writes with older timestamps.
+    fn disk_line<'a>(&mut self, key: &str, line: &'a str, now: Instant) -> Option<Cow<'a, str>> {
+        if key != MOVEMENT_ACK {
+            return Some(Cow::Borrowed(line));
+        }
+        let Some((last, count)) = self.movement_sample.as_mut() else {
+            self.movement_sample = Some((now, 1));
+            return Some(Cow::Owned(format!(
+                "{line} (movement acknowledgements total=1)"
+            )));
+        };
+        *count = count.saturating_add(1);
+        if now.saturating_duration_since(*last) < MOVEMENT_SAMPLE_INTERVAL {
+            return None;
+        }
+        *last = now;
+        Some(Cow::Owned(format!(
+            "{line} (movement acknowledgements total={count})"
+        )))
+    }
 }
 
 static LOG: OnceLock<Mutex<LogState>> = OnceLock::new();
@@ -73,23 +103,32 @@ pub fn record(category: &str, message: impl AsRef<str>) {
     let msg = message.as_ref().replace(['\n', '\r'], " ");
     let key = format!("[{category}] {msg}");
     let line = format!("{} {key}", timestamp_utc());
+    let mut disk_line = Some(Cow::Borrowed(line.as_str()));
     if let Ok(mut guard) = state().lock() {
+        disk_line = guard.disk_line(&key, &line, Instant::now());
         if guard.last_message == key {
             guard.repeat_count = guard.repeat_count.saturating_add(1);
             let count = guard.repeat_count + 1;
             if let Some(back) = guard.entries.back_mut() {
                 *back = format!("{line} (x{count})");
             }
-            return;
+            // Movement samples must still reach disk during an uninterrupted
+            // run of identical acknowledgements.
+            if key != MOVEMENT_ACK {
+                return;
+            }
+        } else {
+            guard.last_message = key;
+            guard.repeat_count = 0;
+            if guard.entries.len() == MAX_MEMORY_ENTRIES {
+                guard.entries.pop_front();
+            }
+            guard.entries.push_back(line.clone());
         }
-        guard.last_message = key;
-        guard.repeat_count = 0;
-        if guard.entries.len() == MAX_MEMORY_ENTRIES {
-            guard.entries.pop_front();
-        }
-        guard.entries.push_back(line.clone());
     }
-    append_disk(&line);
+    if let Some(line) = disk_line {
+        append_disk(&line);
+    }
 }
 
 pub fn recent() -> Vec<String> {
@@ -104,12 +143,51 @@ pub fn clear() {
         guard.entries.clear();
         guard.last_message.clear();
         guard.repeat_count = 0;
+        guard.movement_sample = None;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn samples_only_successful_movement_with_cumulative_counts() {
+        let mut log = LogState::default();
+        let start = Instant::now();
+        let first = "12:00:00.000Z [ack] movement acknowledged by native helper";
+        assert!(
+            log.disk_line(MOVEMENT_ACK, first, start)
+                .unwrap()
+                .ends_with("total=1)")
+        );
+        for n in 1..60 {
+            assert!(
+                log.disk_line(MOVEMENT_ACK, first, start + Duration::from_millis(n * 16))
+                    .is_none()
+            );
+            let progress = "12:00:00.016Z [state] Executing: Returning to camp (120u)";
+            assert_eq!(
+                log.disk_line("[state] progress", progress, start),
+                Some(progress.into())
+            );
+        }
+        let latest = "12:00:01.000Z [ack] movement acknowledged by native helper";
+        assert_eq!(
+            log.disk_line(MOVEMENT_ACK, latest, start + Duration::from_secs(1)),
+            Some(Cow::Owned(format!(
+                "{latest} (movement acknowledgements total=61)"
+            )))
+        );
+        for key in [
+            "[guard] movement skipped: stale",
+            "[ack] cast acknowledged by native helper",
+            "[disconnect] failure",
+            "[camp] arrived",
+        ] {
+            assert_eq!(log.disk_line(key, key, start), Some(key.into()));
+        }
+    }
 
     #[test]
     fn deduplicates_consecutive_identical_events_and_bounds_ring() {

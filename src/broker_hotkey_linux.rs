@@ -120,19 +120,29 @@ pub fn trigger_price(pid: i32, price: u64) -> Result<Hotkey, String> {
     )
 }
 pub fn session_focused(pid: i32) -> Result<(), String> {
-    let owners = ancestry(pid)?;
     let (c, screen) = x11rb::connect(None).map_err(err)?;
     let root = c.setup().roots[screen].root;
-    let windows = clients(&c, root, &owners)?;
-    if windows.len() != 1 {
-        return Err("Expected one selected game window".into());
-    }
-    focused(&c, windows[0], root)
+    session_focused_on(&c, root, pid)
 }
 pub(crate) fn selected_window(pid: i32) -> Result<u32, String> {
-    let owners = ancestry(pid)?;
     let (connection, screen) = x11rb::connect(None).map_err(err)?;
-    let windows = clients(&connection, connection.setup().roots[screen].root, &owners)?;
+    selected_window_on(&connection, connection.setup().roots[screen].root, pid)
+}
+pub(crate) fn session_focused_on(
+    connection: &RustConnection,
+    root: u32,
+    pid: i32,
+) -> Result<(), String> {
+    let window = selected_window_on(connection, root, pid)?;
+    focused(connection, window, root)
+}
+pub(crate) fn selected_window_on(
+    connection: &RustConnection,
+    root: u32,
+    pid: i32,
+) -> Result<u32, String> {
+    let owners = ancestry(pid)?;
+    let windows = clients(connection, root, &owners)?;
     if windows.len() != 1 {
         return Err("Expected one selected game window".into());
     }

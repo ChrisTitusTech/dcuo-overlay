@@ -23,26 +23,23 @@ pub(super) struct Backend {
     keymap: RefCell<Option<KeyboardMap>>,
     verified: std::cell::RefCell<Option<(crate::process::Identity, crate::process::Mapping)>>,
     c: RustConnection,
-    #[cfg(test)]
     root: u32,
     arm: Edge,
     stop: Edge,
 }
 impl Backend {
     pub(super) fn new() -> Result<Self, String> {
-        let (c, _screen) = x11rb::connect(None).map_err(err)?;
+        let (c, screen) = x11rb::connect(None).map_err(err)?;
         #[cfg(test)]
         c.xtest_get_version(2, 2)
             .map_err(err)?
             .reply()
             .map_err(err)?;
-        #[cfg(test)]
-        let root = c.setup().roots[_screen].root;
+        let root = c.setup().roots[screen].root;
         Ok(Self {
             keymap: RefCell::new(None),
             verified: std::cell::RefCell::new(None),
             c,
-            #[cfg(test)]
             root,
             arm: Edge::default(),
             stop: Edge::default(),
@@ -168,9 +165,9 @@ impl Backend {
             *self.verified.borrow_mut() = Some(identity);
         }
         if allow_background {
-            crate::broker_hotkey::selected_window(pid).map(|_| ())
+            crate::broker_hotkey::selected_window_on(&self.c, self.root, pid).map(|_| ())
         } else {
-            crate::broker_hotkey::session_focused(pid)
+            crate::broker_hotkey::session_focused_on(&self.c, self.root, pid)
         }
     }
     pub(super) fn supported(&self, action: &Action) -> Result<(), String> {
