@@ -2,9 +2,8 @@
 
 ## Auto Combat skill pacing (2026-12-12)
 
-- [x] Wait at least 60 seconds across all slots after a completed or uncertain
-  cast. Keep the wait across toggles and leave other command timing unchanged.
-- [ ] Verify skill spacing in a live session.
+- [x] Removed the shared 60-second skill interval after disconnects continued.
+  Keep ability cooldowns, per-rule timing and the shared command budget.
 
 ## Independent Camp (2026-12-12)
 
