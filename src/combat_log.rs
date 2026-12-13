@@ -100,11 +100,15 @@ fn append_disk(line: &str) {
 }
 
 pub fn record(category: &str, message: impl AsRef<str>) {
-    let msg = message.as_ref().replace(['\n', '\r'], " ");
+    record_into(state(), category, message.as_ref());
+}
+
+fn record_into(log: &Mutex<LogState>, category: &str, message: &str) {
+    let msg = message.replace(['\n', '\r'], " ");
     let key = format!("[{category}] {msg}");
     let line = format!("{} {key}", timestamp_utc());
     let mut disk_line = Some(Cow::Borrowed(line.as_str()));
-    if let Ok(mut guard) = state().lock() {
+    if let Ok(mut guard) = log.lock() {
         disk_line = guard.disk_line(&key, &line, Instant::now());
         if guard.last_message == key {
             guard.repeat_count = guard.repeat_count.saturating_add(1);
@@ -191,14 +195,19 @@ mod tests {
 
     #[test]
     fn deduplicates_consecutive_identical_events_and_bounds_ring() {
-        clear();
-        record("test", "alpha");
-        record("test", "alpha");
-        record("test", "beta");
-        let rows = recent();
+        let log = Mutex::new(LogState::default());
+        record_into(&log, "test", "alpha");
+        record_into(&log, "test", "alpha");
+        record_into(&log, "test", "beta");
+        let rows = log.lock().unwrap().entries.clone();
         assert_eq!(rows.len(), 2);
         assert!(rows[0].contains("[test] alpha (x2)"));
         assert!(rows[1].contains("[test] beta"));
-        clear();
+        for index in 0..MAX_MEMORY_ENTRIES {
+            record_into(&log, "test", &index.to_string());
+        }
+        let guard = log.lock().unwrap();
+        assert_eq!(guard.entries.len(), MAX_MEMORY_ENTRIES);
+        assert!(guard.entries[0].ends_with("[test] 0"));
     }
 }
