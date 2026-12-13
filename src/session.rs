@@ -200,6 +200,7 @@ pub struct Controller {
     ground_spawns_enabled: Arc<AtomicBool>,
     ground_spawns_enabled_since: Option<Instant>,
     combat_enabled: Arc<AtomicBool>,
+    combat_roster: Arc<AtomicBool>,
     combat_enabled_since: Option<Instant>,
     auto_reconnect: bool,
     recovery: Option<Recovery>,
@@ -233,11 +234,13 @@ impl Controller {
         let broker_enabled = Arc::new(AtomicBool::new(false));
         let worker_broker = broker_enabled.clone();
         let combat_enabled = Arc::new(AtomicBool::new(false));
+        let combat_roster = Arc::new(AtomicBool::new(true));
         let worker_features = WorkerFeatures {
             feats: worker_feats,
             broker: worker_broker,
             ground_spawns: worker_ground_spawns,
             combat: combat_enabled.clone(),
+            combat_roster: combat_roster.clone(),
         };
         let api_events = events.clone();
         let api_generation = generation.clone();
@@ -276,6 +279,7 @@ impl Controller {
             ground_spawns_enabled,
             ground_spawns_enabled_since: None,
             combat_enabled,
+            combat_roster,
             combat_enabled_since: None,
             auto_reconnect: false,
             recovery: None,
@@ -305,6 +309,9 @@ impl Controller {
     /// Feat scans run only while their view is visible.
     pub fn set_feats_enabled(&self, enabled: bool) {
         self.feats_enabled.store(enabled, Ordering::Release);
+    }
+    pub fn set_combat_roster_enabled(&self, enabled: bool) {
+        self.combat_roster.store(enabled, Ordering::Release);
     }
     pub fn set_combat_enabled(&mut self, enabled: bool) {
         if self.combat_enabled.swap(enabled, Ordering::AcqRel) != enabled {
@@ -1022,6 +1029,7 @@ struct WorkerFeatures {
     broker: Arc<AtomicBool>,
     ground_spawns: Arc<AtomicBool>,
     combat: Arc<AtomicBool>,
+    combat_roster: Arc<AtomicBool>,
 }
 fn worker_loop(
     commands: Receiver<Command>,
@@ -1263,6 +1271,7 @@ fn worker_loop(
                 reader.set_feats_enabled(features.feats.load(Ordering::Acquire));
                 reader.set_ground_spawns_enabled(features.ground_spawns.load(Ordering::Acquire));
                 reader.set_combat_enabled(features.combat.load(Ordering::Acquire));
+                reader.set_combat_roster_enabled(features.combat_roster.load(Ordering::Acquire));
                 reader.sample_with_progress(|sample| {
                     deliver(
                         &events,
@@ -1946,6 +1955,7 @@ mod tests {
                 ground_spawns_enabled: Arc::new(AtomicBool::new(false)),
                 ground_spawns_enabled_since: None,
                 combat_enabled: Arc::new(AtomicBool::new(false)),
+                combat_roster: Arc::new(AtomicBool::new(true)),
                 combat_enabled_since: None,
                 auto_reconnect: false,
                 recovery: None,

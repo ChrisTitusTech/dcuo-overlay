@@ -83,6 +83,10 @@ another fresh selection. Unknown target reads wait without another action. This
 target-only recovery does not clear uncertain native delivery, ability release
 or cooldown holds. Those use the separate native reconciliation below.
 
+Outside the Combat tab, with Auto Combat off, the dock reads player and
+ability status without scanning nearby NPCs. The reduced observation reports
+unavailable roster coverage and cannot authorize a cast or target selection.
+
 **Camp** starts off. Use the switch below Auto Combat to record your current
 position. The distance next to the switch is horizontal, in game units. Camp
 works with no ability rules or target. It follows the same gameplay guards

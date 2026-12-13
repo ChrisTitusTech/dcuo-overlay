@@ -638,6 +638,9 @@ impl eframe::App for Probe {
         }
         self.controller
             .set_feats_enabled(matches!(self.tab, Tab::Character));
+        self.controller.set_combat_roster_enabled(
+            self.tab == Tab::Combat || self.combat.automatic_combat_on(),
+        );
         self.controller
             .set_combat_enabled(self.combat.needs_observation());
         // One Broker reader and input lifecycle serve every companion tab.

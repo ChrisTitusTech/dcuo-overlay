@@ -13,6 +13,8 @@
 - [x] Reuse the worker X11 connection, deduplicate disabled updates and
   sample disk writes for successful movement acknowledgements. Keep physical
   input backoff, emergency Stop and fresh dispatch validation.
+- [x] Skip the NPC roster outside the Combat tab when Auto Combat is off.
+  Keep current player and dock observations without target or cast evidence.
 - [ ] Verify knockback and obstacle handling in a live session.
 
 ## Independent Camp (2026-12-12)

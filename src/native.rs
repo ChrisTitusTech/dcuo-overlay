@@ -487,6 +487,7 @@ fn next_scan_cursor(index: u32, interrupted: bool) -> usize {
 }
 pub struct Reader {
     combat_enabled: bool,
+    combat_roster: bool,
     combat_sequence: u64,
     combat_relationship_scan: crate::combat_scan::Scheduler,
     combat_relationship_checks: (usize, usize),
@@ -677,6 +678,7 @@ impl Reader {
         let candidate_pid = candidate.identity.pid;
         let mut reader = Self {
             combat_enabled: false,
+            combat_roster: true,
             combat_sequence: 0,
             combat_relationship_scan: crate::combat_scan::Scheduler::default(),
             combat_relationship_checks: (0, 0),
@@ -1845,6 +1847,13 @@ impl Reader {
             self.feats_attempt = None;
         }
     }
+    pub fn set_combat_roster_enabled(&mut self, enabled: bool) {
+        if self.combat_roster != enabled {
+            self.combat_relationship_scan = crate::combat_scan::Scheduler::default();
+            self.combat_relationship_checks = (0, 0);
+            self.combat_roster = enabled;
+        }
+    }
     pub fn set_combat_enabled(&mut self, enabled: bool) {
         if self.combat_enabled != enabled {
             self.combat_relationship_scan = crate::combat_scan::Scheduler::default();
@@ -2156,7 +2165,10 @@ impl Reader {
         self.combat_character_schema(owner.classes[3])?;
         let owner_id = u64_at(&self.read(add(pawn, 0x68)?, 8)?, 0)?;
         let local_client = self.ptr(add(pawn, 0x5c)?)?;
-        let target = self.combat_target(owner).ok();
+        let target = self
+            .combat_roster
+            .then(|| self.combat_target(owner).ok())
+            .flatten();
         let ability_result = self.combat_bindings(owner).and_then(|bindings| {
             crate::combat_abilities::capture(
                 self.candidate.mapping.start,
@@ -2172,7 +2184,7 @@ impl Reader {
                 let cinematic =
                     u32_at(&self.read(add(owner.objects[2].0, 0x4c0)?, 4)?, 0)? & 0x20000 != 0;
                 let gameplay = !facts.chat_open && facts.ui_mode == 0 && !cinematic;
-                if bindings {
+                if bindings && self.combat_roster {
                     action_facts = Some((
                         facts.input_window && facts.combo_idle,
                         facts.abilities.clone(),
@@ -2231,16 +2243,28 @@ impl Reader {
                 None,
             ),
         };
-        let mut captured = crate::combat_memory::capture(
-            crate::combat_memory::Context {
-                world,
-                player: pawn,
-                objects,
-                object_count: count,
-            },
-            |address, len| self.read(address, len),
-            |class| self.combat_character_schema(class),
-        )?;
+        // The dock needs player and ability facts. Only combat or its roster
+        // view needs the pawn-list walk and relationship checks. No target
+        // state or dispatch evidence may be inferred from a skipped scan.
+        let mut captured = if self.combat_roster {
+            crate::combat_memory::capture(
+                crate::combat_memory::Context {
+                    world,
+                    player: pawn,
+                    objects,
+                    object_count: count,
+                },
+                |address, len| self.read(address, len),
+                |class| self.combat_character_schema(class),
+            )?
+        } else {
+            crate::combat_memory::Capture {
+                records: Vec::new(),
+                visited: 0,
+                complete: false,
+                truncated: false,
+            }
+        };
         let changed = object_table_capture_change(&table, &self.read(self.rva(OBJECTS_RVA)?, 16)?)?;
         if u64_at(&self.read(add(pawn, 0x68)?, 8)?, 0)? != owner_id {
             return Err("Combat player entity changed".into());
@@ -2498,6 +2522,9 @@ impl Reader {
             .unwrap_or(false)
         });
         let final_target = (|| -> Result<CombatTarget, String> {
+            if !self.combat_roster {
+                return Err("Roster disabled".into());
+            }
             let final_table = self.read(self.rva(OBJECTS_RVA)?, 16)?;
             if object_table_capture_change(&table, &final_table)? {
                 return Err("Current-target object table changed during capture".into());
@@ -2574,7 +2601,9 @@ impl Reader {
                 actions,
             },
             entities,
-            coverage: if captured.complete {
+            coverage: if !self.combat_roster {
+                Coverage::Unavailable
+            } else if captured.complete {
                 Coverage::Complete
             } else if captured.truncated {
                 Coverage::Truncated
@@ -2773,6 +2802,10 @@ impl Reader {
             let result = self.combat_snapshot(&before, position, values, observed_at);
             self.collectible_deadline.set(None);
             match result {
+                Ok(snapshot) if !self.combat_roster => (
+                    Some(Arc::new(snapshot)),
+                    "Player only; nearby NPCs not scanned".into(),
+                ),
                 Ok(snapshot) => {
                     let count = snapshot
                         .entities
@@ -3737,6 +3770,7 @@ mod tests {
             .remove(0);
         let mut reader = Reader {
             combat_enabled: false,
+            combat_roster: true,
             combat_sequence: 0,
             combat_relationship_scan: crate::combat_scan::Scheduler::default(),
             combat_relationship_checks: (0, 0),

@@ -206,7 +206,7 @@ impl CombatView {
         };
         Ok(())
     }
-    fn automatic_combat_on(&self) -> bool {
+    pub(crate) fn automatic_combat_on(&self) -> bool {
         self.requested_on
     }
     pub fn replace_config(&mut self, config: Config) {
