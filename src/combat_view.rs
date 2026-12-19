@@ -40,6 +40,7 @@ pub struct CombatView {
     recovery_capture_after: Option<Instant>,
     recovery_sequence: Option<(Binding, u64)>,
     last_runtime_update: Option<RuntimeUpdateKey>,
+    patrol_points: [Option<crate::combat_input::CampAnchor>; 2],
 }
 impl CombatView {
     pub fn new(mut config: Config, runtime_enabled: bool) -> Self {
@@ -86,6 +87,7 @@ impl CombatView {
             recovery_capture_after: None,
             recovery_sequence: None,
             last_runtime_update: None,
+            patrol_points: [None, None],
         }
     }
     pub fn new_experimental(config: Config, runtime_enabled: bool) -> Self {
@@ -263,6 +265,7 @@ impl CombatView {
     pub fn stop(&mut self) {
         if let Some(runtime) = &self.runtime {
             runtime.set_camp(None);
+            runtime.set_patrol(None);
         }
         self.stop_execution();
     }
@@ -390,6 +393,21 @@ impl CombatView {
             && snapshot.is_some_and(|s| anchor.binding != s.binding)
         {
             self.change_camp(None);
+        }
+        if let Some(s) = snapshot {
+            if self
+                .patrol_points
+                .iter()
+                .flatten()
+                .any(|p| p.binding != s.binding)
+            {
+                self.patrol_points = [None, None];
+            }
+            if let Some(route) = self.runtime.as_ref().and_then(Runtime::patrol)
+                && route.binding != s.binding
+            {
+                self.change_patrol(None);
+            }
         }
         if self.input_requested()
             && self.request_generation != crate::combat_input::cancellation_generation()
@@ -668,6 +686,7 @@ impl CombatView {
             });
 
             self.camp_toggle(ui, snapshot);
+            self.patrol_controls(ui, snapshot);
             let (state_fg, state_bg) = match self.status.state {
                 State::Armed | State::Executing => (p.green, p.green_bg),
                 State::Blocked => (p.amber, p.amber_bg),
@@ -738,6 +757,134 @@ impl CombatView {
             self.suspend_execution();
             self.last_runtime_update = None;
         }
+    }
+
+    fn change_patrol(&mut self, route: Option<crate::combat_input::PatrolRoute>) {
+        if route.is_some() && !self.input_requested() {
+            self.enable_anti_away();
+        }
+        if let Some(runtime) = &self.runtime {
+            runtime.set_patrol(route);
+        }
+        if self.noncombat_requested {
+            // Switch between restricted helpers on a fresh capture. Combat
+            // already supports movement and must finish pending confirmations.
+            self.suspend_execution();
+            self.last_runtime_update = None;
+        }
+    }
+
+    fn set_patrol_point(&mut self, index: usize, point: Option<crate::combat_input::CampAnchor>) {
+        if index >= 2 {
+            return;
+        }
+        self.patrol_points[index] = point;
+        if self.runtime.as_ref().and_then(Runtime::patrol).is_some() {
+            self.change_patrol(None);
+        }
+    }
+
+    fn clear_patrol(&mut self) {
+        self.patrol_points = [None, None];
+        if self.runtime.as_ref().and_then(Runtime::patrol).is_some() {
+            self.change_patrol(None);
+        }
+    }
+
+    fn patrol_controls(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
+        let p = crate::theme::Palette::of(ui);
+        let active_route = self.runtime.as_ref().and_then(Runtime::patrol);
+        let target_idx = self
+            .runtime
+            .as_ref()
+            .map_or(0, Runtime::patrol_target)
+            .min(1);
+        let position = snapshot
+            .filter(|_| self.runtime_enabled && !self.inhibited)
+            .and_then(|s| {
+                crate::combat_input::CampAnchor::capture(&self.config, s, Instant::now())
+            });
+        let candidate_route = match (&self.patrol_points[0], &self.patrol_points[1]) {
+            (Some(a), Some(b)) => {
+                crate::combat_input::PatrolRoute::new([a.clone(), b.clone()], position.as_ref())
+            }
+            _ => None,
+        };
+        let mut enabled = active_route.is_some();
+        let can_toggle = enabled || candidate_route.is_some();
+        let status = if let Some(ref route) = active_route {
+            let label = crate::combat_input::PatrolRoute::label(target_idx);
+            let dist = position
+                .as_ref()
+                .filter(|cur| cur.binding == route.binding)
+                .map(|cur| format!(" {:.0}u", route.points[target_idx].distance_to(cur)))
+                .unwrap_or_default();
+            format!("-> {label}{dist}")
+        } else if let Some(ref route) = candidate_route {
+            format!("{:.0}u", route.distance())
+        } else if self.patrol_points[0].is_some() && self.patrol_points[1].is_some() {
+            "Range!".into()
+        } else if self.patrol_points[0].is_some() {
+            "Need B".into()
+        } else if self.patrol_points[1].is_some() {
+            "Need A".into()
+        } else {
+            String::new()
+        };
+        ui.horizontal(|ui| {
+            crate::theme::section_title(ui, "Patrol");
+            ui.small(status);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let toggle = crate::theme::toggle_switch(ui, &mut enabled, can_toggle)
+                    .on_hover_text("Walk back and forth between points A and B (turns Camp off). Turn off to pause; Stop cancels.")
+                    .on_disabled_hover_text("Set both points A and B in the same area (within 2500u horizontal, 400u vertical).");
+                if toggle.changed() {
+                    self.change_patrol(if enabled { candidate_route } else { None });
+                }
+            });
+        });
+        ui.horizontal_wrapped(|ui| {
+            for (index, label) in [(0usize, "A"), (1usize, "B")] {
+                let is_set = self.patrol_points[index].is_some();
+                let caption = if is_set {
+                    format!("Set {label} *")
+                } else {
+                    format!("Set {label}")
+                };
+                let mut button = egui::Button::new(egui::RichText::new(caption).size(10.5));
+                if is_set {
+                    button = button.stroke(egui::Stroke::new(1.0, p.accent));
+                }
+                let hover = match (&self.patrol_points[index], &position) {
+                    (Some(pt), Some(cur)) if pt.binding == cur.binding => {
+                        format!(
+                            "Point {label} set ({:.0}u away). Click to replace.",
+                            pt.distance_to(cur)
+                        )
+                    }
+                    (Some(_), _) => format!("Point {label} set. Click to replace."),
+                    (None, Some(_)) => {
+                        format!("Save your current position as patrol point {label}.")
+                    }
+                    (None, None) => "Waiting for a fresh player position.".into(),
+                };
+                if ui
+                    .add_enabled(position.is_some(), button)
+                    .on_hover_text(hover)
+                    .clicked()
+                {
+                    self.set_patrol_point(index, position.clone());
+                }
+            }
+            if self.patrol_points.iter().any(Option::is_some)
+                && ui
+                    .add(egui::Button::new(egui::RichText::new("Clear").size(10.5)))
+                    .on_hover_text("Clear patrol points A and B and stop Patrol.")
+                    .clicked()
+            {
+                self.clear_patrol();
+            }
+        });
     }
 
     fn camp_toggle(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
@@ -835,8 +982,12 @@ impl CombatView {
                     }
                 });
                 self.camp_toggle(ui, snapshot);
+                self.patrol_controls(ui, snapshot);
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Stop combat, Camp and anti-away").clicked() {
+                    if ui
+                        .button("Stop combat, Camp, Patrol and anti-away")
+                        .clicked()
+                    {
                         self.stop();
                         start_requested = false;
                     }
@@ -2065,6 +2216,143 @@ mod tests {
         poll_inert(&mut view, &ctx, Some(&camp_observation()), false);
         assert!(view.runtime.as_ref().unwrap().camp().is_none());
         assert!(!view.input_requested());
+    }
+
+    #[test]
+    fn dock_patrol_sets_points_toggles_excludes_camp_and_clears_on_stop_or_binding_change() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let ctx = egui::Context::default();
+        let mut view = inert_experiment(Config::default());
+        view.enable_anti_away();
+        let snap_at = |x: f64, seq: u64| {
+            let mut s = camp_observation();
+            s.sequence = seq;
+            s.player.position.as_mut().unwrap().value.xyz = [x, 0., 0.];
+            s
+        };
+        let render = |view: &mut CombatView, snap: &Snapshot, events: Vec<egui::Event>| {
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(168., 600.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| view.dock_ui(ui, Some(snap)),
+            );
+            output.textures_delta.clear();
+            output
+        };
+        let click_at = |view: &mut CombatView, snap: &Snapshot, pos: egui::Pos2| {
+            for pressed in [true, false] {
+                let _ = render(
+                    view,
+                    snap,
+                    vec![
+                        egui::Event::PointerMoved(pos),
+                        egui::Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: egui::Modifiers::default(),
+                        },
+                    ],
+                );
+            }
+        };
+        let text_center = |out: &egui::FullOutput, label: &str| {
+            out.shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => {
+                        Some(text.pos + text.galley.size() / 2.)
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let s_a = snap_at(0., 1);
+        let out = render(&mut view, &s_a, vec![]);
+        let patrol_y = text_center(&out, "PATROL").y;
+        assert!(patrol_y > text_center(&out, "CAMP").y);
+        let toggle_pos = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if (rect.rect.center().y - patrol_y).abs() < 4. && rect.rect.width() == 30. =>
+                {
+                    Some(rect.rect.center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        // Clicking toggle before setting both points does nothing.
+        click_at(&mut view, &s_a, toggle_pos);
+        assert!(view.runtime.as_ref().unwrap().patrol().is_none());
+
+        // Set A at x=0, then Set B at x=300.
+        let set_a_pos = text_center(&out, "Set A");
+        click_at(&mut view, &s_a, set_a_pos);
+        assert!(view.patrol_points[0].is_some() && view.patrol_points[1].is_none());
+        let s_b = snap_at(300., 2);
+        let out = render(&mut view, &s_b, vec![]);
+        let set_b_pos = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Text(text)
+                    if text.galley.text() == "Set B" && text.pos.y > patrol_y + 10. =>
+                {
+                    Some(text.pos + text.galley.size() / 2.)
+                }
+                _ => None,
+            })
+            .unwrap();
+        click_at(&mut view, &s_b, set_b_pos);
+        assert!(view.patrol_points[0].is_some() && view.patrol_points[1].is_some());
+
+        // Enable Camp first, then toggle Patrol ON -> Patrol replaces Camp.
+        let camp_anchor =
+            crate::combat_input::CampAnchor::capture(&view.config, &s_b, Instant::now()).unwrap();
+        view.change_camp(Some(camp_anchor));
+        assert!(view.runtime.as_ref().unwrap().camp().is_some());
+        let out = render(&mut view, &s_b, vec![]);
+        let patrol_y = text_center(&out, "PATROL").y;
+        let toggle_pos = out
+            .shapes
+            .iter()
+            .find_map(|shape| match &shape.shape {
+                egui::Shape::Rect(rect)
+                    if (rect.rect.center().y - patrol_y).abs() < 4. && rect.rect.width() == 30. =>
+                {
+                    Some(rect.rect.center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        click_at(&mut view, &s_b, toggle_pos);
+        let route = view.runtime.as_ref().unwrap().patrol().unwrap();
+        assert!(view.runtime.as_ref().unwrap().camp().is_none());
+        assert_eq!(route.start_index, 0);
+
+        // Stop disables Patrol (but keeps points for quick resume).
+        crate::combat_input::emergency_stop();
+        poll_inert(&mut view, &ctx, Some(&s_b), false);
+        assert!(view.runtime.as_ref().unwrap().patrol().is_none());
+        assert!(view.patrol_points.iter().all(Option::is_some));
+
+        // Re-enable and verify binding change clears both active Patrol and saved points.
+        view.enable_anti_away();
+        click_at(&mut view, &s_b, toggle_pos);
+        assert!(view.runtime.as_ref().unwrap().patrol().is_some());
+        let mut other = snap_at(300., 3);
+        other.binding.process_start += 1;
+        poll_inert(&mut view, &ctx, Some(&other), false);
+        assert!(view.runtime.as_ref().unwrap().patrol().is_none());
+        assert!(view.patrol_points.iter().all(Option::is_none));
     }
 
     #[test]

@@ -169,6 +169,44 @@ enum CampDecision {
     Arrived(f64),
 }
 
+/// A two-point patrol belongs to one selected process, character and world.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PatrolRoute {
+    pub(crate) binding: Binding,
+    pub(crate) points: [CampAnchor; 2],
+    /// Waypoint index initially targeted (0 = A, 1 = B).
+    pub(crate) start_index: usize,
+}
+impl PatrolRoute {
+    pub(crate) fn new(points: [CampAnchor; 2], current: Option<&CampAnchor>) -> Option<Self> {
+        let [a, b] = &points;
+        if a.binding != b.binding {
+            return None;
+        }
+        let dist = a.horizontal_distance(b.xyz);
+        let dz = (a.xyz[2] - b.xyz[2]).abs();
+        if !dist.is_finite() || !dz.is_finite() || dist > 2500.0 || dz > 400.0 {
+            return None;
+        }
+        // Start toward whichever waypoint is farther from the player.
+        let start_index = match current.filter(|c| c.binding == a.binding) {
+            Some(c) if c.distance_to(a) <= c.distance_to(b) => 1,
+            _ => 0,
+        };
+        Some(Self {
+            binding: a.binding.clone(),
+            points,
+            start_index,
+        })
+    }
+    pub(crate) fn distance(&self) -> f64 {
+        self.points[0].distance_to(&self.points[1])
+    }
+    pub(crate) fn label(index: usize) -> &'static str {
+        if index == 0 { "A" } else { "B" }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum InputMode {
     Activity,
@@ -188,6 +226,8 @@ struct Mailbox {
     authorization: Option<(Config, Option<Binding>, InputMode)>,
     latest: Option<Update>,
     camp: Option<Arc<CampAnchor>>,
+    patrol: Option<Arc<PatrolRoute>>,
+    patrol_target: usize,
     stop: bool,
     pause: bool,
     fault: Option<Status>,
@@ -261,7 +301,32 @@ impl Runtime {
     }
     pub(crate) fn set_camp(&self, camp: Option<CampAnchor>) {
         if let Ok(mut m) = self.shared.mailbox.lock() {
+            if camp.is_some() {
+                m.patrol = None;
+            }
             m.camp = camp.map(Arc::new);
+        }
+        self.shared.wake.notify_one();
+    }
+    pub(crate) fn patrol(&self) -> Option<Arc<PatrolRoute>> {
+        self.shared.mailbox.lock().ok()?.patrol.clone()
+    }
+    pub(crate) fn patrol_target(&self) -> usize {
+        self.shared
+            .mailbox
+            .lock()
+            .map(|m| m.patrol_target)
+            .unwrap_or(0)
+    }
+    pub(crate) fn set_patrol(&self, patrol: Option<PatrolRoute>) {
+        if let Ok(mut m) = self.shared.mailbox.lock() {
+            if let Some(route) = patrol {
+                m.camp = None;
+                m.patrol_target = route.start_index;
+                m.patrol = Some(Arc::new(route));
+            } else {
+                m.patrol = None;
+            }
         }
         self.shared.wake.notify_one();
     }
@@ -343,7 +408,7 @@ impl Runtime {
         if let Ok(mut m) = self.shared.mailbox.lock() {
             let mode = if !without_combat {
                 InputMode::Combat
-            } else if m.camp.is_some() {
+            } else if m.camp.is_some() || m.patrol.is_some() {
                 InputMode::Camp
             } else {
                 InputMode::Activity
@@ -1072,6 +1137,8 @@ fn run(shared: Arc<Shared>) {
     let mut idle_camp_capture = None;
     let mut budget = crate::command_budget::CommandBudget::default();
     let mut tracked_camp: Option<Arc<CampAnchor>> = None;
+    let mut tracked_patrol: Option<Arc<PatrolRoute>> = None;
+    let mut patrol_index: usize = 0;
     let mut next_activity: Option<Instant> = None;
     let mut preflight_after: Option<Instant> = None;
     let mut preflight_sequence: Option<u64> = None;
@@ -1719,44 +1786,109 @@ fn run(shared: Arc<Shared>) {
                         return Ok(());
                     }
                     if u.mode == InputMode::Activity { return Ok(()); }
-                    let anchor = shared.mailbox.lock().map_err(|_| "Input mailbox fault")?.camp.clone();
-                    if let Some(anchor) = anchor {
-                        if tracked_camp.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &anchor)) {
-                            camp_return = CampReturn::default();
-                            tracked_camp = Some(anchor.clone());
-                        }
+                    let (camp_anchor, patrol_route) = {
+                        let m = shared.mailbox.lock().map_err(|_| "Input mailbox fault")?;
+                        (m.camp.clone(), m.patrol.clone())
+                    };
+                    let move_target: Option<(&CampAnchor, Option<Arc<PatrolRoute>>)> =
+                        if let Some(ref route) = patrol_route {
+                            if tracked_patrol
+                                .as_ref()
+                                .is_none_or(|old| !Arc::ptr_eq(old, route))
+                            {
+                                camp_return = CampReturn::default();
+                                patrol_index = route.start_index.min(1);
+                                tracked_patrol = Some(route.clone());
+                            }
+                            tracked_camp = None;
+                            Some((&route.points[patrol_index], Some(route.clone())))
+                        } else if let Some(ref anchor) = camp_anchor {
+                            if tracked_camp
+                                .as_ref()
+                                .is_none_or(|old| !Arc::ptr_eq(old, anchor))
+                            {
+                                camp_return = CampReturn::default();
+                                tracked_camp = Some(anchor.clone());
+                            }
+                            tracked_patrol = None;
+                            Some((anchor, None))
+                        } else {
+                            tracked_camp = None;
+                            tracked_patrol = None;
+                            None
+                        };
+                    if let Some((anchor, active_patrol)) = move_target {
+                        let is_patrol = active_patrol.is_some();
+                        let label = PatrolRoute::label(patrol_index);
                         let now = Instant::now();
                         let decision = if anchor.binding != s.binding {
                             CampDecision::Clear
                         } else if let Some(pos) = observed(&s.player.position, &u.config, s, now) {
-                            anchor.decision(pos, camp_return.active())
+                            anchor.decision(pos, is_patrol || camp_return.active())
                         } else {
                             CampDecision::Wait
                         };
                         match decision {
                             CampDecision::Clear => {
-                                if let Ok(mut m) = shared.mailbox.lock()
-                                    && m.camp.as_ref().is_some_and(|active| Arc::ptr_eq(active, &anchor)) {
-                                    m.camp = None;
+                                if let Ok(mut m) = shared.mailbox.lock() {
+                                    if let Some(ref route) = active_patrol {
+                                        if m.patrol
+                                            .as_ref()
+                                            .is_some_and(|active| Arc::ptr_eq(active, route))
+                                        {
+                                            m.patrol = None;
+                                        }
+                                    } else if let Some(ref camp) = camp_anchor
+                                        && m.camp
+                                            .as_ref()
+                                            .is_some_and(|active| Arc::ptr_eq(active, camp))
+                                    {
+                                        m.camp = None;
+                                    }
                                 }
-                                crate::combat_log::record("camp", "Cleared after binding change or excessive distance");
-                                if u.mode == InputMode::Camp {
-                                    return Err("Camp cleared; returning to anti-away".into());
+                                if is_patrol {
+                                    crate::combat_log::record("patrol", "Cleared after binding change or excessive distance");
+                                    if u.mode == InputMode::Camp {
+                                        return Err("Patrol cleared; returning to anti-away".into());
+                                    }
+                                } else {
+                                    crate::combat_log::record("camp", "Cleared after binding change or excessive distance");
+                                    if u.mode == InputMode::Camp {
+                                        return Err("Camp cleared; returning to anti-away".into());
+                                    }
                                 }
                             }
                             CampDecision::Arrived(drift) => {
                                 camp_return = CampReturn::default();
-                                crate::combat_log::record("camp", format!("arrived ({drift:.0}u)"));
-                                publish(&shared, State::Armed, format!("Returned to camp ({drift:.0}u)"));
+                                if is_patrol {
+                                    let next_index = 1 - patrol_index;
+                                    let next_label = PatrolRoute::label(next_index);
+                                    patrol_index = next_index;
+                                    if let Ok(mut m) = shared.mailbox.lock() {
+                                        m.patrol_target = next_index;
+                                    }
+                                    crate::combat_log::record("patrol", format!("reached {label} ({drift:.0}u); heading to {next_label}"));
+                                    publish(&shared, State::Armed, format!("Patrol reached {label} ({drift:.0}u); heading to {next_label}"));
+                                } else {
+                                    crate::combat_log::record("camp", format!("arrived ({drift:.0}u)"));
+                                    publish(&shared, State::Armed, format!("Returned to camp ({drift:.0}u)"));
+                                }
                             }
                             CampDecision::Move(drift) if shared.experimental => {
                                 if !camp_return.active() {
-                                    crate::combat_log::record("camp", format!("returning from {drift:.0}u"));
+                                    if is_patrol {
+                                        crate::combat_log::record("patrol", format!("moving to {label} from {drift:.0}u"));
+                                    } else {
+                                        crate::combat_log::record("camp", format!("returning from {drift:.0}u"));
+                                    }
                                 }
-                                let pos = s.player.position.as_ref().ok_or("Camp position missing")?;
+                                let pos = s.player.position.as_ref().ok_or("Movement position missing")?;
                                 let offset = [anchor.xyz[0] - pos.value.xyz[0], anchor.xyz[1] - pos.value.xyz[1]];
                                 if camp_return.heading.observe(s.capture_start, offset) {
-                                    crate::combat_log::record("camp", "Adjusted movement heading after consistent displacement");
+                                    crate::combat_log::record(
+                                        if is_patrol { "patrol" } else { "camp" },
+                                        "Adjusted movement heading after consistent displacement",
+                                    );
                                 }
                                 match camp_return.observe(s.capture_start, drift, now) {
                                     Step::Move => {}
@@ -1765,15 +1897,39 @@ fn run(shared: Arc<Shared>) {
                                         return Ok(());
                                     }
                                     Step::Receding => {
-                                        publish(&shared, State::Armed, "Camp paused while distance increases");
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            if is_patrol {
+                                                "Patrol paused while distance increases"
+                                            } else {
+                                                "Camp paused while distance increases"
+                                            },
+                                        );
                                         return Ok(());
                                     }
                                     Step::Stalled => {
-                                        publish(&shared, State::Armed, "Camp blocked; retrying after a fresh position");
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            if is_patrol {
+                                                "Patrol blocked; retrying after a fresh position"
+                                            } else {
+                                                "Camp blocked; retrying after a fresh position"
+                                            },
+                                        );
                                         return Ok(());
                                     }
                                     Step::Hold => {
-                                        publish(&shared, State::Armed, "Camp paused until closer to anchor or reset");
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            if is_patrol {
+                                                "Patrol paused until closer to waypoint or reset"
+                                            } else {
+                                                "Camp paused until closer to anchor or reset"
+                                            },
+                                        );
                                         return Ok(());
                                     }
                                 }
@@ -1796,6 +1952,8 @@ fn run(shared: Arc<Shared>) {
                                 let client = native.as_mut().ok_or("Native movement bridge unavailable")?;
                                 dispatch_started = true;
                                 camp_return.submitted();
+                                let cancel_camp = camp_anchor.clone();
+                                let cancel_patrol = active_patrol.clone();
                                 let outcome = client.move_step(
                                     &s.binding, anchor.xyz.map(|v| v as f32), CampAnchor::ARRIVAL_RADIUS as f32, camp_return.heading.bias, move_deadline,
                                     || {
@@ -1803,13 +1961,22 @@ fn run(shared: Arc<Shared>) {
                                             emergency_stop();
                                             shared.stop.store(true, Ordering::Release);
                                         }
+                                        let still_active = shared.mailbox.lock().is_ok_and(|m| {
+                                            if let Some(ref route) = cancel_patrol {
+                                                m.patrol.as_ref().is_some_and(|p| Arc::ptr_eq(p, route))
+                                            } else if let Some(ref camp) = cancel_camp {
+                                                m.camp.as_ref().is_some_and(|a| Arc::ptr_eq(a, camp))
+                                            } else {
+                                                false
+                                            }
+                                        });
                                         shared.stop.load(Ordering::Acquire)
                                             || Instant::now() >= move_deadline
                                             || l.cancelled()
                                             || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
                                             || arm_generation != cancellation_generation()
                                             || shared.authorization_epoch.load(Ordering::Acquire) != epoch
-                                            || !shared.mailbox.lock().is_ok_and(|m| m.camp.as_ref().is_some_and(|a| Arc::ptr_eq(a, &anchor)))
+                                            || !still_active
                                             || backend.validate(&s.binding, shared.experimental).is_err()
                                     },
                                 )?;
@@ -1820,10 +1987,22 @@ fn run(shared: Arc<Shared>) {
                                     if client.needs_reconnect() {
                                         return Err(format!("Native movement bridge needs reconnect: {reason}"));
                                     }
-                                    publish(&shared, State::Armed, format!("Camp return paused: {reason}"));
+                                    publish(
+                                        &shared,
+                                        State::Armed,
+                                        format!(
+                                            "{} paused: {reason}",
+                                            if is_patrol { "Patrol" } else { "Camp return" }
+                                        ),
+                                    );
                                 } else {
                                     camp_return.heading.acknowledge(Instant::now(), offset);
-                                    publish(&shared, State::Executing, format!("Returning to camp ({drift:.0}u)"));
+                                    let message = if is_patrol {
+                                        format!("Patrolling to {label} ({drift:.0}u)")
+                                    } else {
+                                        format!("Returning to camp ({drift:.0}u)")
+                                    };
+                                    publish(&shared, State::Executing, message);
                                 }
                                 return Ok(());
                             }
@@ -2587,6 +2766,66 @@ mod tests {
             );
             assert!(context_valid(&update, now).is_ok());
         }
+    }
+
+    #[test]
+    fn patrol_route_validates_bounds_selects_farther_point_and_excludes_camp() {
+        let runtime = Runtime::experimental_without_worker();
+        let now = Instant::now();
+        let config = Config::ability_test();
+        let snap_at = |x: f64, y: f64, z: f64, world: u64| {
+            let mut s = arm_fixture(now).snapshot.unwrap();
+            s.binding.world = world;
+            s.player.position = Some(crate::combat::Field {
+                value: crate::combat::Position {
+                    world,
+                    frame: 1,
+                    xyz: [x, y, z],
+                },
+                observed_at: now,
+            });
+            s
+        };
+        let sa = snap_at(0., 0., 0., 1);
+        let sb = snap_at(300., 0., 0., 1);
+        let a = CampAnchor::capture(&config, &sa, now).unwrap();
+        let b = CampAnchor::capture(&config, &sb, now).unwrap();
+        let far_h = CampAnchor::capture(&config, &snap_at(2501., 0., 0., 1), now).unwrap();
+        let far_z = CampAnchor::capture(&config, &snap_at(100., 0., 401., 1), now).unwrap();
+        let other_world = CampAnchor::capture(&config, &snap_at(100., 0., 0., 2), now).unwrap();
+        assert!(PatrolRoute::new([a.clone(), far_h], None).is_none());
+        assert!(PatrolRoute::new([a.clone(), far_z], None).is_none());
+        assert!(PatrolRoute::new([a.clone(), other_world], None).is_none());
+        // Standing at A starts toward B; standing at B starts toward A.
+        assert_eq!(
+            PatrolRoute::new([a.clone(), b.clone()], Some(&a))
+                .unwrap()
+                .start_index,
+            1
+        );
+        let route = PatrolRoute::new([a.clone(), b.clone()], Some(&b)).unwrap();
+        assert_eq!(route.start_index, 0);
+        assert!((route.distance() - 300.).abs() < 1e-6);
+
+        // Camp and Patrol are mutually exclusive; Patrol reuses restricted InputMode::Camp.
+        runtime.set_camp(Some(a.clone()));
+        assert!(runtime.camp().is_some() && runtime.patrol().is_none());
+        runtime.set_patrol(Some(route));
+        assert!(runtime.camp().is_none() && runtime.patrol().is_some());
+        assert_eq!(runtime.patrol_target(), 0);
+        assert!(runtime.activity_update(config.clone(), Some(sb.clone()), None));
+        let mode = runtime
+            .shared
+            .mailbox
+            .lock()
+            .unwrap()
+            .latest
+            .take()
+            .unwrap()
+            .mode;
+        assert_eq!(mode, InputMode::Camp);
+        runtime.set_camp(Some(a));
+        assert!(runtime.camp().is_some() && runtime.patrol().is_none());
     }
 
     #[test]

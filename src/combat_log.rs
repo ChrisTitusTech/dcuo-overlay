@@ -14,6 +14,7 @@ const MAX_FILE_BYTES: u64 = 512 * 1024;
 const MOVEMENT_ACK: &str = "[ack] movement acknowledged by native helper";
 const MOVEMENT_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
 const CAMP_RETURN_PREFIX: &str = "[state] Executing: Returning to camp (";
+const PATROL_PREFIX: &str = "[state] Executing: Patrolling to ";
 
 #[derive(Default)]
 struct LogState {
@@ -30,7 +31,7 @@ impl LogState {
     // progress lines on disk. Counts are cumulative, so intervening events never
     // require delayed writes with older timestamps.
     fn disk_line<'a>(&mut self, key: &str, line: &'a str, now: Instant) -> Option<Cow<'a, str>> {
-        if key.starts_with(CAMP_RETURN_PREFIX) {
+        if key.starts_with(CAMP_RETURN_PREFIX) || key.starts_with(PATROL_PREFIX) {
             if let Some(last) = self.camp_return_sample
                 && now.saturating_duration_since(last) < MOVEMENT_SAMPLE_INTERVAL
             {
@@ -203,6 +204,21 @@ mod tests {
                 start + Duration::from_millis(1016)
             ),
             Some(camp_later.into())
+        );
+        let patrol_key = "[state] Executing: Patrolling to B (150u)";
+        let patrol_line = "12:00:01.032Z [state] Executing: Patrolling to B (150u)";
+        assert_eq!(
+            log.disk_line(patrol_key, patrol_line, start + Duration::from_millis(1032)),
+            None
+        );
+        let patrol_later = "12:00:02.016Z [state] Executing: Patrolling to B (90u)";
+        assert_eq!(
+            log.disk_line(
+                "[state] Executing: Patrolling to B (90u)",
+                patrol_later,
+                start + Duration::from_millis(2016)
+            ),
+            Some(patrol_later.into())
         );
         let latest = "12:00:01.000Z [ack] movement acknowledged by native helper";
         assert_eq!(
