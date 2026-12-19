@@ -140,7 +140,12 @@ fn binding<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
         if name != "MouseX" {
             continue;
         }
-        if found.is_some() || word(&row, 0) != 16048 || word(&row, 4) != 0 || word(&row, 24) != 0 {
+        // Reflected KeyBind defines only bits 0..=5 (0x3f); upper bits can carry uninitialized heap data.
+        if found.is_some()
+            || word(&row, 0) != 16048
+            || word(&row, 4) != 0
+            || word(&row, 24) & 0x3f != 0
+        {
             return Err("Native activity MouseX binding ambiguous or unsupported".into());
         }
         let expected: Vec<u8> = "Count bXAxis | Axis aMouseX"
@@ -479,6 +484,9 @@ mod tests {
         assert_eq!(addresses.axis(), BASE + AXIS);
         assert_eq!(addresses.key(), 16048);
         assert_eq!(addresses.controller_id(), 0);
+        f.u32(0x47000018, 0x7f80_0080);
+        assert!(prepare(BASE, &c, |a, s| f.read(a, s)).is_ok());
+        f.u32(0x47000018, 0);
         f.u32(BASE + ELAPSED, 10f32.to_bits());
         plan.reread_validate(|a, s| f.read(a, s)).unwrap();
         f.u64(f.input + 0x3c, 0x10000000);
@@ -489,7 +497,7 @@ mod tests {
         for case in 0..20 {
             let (mut f, mut c) = Fixture::new();
             match case {
-                0 => f.u32(0x47000018, 1),
+                0 => f.u32(0x47000018, 0x7f80_0081),
                 1 => f.u32(0x47000004, 1),
                 2 => f.put(0x48000000, b"X"),
                 3 => f.u64(f.input + 0x3c, 0x10000000),

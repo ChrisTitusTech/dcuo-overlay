@@ -1984,7 +1984,14 @@ impl Reader {
             }
             self.field(definition, "Name", "NameProperty", 0, 8)?;
             self.field(definition, "Command", "StrProperty", 8, 16)?;
-            for (name, mask) in [("Control", 1), ("Shift", 2), ("Alt", 4)] {
+            for (name, mask) in [
+                ("Control", 1),
+                ("Shift", 2),
+                ("Alt", 4),
+                ("bIgnoreCtrl", 8),
+                ("bIgnoreShift", 16),
+                ("bIgnoreAlt", 32),
+            ] {
                 let field = self.field(definition, name, "BoolProperty", 0x18, 4)?;
                 if u32_at(&self.read(add(field, 0xcc)?, 4)?, 0)? != mask {
                     return Err("Unsupported binding modifier layout".into());
@@ -2024,7 +2031,8 @@ impl Reader {
                 .enumerate()
                 .find(|(_, (key, _))| name.eq_ignore_ascii_case(key))
             {
-                if found[index] || u32_at(row, 4)? != 0 || u32_at(row, 24)? != 0 {
+                // Reflected KeyBind defines only bits 0..=5 (0x3f); upper bits can carry uninitialized heap data.
+                if found[index] || u32_at(row, 4)? != 0 || u32_at(row, 24)? & 0x3f != 0 {
                     return Ok(false);
                 }
                 let pointer = pointer(u64_at(row, 8)?)?;

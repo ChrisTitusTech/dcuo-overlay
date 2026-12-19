@@ -207,10 +207,11 @@ fn bindings<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
         } else {
             continue;
         };
+        // Reflected KeyBind defines only bits 0..=5 (0x3f); upper bits can carry uninitialized heap data.
         if slot.is_some()
             || word(&row, 0) != expected_idx
             || word(&row, 4) != 0
-            || word(&row, 24) != 0
+            || word(&row, 24) & 0x3f != 0
         {
             return Err("Native movement axis binding ambiguous or unsupported".into());
         }

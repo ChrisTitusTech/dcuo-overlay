@@ -327,7 +327,8 @@ impl<F: FnMut(usize, usize) -> Result<Vec<u8>, String>> Guard<F> {
                 .iter()
                 .position(|(key, _)| name.eq_ignore_ascii_case(key))
             {
-                if found[index] || u32_at(row, 4) != 0 || u32_at(row, 24) != 0 {
+                // Reflected KeyBind defines only bits 0..=5 (0x3f); upper bits can carry uninitialized heap data.
+                if found[index] || u32_at(row, 4) != 0 || u32_at(row, 24) & 0x3f != 0 {
                     return Err("Dispatch binding ambiguous or modified".into());
                 }
                 let count = u32_at(row, 16) as usize;
@@ -835,8 +836,17 @@ mod tests {
             g.bindings(0x10000, 0x30000).unwrap();
             g.stable().unwrap();
         }
-        m.u32(0x60000 + 24, 1);
+        m.u32(0x60000 + 24, 0x7f80_0080);
         {
+            let mut g = Guard {
+                read: |a, s| m.read(a, s),
+                watched: vec![],
+            };
+            g.bindings(0x10000, 0x30000).unwrap();
+            g.stable().unwrap();
+        }
+        for modifier in [1, 0x08, 0x20, 0x7f80_0081] {
+            m.u32(0x60000 + 24, modifier);
             let mut g = Guard {
                 read: |a, s| m.read(a, s),
                 watched: vec![],
