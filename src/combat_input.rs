@@ -1864,6 +1864,7 @@ fn run(shared: Arc<Shared>) {
                             tracked_patrol = None;
                             None
                         };
+                    let mut deferred_move: Option<(&CampAnchor, Option<Arc<PatrolRoute>>, f64)> = None;
                     if let Some((anchor, active_patrol)) = move_target {
                         let is_patrol = active_patrol.is_some();
                         let label = PatrolRoute::label(patrol_index);
@@ -1931,152 +1932,172 @@ fn run(shared: Arc<Shared>) {
                                 }
                             }
                             CampDecision::Move(drift) if shared.experimental => {
-                                if !camp_return.active() {
-                                    if is_patrol {
-                                        crate::combat_log::record("patrol", format!("moving to {label} from {drift:.0}u"));
-                                    } else {
-                                        crate::combat_log::record("camp", format!("returning from {drift:.0}u"));
-                                    }
-                                }
-                                let pos = s.player.position.as_ref().ok_or("Movement position missing")?;
-                                let offset = [anchor.xyz[0] - pos.value.xyz[0], anchor.xyz[1] - pos.value.xyz[1]];
-                                if camp_return.heading.observe(s.capture_start, offset) {
-                                    crate::combat_log::record(
-                                        if is_patrol { "patrol" } else { "camp" },
-                                        "Adjusted movement heading after consistent displacement",
-                                    );
-                                }
-                                match camp_return.observe(s.capture_start, drift, now) {
-                                    Step::Move => {}
-                                    Step::Wait => {
-                                        idle_camp_capture = Some(s.capture_start);
-                                        return Ok(());
-                                    }
-                                    Step::Receding => {
-                                        publish(
-                                            &shared,
-                                            State::Armed,
-                                            if is_patrol {
-                                                "Patrol paused while distance increases"
-                                            } else {
-                                                "Camp paused while distance increases"
-                                            },
-                                        );
-                                        return Ok(());
-                                    }
-                                    Step::Stalled => {
-                                        publish(
-                                            &shared,
-                                            State::Armed,
-                                            if is_patrol {
-                                                "Patrol blocked; retrying after a fresh position"
-                                            } else {
-                                                "Camp blocked; retrying after a fresh position"
-                                            },
-                                        );
-                                        return Ok(());
-                                    }
-                                    Step::Hold => {
-                                        publish(
-                                            &shared,
-                                            State::Armed,
-                                            if is_patrol {
-                                                "Patrol paused until closer to waypoint or reset"
-                                            } else {
-                                                "Camp paused until closer to anchor or reset"
-                                            },
-                                        );
-                                        return Ok(());
-                                    }
-                                }
-                                if !budget.movement_ready(now) { return Ok(()); }
-                                let temporary;
-                                let l = if u.mode == InputMode::Camp {
-                                    let Ok(reservation) = reserve(Owner::Combat) else { return Ok(()); };
-                                    temporary = reservation;
-                                    &temporary
-                                } else {
-                                    lease.as_ref().ok_or("Input lease missing")?
-                                };
-                                let move_deadline = s.expires_at.min(s.capture_start + Duration::from_millis(u.config.freshness_ms));
-                                let epoch = shared.authorization_epoch.load(Ordering::Acquire);
-                                // Let a newer capture win before submission. Once submitted,
-                                // drain the acknowledgement under the original deadline.
-                                if shared.mailbox.lock().map_err(|_| "Input mailbox fault")?.latest.is_some() {
-                                    return Ok(());
-                                }
-                                let client = native.as_mut().ok_or("Native movement bridge unavailable")?;
-                                dispatch_started = true;
-                                camp_return.submitted();
-                                let cancel_camp = camp_anchor.clone();
-                                let cancel_patrol = active_patrol.clone();
-                                let step_goal = if is_patrol {
-                                    PatrolRoute::step_target(pos.value.xyz, anchor.xyz)
-                                } else {
-                                    anchor.xyz.map(|v| v as f32)
-                                };
-                                let outcome = client.move_step(
-                                    &s.binding, step_goal, CampAnchor::ARRIVAL_RADIUS as f32, camp_return.heading.bias, move_deadline,
-                                    || {
-                                        if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
-                                            emergency_stop();
-                                            shared.stop.store(true, Ordering::Release);
-                                        }
-                                        let still_active = shared.mailbox.lock().is_ok_and(|m| {
-                                            if let Some(ref route) = cancel_patrol {
-                                                m.patrol.as_ref().is_some_and(|p| Arc::ptr_eq(p, route))
-                                            } else if let Some(ref camp) = cancel_camp {
-                                                m.camp.as_ref().is_some_and(|a| Arc::ptr_eq(a, camp))
-                                            } else {
-                                                false
-                                            }
-                                        });
-                                        shared.stop.load(Ordering::Acquire)
-                                            || Instant::now() >= move_deadline
-                                            || l.cancelled()
-                                            || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
-                                            || arm_generation != cancellation_generation()
-                                            || shared.authorization_epoch.load(Ordering::Acquire) != epoch
-                                            || !still_active
-                                            || backend.validate(&s.binding, shared.experimental).is_err()
-                                    },
-                                )?;
-                                let guard = native_action_result(outcome, &mut dispatch_started, &mut budget, "movement");
-                                budget.movement_finished(Instant::now(), guard.is_some());
-                                if let Some(reason) = guard {
-                                    camp_return.heading.interrupt();
-                                    if client.needs_reconnect() {
-                                        return Err(format!("Native movement bridge needs reconnect: {reason}"));
-                                    }
-                                    publish(
-                                        &shared,
-                                        State::Armed,
-                                        format!(
-                                            "{} paused: {reason}",
-                                            if is_patrol { "Patrol" } else { "Camp return" }
-                                        ),
-                                    );
-                                } else {
-                                    camp_return.heading.acknowledge(Instant::now(), offset);
-                                    let message = if is_patrol {
-                                        format!("Patrolling to {label} ({drift:.0}u)")
-                                    } else {
-                                        format!("Returning to camp ({drift:.0}u)")
-                                    };
-                                    publish(&shared, State::Executing, message);
-                                }
-                                return Ok(());
+                                deferred_move = Some((anchor, active_patrol, drift));
                             }
                             CampDecision::Wait => idle_camp_capture = Some(s.capture_start),
                             _ => {}
                         }
                     }
-                    if u.mode != InputMode::Combat || !command_ready { return Ok(()); }
+                    let has_move = deferred_move.is_some();
+                    let patrol_pending = deferred_move
+                        .as_ref()
+                        .is_some_and(|(_, p, _)| p.is_some());
+                    let combat_run = !patrol_pending;
+                    let mut run_move = || -> Result<(), String> {
+                        if let Some((anchor, active_patrol, drift)) = deferred_move.take() {
+                            let is_patrol = active_patrol.is_some();
+                            let label = PatrolRoute::label(patrol_index);
+                            let now = Instant::now();
+                            if !camp_return.active() {
+                                if is_patrol {
+                                    crate::combat_log::record("patrol", format!("moving to {label} from {drift:.0}u"));
+                                } else {
+                                    crate::combat_log::record("camp", format!("returning from {drift:.0}u"));
+                                }
+                            }
+                            let pos = s.player.position.as_ref().ok_or("Movement position missing")?;
+                            let offset = [anchor.xyz[0] - pos.value.xyz[0], anchor.xyz[1] - pos.value.xyz[1]];
+                            if camp_return.heading.observe(s.capture_start, offset) {
+                                crate::combat_log::record(
+                                    if is_patrol { "patrol" } else { "camp" },
+                                    "Adjusted movement heading after consistent displacement",
+                                );
+                            }
+                            match camp_return.observe(s.capture_start, drift, now) {
+                                Step::Move => {}
+                                Step::Wait => {
+                                    idle_camp_capture = Some(s.capture_start);
+                                    return Ok(());
+                                }
+                                Step::Receding => {
+                                    publish(
+                                        &shared,
+                                        State::Armed,
+                                        if is_patrol {
+                                            "Patrol paused while distance increases"
+                                        } else {
+                                            "Camp paused while distance increases"
+                                        },
+                                    );
+                                    return Ok(());
+                                }
+                                Step::Stalled => {
+                                    publish(
+                                        &shared,
+                                        State::Armed,
+                                        if is_patrol {
+                                            "Patrol blocked; retrying after a fresh position"
+                                        } else {
+                                            "Camp blocked; retrying after a fresh position"
+                                        },
+                                    );
+                                    return Ok(());
+                                }
+                                Step::Hold => {
+                                    publish(
+                                        &shared,
+                                        State::Armed,
+                                        if is_patrol {
+                                            "Patrol paused until closer to waypoint or reset"
+                                        } else {
+                                            "Camp paused until closer to anchor or reset"
+                                        },
+                                    );
+                                    return Ok(());
+                                }
+                            }
+                            if !budget.movement_ready(now) { return Ok(()); }
+                            let temporary;
+                            let l = if u.mode == InputMode::Camp {
+                                let Ok(reservation) = reserve(Owner::Combat) else { return Ok(()); };
+                                temporary = reservation;
+                                &temporary
+                            } else {
+                                lease.as_ref().ok_or("Input lease missing")?
+                            };
+                            let move_deadline = s.expires_at.min(s.capture_start + Duration::from_millis(u.config.freshness_ms));
+                            let epoch = shared.authorization_epoch.load(Ordering::Acquire);
+                            // Let a newer capture win before submission. Once submitted,
+                            // drain the acknowledgement under the original deadline.
+                            if shared.mailbox.lock().map_err(|_| "Input mailbox fault")?.latest.is_some() {
+                                return Ok(());
+                            }
+                            let client = native.as_mut().ok_or("Native movement bridge unavailable")?;
+                            dispatch_started = true;
+                            camp_return.submitted();
+                            let cancel_camp = camp_anchor.clone();
+                            let cancel_patrol = active_patrol.clone();
+                            let step_goal = if is_patrol {
+                                PatrolRoute::step_target(pos.value.xyz, anchor.xyz)
+                            } else {
+                                anchor.xyz.map(|v| v as f32)
+                            };
+                            let outcome = client.move_step(
+                                &s.binding, step_goal, CampAnchor::ARRIVAL_RADIUS as f32, camp_return.heading.bias, move_deadline,
+                                || {
+                                    if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
+                                        emergency_stop();
+                                        shared.stop.store(true, Ordering::Release);
+                                    }
+                                    let still_active = shared.mailbox.lock().is_ok_and(|m| {
+                                        if let Some(ref route) = cancel_patrol {
+                                            m.patrol.as_ref().is_some_and(|p| Arc::ptr_eq(p, route))
+                                        } else if let Some(ref camp) = cancel_camp {
+                                            m.camp.as_ref().is_some_and(|a| Arc::ptr_eq(a, camp))
+                                        } else {
+                                            false
+                                        }
+                                    });
+                                    shared.stop.load(Ordering::Acquire)
+                                        || Instant::now() >= move_deadline
+                                        || l.cancelled()
+                                        || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
+                                        || arm_generation != cancellation_generation()
+                                        || shared.authorization_epoch.load(Ordering::Acquire) != epoch
+                                        || !still_active
+                                        || backend.validate(&s.binding, shared.experimental).is_err()
+                                },
+                            )?;
+                            let guard = native_action_result(outcome, &mut dispatch_started, &mut budget, "movement");
+                            budget.movement_finished(Instant::now(), guard.is_some());
+                            if let Some(reason) = guard {
+                                camp_return.heading.interrupt();
+                                if client.needs_reconnect() {
+                                    return Err(format!("Native movement bridge needs reconnect: {reason}"));
+                                }
+                                publish(
+                                    &shared,
+                                    State::Armed,
+                                    format!(
+                                        "{} paused: {reason}",
+                                        if is_patrol { "Patrol" } else { "Camp return" }
+                                    ),
+                                );
+                            } else {
+                                camp_return.heading.acknowledge(Instant::now(), offset);
+                                let message = if is_patrol {
+                                    format!("Patrolling to {label} ({drift:.0}u)")
+                                } else {
+                                    format!("Returning to camp ({drift:.0}u)")
+                                };
+                                publish(&shared, State::Executing, message);
+                            }
+                        }
+                        Ok(())
+                    };
+                    // Camp returns before combat; Patrol yields to Auto Combat when
+                    // a hostile target is in range and an ability is ready.
+                    if combat_run && has_move {
+                        return run_move();
+                    }
+                    if u.mode != InputMode::Combat || !command_ready {
+                        return if patrol_pending { run_move() } else { Ok(()) };
+                    }
                     let l = lease.as_ref().ok_or("Input lease missing")?;
                     if preflight_after.is_some_and(|until| Instant::now() < until)
                         || preflight_sequence.is_some_and(|seq| s.sequence <= seq)
                     {
-                        return Ok(());
+                        return if patrol_pending { run_move() } else { Ok(()) };
                     }
                     preflight_after = None;
                     preflight_sequence = None;
@@ -2084,6 +2105,9 @@ fn run(shared: Arc<Shared>) {
                         let now = Instant::now();
                         timed_out_targets.retain(|_, until| *until > now);
                         if observed(&s.player.target_state, &u.config, s, now) != Some(&None) {
+                            if patrol_pending {
+                                return run_move();
+                            }
                             publish(&shared, State::Armed, "Waiting for an observed empty target slot; automatic selection inhibited");
                             return Ok(());
                         }
@@ -2183,18 +2207,24 @@ fn run(shared: Arc<Shared>) {
                                 ),
                                 Instant::now(),
                             ));
+                            return Ok(());
+                        } else if patrol_pending {
+                            return run_move();
                         } else {
                             publish(
                                 &shared,
                                 State::Armed,
                                 "Waiting for a ready ability and hostile NPC in range",
                             );
+                            return Ok(());
                         }
-                        return Ok(());
                     }
                     let now = Instant::now();
                     timed_out_targets.retain(|_, until| *until > now);
                     let Some(intent) = pending_intent(u, s, &consumed, now)? else {
+                        if patrol_pending {
+                            return run_move();
+                        }
                         publish(
                             &shared,
                             State::Armed,
@@ -2206,6 +2236,9 @@ fn run(shared: Arc<Shared>) {
                         .target
                         .is_some_and(|key| timed_out_targets.get(&key).is_some_and(|until| now < *until))
                     {
+                        if patrol_pending {
+                            return run_move();
+                        }
                         publish(
                             &shared,
                             State::Armed,
