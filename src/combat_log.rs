@@ -13,6 +13,7 @@ const MAX_MEMORY_ENTRIES: usize = 120;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 const MOVEMENT_ACK: &str = "[ack] movement acknowledged by native helper";
 const MOVEMENT_SAMPLE_INTERVAL: Duration = Duration::from_secs(1);
+const CAMP_RETURN_PREFIX: &str = "[state] Executing: Returning to camp (";
 
 #[derive(Default)]
 struct LogState {
@@ -20,14 +21,24 @@ struct LogState {
     last_message: String,
     repeat_count: u32,
     movement_sample: Option<(Instant, u64)>,
+    camp_return_sample: Option<Instant>,
 }
 
 impl LogState {
     // Successful Camp steps can arrive every 16 ms, interleaved with state
-    // updates. Keep the full in-memory trace while sampling only this exact
-    // success on disk. Counts are cumulative, so intervening events never
+    // updates. Keep the full in-memory trace while sampling only those high-rate
+    // progress lines on disk. Counts are cumulative, so intervening events never
     // require delayed writes with older timestamps.
     fn disk_line<'a>(&mut self, key: &str, line: &'a str, now: Instant) -> Option<Cow<'a, str>> {
+        if key.starts_with(CAMP_RETURN_PREFIX) {
+            if let Some(last) = self.camp_return_sample
+                && now.saturating_duration_since(last) < MOVEMENT_SAMPLE_INTERVAL
+            {
+                return None;
+            }
+            self.camp_return_sample = Some(now);
+            return Some(Cow::Borrowed(line));
+        }
         if key != MOVEMENT_ACK {
             return Some(Cow::Borrowed(line));
         }
@@ -148,6 +159,7 @@ pub fn clear() {
         guard.last_message.clear();
         guard.repeat_count = 0;
         guard.movement_sample = None;
+        guard.camp_return_sample = None;
     }
 }
 
@@ -175,7 +187,23 @@ mod tests {
                 log.disk_line("[state] progress", progress, start),
                 Some(progress.into())
             );
+            let camp_key = "[state] Executing: Returning to camp (120u)";
+            let camp_line = "12:00:00.016Z [state] Executing: Returning to camp (120u)";
+            let expected = (n == 1).then_some(Cow::Borrowed(camp_line));
+            assert_eq!(
+                log.disk_line(camp_key, camp_line, start + Duration::from_millis(n * 16)),
+                expected
+            );
         }
+        let camp_later = "12:00:01.016Z [state] Executing: Returning to camp (80u)";
+        assert_eq!(
+            log.disk_line(
+                "[state] Executing: Returning to camp (80u)",
+                camp_later,
+                start + Duration::from_millis(1016)
+            ),
+            Some(camp_later.into())
+        );
         let latest = "12:00:01.000Z [ack] movement acknowledged by native helper";
         assert_eq!(
             log.disk_line(MOVEMENT_ACK, latest, start + Duration::from_secs(1)),

@@ -811,9 +811,7 @@ impl Reader {
         self.scope_bytes.set(self.scope_bytes.get() + size);
         let end = add(address, size)?;
         let maps = self.maps.borrow();
-        let mapping = maps
-            .iter()
-            .find(|map| map.readable && address >= map.start && end <= map.end)
+        let mapping = memory::find_mapping(&maps, address, end)
             .ok_or("Experimental read outside readable mapping")?;
         memory::read_discovery(&self.candidate.identity, mapping, address, size)
             .map_err(|e| e.to_string())
@@ -846,11 +844,29 @@ impl Reader {
         {
             return Err("Experimental sample exceeded time or byte budget".into());
         }
+        let count = self.scope_reads.get();
+        if count != 0 && count.is_multiple_of(128) {
+            *self.maps.borrow_mut() =
+                process::mappings(self.candidate.identity.pid).map_err(|e| e.to_string())?;
+        }
         self.scope_bytes.set(self.scope_bytes.get() + bytes);
-        self.scope_reads.set(self.scope_reads.get() + 1);
-        // The scatter helper obtains fresh mappings for every batch and checks
-        // process identity around the whole syscall, discarding partial batches.
-        memory::read_scatter(&self.candidate.identity, ranges).map_err(|error| error.to_string())
+        self.scope_reads.set(count + 1);
+        // Reuse cached mappings (refreshed every 128 reads or on UnreadableRange)
+        // while keeping pre/post process-identity checks around the syscall.
+        let result = {
+            let maps = self.maps.borrow();
+            memory::read_scatter_with_maps(&self.candidate.identity, &maps, ranges)
+        };
+        match result {
+            Err(memory::ReadError::UnreadableRange) => {
+                *self.maps.borrow_mut() =
+                    process::mappings(self.candidate.identity.pid).map_err(|e| e.to_string())?;
+                let maps = self.maps.borrow();
+                memory::read_scatter_with_maps(&self.candidate.identity, &maps, ranges)
+                    .map_err(|error| error.to_string())
+            }
+            other => other.map_err(|error| error.to_string()),
+        }
     }
     fn ptr(&self, address: usize) -> Result<usize, String> {
         pointer(u64_at(&self.read(address, 8)?, 0)?)
@@ -2738,9 +2754,7 @@ impl Reader {
                 }
                 reads += 1;
                 let end = add(address, len)?;
-                let map = maps
-                    .iter()
-                    .find(|map| map.readable && address >= map.start && end <= map.end)
+                let map = memory::find_mapping(&maps, address, end)
                     .ok_or("Live feat data is no longer readable")?;
                 memory::read_discovery(&self.candidate.identity, map, address, len)
                     .map_err(|e| e.to_string())

@@ -32,6 +32,20 @@ impl fmt::Display for ReadError {
     }
 }
 impl std::error::Error for ReadError {}
+/// Binary-searches a `start`-sorted mapping slice for a readable mapping covering `[address, end)`.
+pub(crate) fn find_mapping(maps: &[Mapping], address: usize, end: usize) -> Option<&Mapping> {
+    let index = maps.partition_point(|m| m.start <= address);
+    let mapping = index.checked_sub(1).and_then(|i| maps.get(i))?;
+    (mapping.readable && end <= mapping.end).then_some(mapping)
+}
+fn validate_sorted(address: usize, len: usize, maps: &[Mapping]) -> Result<(), ReadError> {
+    if len == 0 || len > MAX_READ_BYTES || address == 0 {
+        return Err(ReadError::InvalidRequest);
+    }
+    let end = address.checked_add(len).ok_or(ReadError::InvalidRequest)?;
+    find_mapping(maps, address, end).ok_or(ReadError::UnreadableRange)?;
+    Ok(())
+}
 fn validate(address: usize, len: usize, maps: &[Mapping]) -> Result<(), ReadError> {
     if len == 0 || len > MAX_READ_BYTES || address == 0 {
         return Err(ReadError::InvalidRequest);
@@ -108,8 +122,35 @@ pub fn read_scatter(
         return Err(ReadError::IdentityChanged);
     }
     let maps = process::mappings(identity.pid).map_err(ReadError::Metadata)?;
-    for &(address, len) in ranges {
-        validate(address, len, &maps)?;
+    read_scatter_with_maps_checked(identity, &maps, ranges, total)
+}
+/// Same guarantees as `read_scatter`, reusing caller-cached mappings sorted by `start`.
+/// Process identity is still checked before and after the syscall.
+pub(crate) fn read_scatter_with_maps(
+    identity: &Identity,
+    maps: &[Mapping],
+    ranges: &[(usize, usize)],
+) -> Result<Vec<Vec<u8>>, ReadError> {
+    let total = scatter_size(ranges)?;
+    if process::identity(identity.pid).ok().as_ref() != Some(identity) {
+        return Err(ReadError::IdentityChanged);
+    }
+    read_scatter_with_maps_checked(identity, maps, ranges, total)
+}
+fn read_scatter_with_maps_checked(
+    identity: &Identity,
+    maps: &[Mapping],
+    ranges: &[(usize, usize)],
+    total: usize,
+) -> Result<Vec<Vec<u8>>, ReadError> {
+    if maps.is_sorted_by_key(|m| m.start) {
+        for &(address, len) in ranges {
+            validate_sorted(address, len, maps)?;
+        }
+    } else {
+        for &(address, len) in ranges {
+            validate(address, len, maps)?;
+        }
     }
     let mut buffers: Vec<Vec<u8>> = ranges.iter().map(|(_, len)| vec![0; *len]).collect();
     #[cfg(target_os = "linux")]
@@ -261,6 +302,16 @@ mod tests {
             read_scatter(&identity, &ranges).unwrap(),
             vec![second.to_vec(), first.to_vec()]
         );
+        let maps = process::mappings(identity.pid).unwrap();
+        assert!(maps.is_sorted_by_key(|m| m.start));
+        assert_eq!(
+            read_scatter_with_maps(&identity, &maps, &ranges).unwrap(),
+            vec![second.to_vec(), first.to_vec()]
+        );
+        assert!(matches!(
+            read_scatter_with_maps(&identity, &[], &ranges),
+            Err(ReadError::UnreadableRange)
+        ));
     }
     #[test]
     fn scatter_bounds_ranges_and_reused_pid_fail_closed() {

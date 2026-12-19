@@ -21,7 +21,8 @@ struct KeyboardMap {
 }
 pub(super) struct Backend {
     keymap: RefCell<Option<KeyboardMap>>,
-    verified: std::cell::RefCell<Option<(crate::process::Identity, crate::process::Mapping)>>,
+    verified:
+        std::cell::RefCell<Option<(crate::process::Identity, crate::process::Mapping, Instant)>>,
     c: RustConnection,
     root: u32,
     arm: Edge,
@@ -149,20 +150,40 @@ impl Backend {
     }
     pub(super) fn validate(&self, binding: &Binding, allow_background: bool) -> Result<(), String> {
         let pid = i32::try_from(binding.pid).map_err(err)?;
-        let candidate = crate::process::candidate(pid).map_err(err)?;
-        if candidate.identity.start_ticks != binding.process_start {
+        let identity = crate::process::identity(pid).map_err(err)?;
+        if identity.start_ticks != binding.process_start {
             return Err("Game process creation identity changed".into());
         }
-        let identity = (candidate.identity.clone(), candidate.mapping.clone());
-        if self.verified.borrow().as_ref() != Some(&identity) {
-            if crate::process::executable_metadata(&candidate)
-                .map_err(|e| e.to_string())?
-                .sha256
-                != crate::native::PROFILE_ID
+        // Re-check /proc/<pid>/stat every tick, but refresh the ~200 KB maps
+        // and executable metadata only when identity changes or once per second.
+        let needs_refresh =
+            self.verified
+                .borrow()
+                .as_ref()
+                .is_none_or(|(cached_id, _, verified_at)| {
+                    cached_id != &identity || verified_at.elapsed() >= Duration::from_secs(1)
+                });
+        if needs_refresh {
+            let candidate = crate::process::candidate(pid).map_err(err)?;
+            if candidate.identity.start_ticks != binding.process_start {
+                return Err("Game process creation identity changed".into());
+            }
+            if self
+                .verified
+                .borrow()
+                .as_ref()
+                .is_none_or(|(cached_id, cached_map, _)| {
+                    cached_id != &candidate.identity || cached_map != &candidate.mapping
+                })
+                && crate::process::executable_metadata(&candidate)
+                    .map_err(|e| e.to_string())?
+                    .sha256
+                    != crate::native::PROFILE_ID
             {
                 return Err("Unsupported game executable".into());
             }
-            *self.verified.borrow_mut() = Some(identity);
+            *self.verified.borrow_mut() =
+                Some((candidate.identity, candidate.mapping, Instant::now()));
         }
         if allow_background {
             crate::broker_hotkey::selected_window_on(&self.c, self.root, pid).map(|_| ())

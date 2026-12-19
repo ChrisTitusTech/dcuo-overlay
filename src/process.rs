@@ -63,9 +63,15 @@ fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
 pub fn bounded_text(path: &Path) -> io::Result<String> {
-    // procfs reports zero file size. Reserve enough for a typical stat row
-    // so each fresh identity check avoids several tiny reads and reallocations.
-    let mut bytes = Vec::with_capacity(1024);
+    bounded_text_with_capacity(path, 1024)
+}
+pub(crate) fn bounded_text_with_capacity(
+    path: &Path,
+    initial_capacity: usize,
+) -> io::Result<String> {
+    // procfs reports zero file size. Reserve enough for the expected file
+    // so reads avoid repeated tiny syscalls and reallocations.
+    let mut bytes = Vec::with_capacity(initial_capacity);
     File::open(path)?
         .take(MAX_PROC_BYTES + 1)
         .read_to_end(&mut bytes)?;
@@ -155,7 +161,15 @@ pub fn parse_maps(text: &str) -> io::Result<Vec<Mapping>> {
 }
 #[cfg(target_os = "linux")]
 pub fn mappings(pid: i32) -> io::Result<Vec<Mapping>> {
-    parse_maps(&bounded_text(Path::new(&format!("/proc/{pid}/maps")))?)
+    // Game process maps are ~200 KB+; reserve 256 KB to avoid repeated small reads/reallocs.
+    let mut maps = parse_maps(&bounded_text_with_capacity(
+        Path::new(&format!("/proc/{pid}/maps")),
+        256 * 1024,
+    )?)?;
+    if !maps.is_sorted_by_key(|m| m.start) {
+        maps.sort_by_key(|m| m.start);
+    }
+    Ok(maps)
 }
 #[cfg(target_os = "linux")]
 pub fn candidate(pid: i32) -> io::Result<Candidate> {
