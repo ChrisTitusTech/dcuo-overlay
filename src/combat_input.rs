@@ -144,12 +144,18 @@ impl CampAnchor {
         (xyz[0] - self.xyz[0]).hypot(xyz[1] - self.xyz[1])
     }
 
-    fn decision(&self, pos: &crate::combat::Position, returning: bool) -> CampDecision {
+    fn decision_with_limits(
+        &self,
+        pos: &crate::combat::Position,
+        returning: bool,
+        max_distance: f64,
+        max_vertical: f64,
+    ) -> CampDecision {
         if pos.world != self.binding.world || !pos.xyz.iter().all(|v| v.is_finite()) {
             return CampDecision::Wait;
         }
         let drift = self.horizontal_distance(pos.xyz);
-        if drift > 2500.0 || (pos.xyz[2] - self.xyz[2]).abs() > 400.0 {
+        if drift > max_distance || (pos.xyz[2] - self.xyz[2]).abs() > max_vertical {
             CampDecision::Clear
         } else if returning && drift <= Self::ARRIVAL_RADIUS {
             CampDecision::Arrived(drift)
@@ -158,6 +164,10 @@ impl CampAnchor {
         } else {
             CampDecision::Wait
         }
+    }
+
+    fn decision(&self, pos: &crate::combat::Position, returning: bool) -> CampDecision {
+        self.decision_with_limits(pos, returning, 2500.0, 400.0)
     }
 }
 
@@ -178,6 +188,11 @@ pub(crate) struct PatrolRoute {
     pub(crate) start_index: usize,
 }
 impl PatrolRoute {
+    pub(crate) const MAX_DISTANCE: f64 = 20_000.0;
+    pub(crate) const MAX_VERTICAL_DELTA: f64 = 2_000.0;
+    const STEP_HORIZON: f64 = 2_000.0;
+    const STEP_VERTICAL_LIMIT: f64 = 350.0;
+
     pub(crate) fn new(points: [CampAnchor; 2], current: Option<&CampAnchor>) -> Option<Self> {
         let [a, b] = &points;
         if a.binding != b.binding {
@@ -185,7 +200,11 @@ impl PatrolRoute {
         }
         let dist = a.horizontal_distance(b.xyz);
         let dz = (a.xyz[2] - b.xyz[2]).abs();
-        if !dist.is_finite() || !dz.is_finite() || dist > 2500.0 || dz > 400.0 {
+        if !dist.is_finite()
+            || !dz.is_finite()
+            || dist > Self::MAX_DISTANCE
+            || dz > Self::MAX_VERTICAL_DELTA
+        {
             return None;
         }
         // Start toward whichever waypoint is farther from the player.
@@ -198,6 +217,22 @@ impl PatrolRoute {
             points,
             start_index,
         })
+    }
+    /// Projects a distant patrol waypoint onto an intermediate target within
+    /// native_move's per-step 2500u horizontal / 400u vertical bounds.
+    pub(crate) fn step_target(pos: [f64; 3], target: [f64; 3]) -> [f32; 3] {
+        let dx = target[0] - pos[0];
+        let dy = target[1] - pos[1];
+        let dz = target[2] - pos[2];
+        let dist = dx.hypot(dy);
+        let (tx, ty) = if dist > Self::STEP_HORIZON {
+            let scale = Self::STEP_HORIZON / dist;
+            (pos[0] + dx * scale, pos[1] + dy * scale)
+        } else {
+            (target[0], target[1])
+        };
+        let tz = pos[2] + dz.clamp(-Self::STEP_VERTICAL_LIMIT, Self::STEP_VERTICAL_LIMIT);
+        [tx as f32, ty as f32, tz as f32]
     }
     pub(crate) fn distance(&self) -> f64 {
         self.points[0].distance_to(&self.points[1])
@@ -1824,7 +1859,16 @@ fn run(shared: Arc<Shared>) {
                         let decision = if anchor.binding != s.binding {
                             CampDecision::Clear
                         } else if let Some(pos) = observed(&s.player.position, &u.config, s, now) {
-                            anchor.decision(pos, is_patrol || camp_return.active())
+                            if is_patrol {
+                                anchor.decision_with_limits(
+                                    pos,
+                                    true,
+                                    PatrolRoute::MAX_DISTANCE,
+                                    PatrolRoute::MAX_VERTICAL_DELTA,
+                                )
+                            } else {
+                                anchor.decision(pos, camp_return.active())
+                            }
                         } else {
                             CampDecision::Wait
                         };
@@ -1954,8 +1998,13 @@ fn run(shared: Arc<Shared>) {
                                 camp_return.submitted();
                                 let cancel_camp = camp_anchor.clone();
                                 let cancel_patrol = active_patrol.clone();
+                                let step_goal = if is_patrol {
+                                    PatrolRoute::step_target(pos.value.xyz, anchor.xyz)
+                                } else {
+                                    anchor.xyz.map(|v| v as f32)
+                                };
                                 let outcome = client.move_step(
-                                    &s.binding, anchor.xyz.map(|v| v as f32), CampAnchor::ARRIVAL_RADIUS as f32, camp_return.heading.bias, move_deadline,
+                                    &s.binding, step_goal, CampAnchor::ARRIVAL_RADIUS as f32, camp_return.heading.bias, move_deadline,
                                     || {
                                         if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
                                             emergency_stop();
@@ -2790,12 +2839,17 @@ mod tests {
         let sb = snap_at(300., 0., 0., 1);
         let a = CampAnchor::capture(&config, &sa, now).unwrap();
         let b = CampAnchor::capture(&config, &sb, now).unwrap();
-        let far_h = CampAnchor::capture(&config, &snap_at(2501., 0., 0., 1), now).unwrap();
-        let far_z = CampAnchor::capture(&config, &snap_at(100., 0., 401., 1), now).unwrap();
+        let far_h = CampAnchor::capture(&config, &snap_at(20_001., 0., 0., 1), now).unwrap();
+        let far_z = CampAnchor::capture(&config, &snap_at(100., 0., 2_001., 1), now).unwrap();
+        let mid_h = CampAnchor::capture(&config, &snap_at(4_000., 0., 500., 1), now).unwrap();
         let other_world = CampAnchor::capture(&config, &snap_at(100., 0., 0., 2), now).unwrap();
         assert!(PatrolRoute::new([a.clone(), far_h], None).is_none());
         assert!(PatrolRoute::new([a.clone(), far_z], None).is_none());
         assert!(PatrolRoute::new([a.clone(), other_world], None).is_none());
+        assert!(PatrolRoute::new([a.clone(), mid_h], None).is_some());
+        let step = PatrolRoute::step_target([0., 0., 0.], [4_000., 0., 600.]);
+        assert!((step[0] - 2_000.).abs() < 1e-3 && step[1].abs() < 1e-3);
+        assert!((step[2] - 350.).abs() < 1e-3);
         // Standing at A starts toward B; standing at B starts toward A.
         assert_eq!(
             PatrolRoute::new([a.clone(), b.clone()], Some(&a))

@@ -760,6 +760,18 @@ impl CombatView {
     }
 
     fn change_patrol(&mut self, route: Option<crate::combat_input::PatrolRoute>) {
+        if let Some(ref r) = route {
+            crate::combat_log::record(
+                "patrol",
+                format!(
+                    "enabled (dist={:.0}u, start={})",
+                    r.distance(),
+                    crate::combat_input::PatrolRoute::label(r.start_index)
+                ),
+            );
+        } else if self.runtime.as_ref().and_then(Runtime::patrol).is_some() {
+            crate::combat_log::record("patrol", "disabled");
+        }
         if route.is_some() && !self.input_requested() {
             self.enable_anti_away();
         }
@@ -777,6 +789,15 @@ impl CombatView {
     fn set_patrol_point(&mut self, index: usize, point: Option<crate::combat_input::CampAnchor>) {
         if index >= 2 {
             return;
+        }
+        if point.is_some() {
+            crate::combat_log::record(
+                "patrol",
+                format!(
+                    "set point {}",
+                    crate::combat_input::PatrolRoute::label(index)
+                ),
+            );
         }
         self.patrol_points[index] = point;
         if self.runtime.as_ref().and_then(Runtime::patrol).is_some() {
@@ -822,8 +843,12 @@ impl CombatView {
             format!("-> {label}{dist}")
         } else if let Some(ref route) = candidate_route {
             format!("{:.0}u", route.distance())
-        } else if self.patrol_points[0].is_some() && self.patrol_points[1].is_some() {
-            "Range!".into()
+        } else if let (Some(a), Some(b)) = (&self.patrol_points[0], &self.patrol_points[1]) {
+            if a.binding != b.binding {
+                "Area!".into()
+            } else {
+                format!("{:.0}u!", a.distance_to(b))
+            }
         } else if self.patrol_points[0].is_some() {
             "Need B".into()
         } else if self.patrol_points[1].is_some() {
@@ -837,7 +862,7 @@ impl CombatView {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let toggle = crate::theme::toggle_switch(ui, &mut enabled, can_toggle)
                     .on_hover_text("Walk back and forth between points A and B (turns Camp off). Turn off to pause; Stop cancels.")
-                    .on_disabled_hover_text("Set both points A and B in the same area (within 2500u horizontal, 400u vertical).");
+                    .on_disabled_hover_text("Set both points A and B in the same area (within 20000u horizontal, 2000u vertical).");
                 if toggle.changed() {
                     self.change_patrol(if enabled { candidate_route } else { None });
                 }
