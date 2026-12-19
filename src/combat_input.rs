@@ -813,6 +813,67 @@ fn arm_eligible(update: &Update, now: Instant) -> Result<(&Snapshot, &Action), S
     }
     Err("No enabled supported action has fresh exact action/context proof".into())
 }
+fn has_active_monster(
+    config: &Config,
+    snapshot: &Snapshot,
+    now: Instant,
+    excluded: &BTreeMap<crate::combat::EntityKey, Instant>,
+) -> bool {
+    if !config.enabled {
+        return false;
+    }
+    let Some(origin) = observed(&snapshot.player.position, config, snapshot, now) else {
+        return false;
+    };
+    if origin.frame == 0 || origin.world != snapshot.binding.world {
+        return false;
+    }
+    let selected = snapshot.player.current_target.as_ref().map(|t| t.value);
+    let effective_range = config
+        .rules
+        .iter()
+        .filter(|r| r.enabled)
+        .map(|r| r.hard_range.min(r.enter_range) - r.uncertainty)
+        .fold(f64::NEG_INFINITY, f64::max);
+    if !effective_range.is_finite() || effective_range <= 0.0 {
+        return false;
+    }
+    snapshot.entities.iter().any(|entity| {
+        if !config.auto_target && selected != Some(entity.key) {
+            return false;
+        }
+        if excluded.get(&entity.key).is_some_and(|until| now < *until) {
+            return false;
+        }
+        let fresh_true = |f| observed(f, config, snapshot, now) == Some(&true);
+        if entity.world != snapshot.binding.world
+            || !fresh_true(&entity.npc)
+            || !fresh_true(&entity.membership)
+            || !fresh_true(&entity.hostile)
+            || !fresh_true(&entity.alive)
+            || !fresh_true(&entity.targetable)
+            || observed(&entity.classification, config, snapshot, now)
+                != Some(&crate::combat::Classification::Monster)
+            || !observed(&entity.health, config, snapshot, now)
+                .is_some_and(|h| h.is_finite() && *h > 0.0)
+        {
+            return false;
+        }
+        let Some(pos) = observed(&entity.position, config, snapshot, now) else {
+            return false;
+        };
+        if pos.frame != origin.frame
+            || pos.world != origin.world
+            || pos.xyz.iter().any(|v| !v.is_finite())
+        {
+            return false;
+        }
+        let distance = (origin.xyz[0] - pos.xyz[0])
+            .hypot(origin.xyz[1] - pos.xyz[1])
+            .hypot(origin.xyz[2] - pos.xyz[2]);
+        distance.is_finite() && distance <= effective_range
+    })
+}
 fn pending_intent<'a>(
     update: &'a Update,
     snapshot: &Snapshot,
@@ -1186,6 +1247,7 @@ fn run(shared: Arc<Shared>) {
     let mut tracked_camp: Option<Arc<CampAnchor>> = None;
     let mut tracked_patrol: Option<Arc<PatrolRoute>> = None;
     let mut patrol_index: usize = 0;
+    let mut patrol_engaging: bool = false;
     let mut next_activity: Option<Instant> = None;
     let mut preflight_after: Option<Instant> = None;
     let mut preflight_sequence: Option<u64> = None;
@@ -1942,6 +2004,25 @@ fn run(shared: Arc<Shared>) {
                     let patrol_pending = deferred_move
                         .as_ref()
                         .is_some_and(|(_, p, _)| p.is_some());
+                    let patrol_engaged = patrol_pending && u.mode == InputMode::Combat && {
+                        let now = Instant::now();
+                        timed_out_targets.retain(|_, until| *until > now);
+                        has_active_monster(&u.config, s, now, &timed_out_targets)
+                    };
+                    if patrol_engaged {
+                        if !patrol_engaging {
+                            patrol_engaging = true;
+                            camp_return = CampReturn::default();
+                            crate::combat_log::record("patrol", "holding for hostile monster in range");
+                        }
+                    } else if patrol_pending && patrol_engaging {
+                        patrol_engaging = false;
+                        crate::combat_log::record(
+                            "patrol",
+                            format!("monster cleared; resuming toward {}", PatrolRoute::label(patrol_index)),
+                        );
+                    }
+                    let patrol_can_move = patrol_pending && !patrol_engaged;
                     let combat_run = !patrol_pending;
                     let mut run_move = || -> Result<(), String> {
                         if let Some((anchor, active_patrol, drift)) = deferred_move.take() {
@@ -2091,13 +2172,13 @@ fn run(shared: Arc<Shared>) {
                         return run_move();
                     }
                     if u.mode != InputMode::Combat || !command_ready {
-                        return if patrol_pending { run_move() } else { Ok(()) };
+                        return if patrol_can_move { run_move() } else { Ok(()) };
                     }
                     let l = lease.as_ref().ok_or("Input lease missing")?;
                     if preflight_after.is_some_and(|until| Instant::now() < until)
                         || preflight_sequence.is_some_and(|seq| s.sequence <= seq)
                     {
-                        return if patrol_pending { run_move() } else { Ok(()) };
+                        return if patrol_can_move { run_move() } else { Ok(()) };
                     }
                     preflight_after = None;
                     preflight_sequence = None;
@@ -2105,7 +2186,7 @@ fn run(shared: Arc<Shared>) {
                         let now = Instant::now();
                         timed_out_targets.retain(|_, until| *until > now);
                         if observed(&s.player.target_state, &u.config, s, now) != Some(&None) {
-                            if patrol_pending {
+                            if patrol_can_move {
                                 return run_move();
                             }
                             publish(&shared, State::Armed, "Waiting for an observed empty target slot; automatic selection inhibited");
@@ -2208,7 +2289,7 @@ fn run(shared: Arc<Shared>) {
                                 Instant::now(),
                             ));
                             return Ok(());
-                        } else if patrol_pending {
+                        } else if patrol_can_move {
                             return run_move();
                         } else {
                             publish(
@@ -2222,7 +2303,7 @@ fn run(shared: Arc<Shared>) {
                     let now = Instant::now();
                     timed_out_targets.retain(|_, until| *until > now);
                     let Some(intent) = pending_intent(u, s, &consumed, now)? else {
-                        if patrol_pending {
+                        if patrol_can_move {
                             return run_move();
                         }
                         publish(
@@ -2236,7 +2317,7 @@ fn run(shared: Arc<Shared>) {
                         .target
                         .is_some_and(|key| timed_out_targets.get(&key).is_some_and(|until| now < *until))
                     {
-                        if patrol_pending {
+                        if patrol_can_move {
                             return run_move();
                         }
                         publish(
@@ -2936,6 +3017,99 @@ mod tests {
         assert_eq!(mode, InputMode::Camp);
         runtime.set_camp(Some(a));
         assert!(runtime.camp().is_some() && runtime.patrol().is_none());
+    }
+
+    #[test]
+    fn has_active_monster_respects_range_uncertainty_liveness_and_exclusions() {
+        let now = Instant::now();
+        let config = Config::ability_test(); // hard_range=1500, uncertainty=25 -> effective=1475
+        let make_snap = |dist: f64, alive: bool, hostile: bool| {
+            let mut s = arm_fixture(now).snapshot.unwrap();
+            s.player.position = Some(crate::combat::Field {
+                value: crate::combat::Position {
+                    world: 1,
+                    frame: 7,
+                    xyz: [0., 0., 0.],
+                },
+                observed_at: now,
+            });
+            s.entities = vec![crate::combat::Entity {
+                key: crate::combat::EntityKey {
+                    object_index: 10,
+                    object_id: 99,
+                    lifetime: 1,
+                },
+                world: 1,
+                name: None,
+                npc: Some(crate::combat::Field {
+                    value: true,
+                    observed_at: now,
+                }),
+                attacking: None,
+                membership: Some(crate::combat::Field {
+                    value: true,
+                    observed_at: now,
+                }),
+                classification: Some(crate::combat::Field {
+                    value: crate::combat::Classification::Monster,
+                    observed_at: now,
+                }),
+                hostile: Some(crate::combat::Field {
+                    value: hostile,
+                    observed_at: now,
+                }),
+                position: Some(crate::combat::Field {
+                    value: crate::combat::Position {
+                        world: 1,
+                        frame: 7,
+                        xyz: [dist, 0., 0.],
+                    },
+                    observed_at: now,
+                }),
+                targetable: Some(crate::combat::Field {
+                    value: true,
+                    observed_at: now,
+                }),
+                alive: Some(crate::combat::Field {
+                    value: alive,
+                    observed_at: now,
+                }),
+                health: Some(crate::combat::Field {
+                    value: if alive { 100. } else { 0. },
+                    observed_at: now,
+                }),
+            }];
+            s
+        };
+        let empty = BTreeMap::new();
+        assert!(has_active_monster(
+            &config,
+            &make_snap(1400., true, true),
+            now,
+            &empty
+        ));
+        assert!(!has_active_monster(
+            &config,
+            &make_snap(1490., true, true),
+            now,
+            &empty
+        ));
+        assert!(!has_active_monster(
+            &config,
+            &make_snap(500., false, true),
+            now,
+            &empty
+        ));
+        assert!(!has_active_monster(
+            &config,
+            &make_snap(500., true, false),
+            now,
+            &empty
+        ));
+        let snap = make_snap(500., true, true);
+        let mut excluded = BTreeMap::new();
+        excluded.insert(snap.entities[0].key, now + Duration::from_secs(5));
+        assert!(!has_active_monster(&config, &snap, now, &excluded));
     }
 
     #[test]
