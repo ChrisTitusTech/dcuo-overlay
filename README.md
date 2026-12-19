@@ -214,3 +214,8 @@ Version 0.2.0 introduces the compact HUD Split Deck interface, native combat
 targeting safety limits (range cap and vertical delta filter), Monsters-only
 NPC roster filtering, persistent combat trace logging, and layout/performance
 improvements. See [0.2.0 release notes](docs/release-0.2.0.md).
+
+Version 0.3.0 adds two-point **Patrol** mode with persistent saved routes and
+monster-engage holding, independent **Camp** and anti-away helpers, the
+`KeyBind` modifier-mask fix, On Duty feat category filters, and major procfs
+polling performance improvements. See [0.3.0 release notes](docs/release-0.3.0.md).

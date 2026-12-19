@@ -701,8 +701,10 @@ mod tests {
     fn saved_patrols_validate_and_persist_independently() {
         let dir = TempDir::new();
         let path = dir.path();
-        let mut base = Settings::default();
-        base.poll_ms = 350;
+        let base = Settings {
+            poll_ms: 350,
+            ..Default::default()
+        };
         base.save_path(&path).unwrap();
 
         let route = SavedPatrol {
