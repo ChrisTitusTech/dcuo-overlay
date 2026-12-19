@@ -41,6 +41,10 @@ pub struct CombatView {
     recovery_sequence: Option<(Binding, u64)>,
     last_runtime_update: Option<RuntimeUpdateKey>,
     patrol_points: [Option<crate::combat_input::CampAnchor>; 2],
+    saved_patrols: Vec<crate::settings::SavedPatrol>,
+    save_patrols: Option<Vec<crate::settings::SavedPatrol>>,
+    patrol_name: String,
+    patrol_area: String,
 }
 impl CombatView {
     pub fn new(mut config: Config, runtime_enabled: bool) -> Self {
@@ -88,6 +92,10 @@ impl CombatView {
             recovery_sequence: None,
             last_runtime_update: None,
             patrol_points: [None, None],
+            saved_patrols: Vec::new(),
+            save_patrols: None,
+            patrol_name: String::new(),
+            patrol_area: String::new(),
         }
     }
     pub fn new_experimental(config: Config, runtime_enabled: bool) -> Self {
@@ -261,6 +269,15 @@ impl CombatView {
     }
     pub fn take_save(&mut self) -> Option<Config> {
         self.save.take()
+    }
+    pub fn set_saved_patrols(&mut self, patrols: Vec<crate::settings::SavedPatrol>) {
+        self.saved_patrols = patrols;
+    }
+    pub fn take_saved_patrols(&mut self) -> Option<Vec<crate::settings::SavedPatrol>> {
+        self.save_patrols.take()
+    }
+    pub fn set_patrol_area(&mut self, area: Option<&str>) {
+        self.patrol_area = area.unwrap_or_default().to_owned();
     }
     pub fn stop(&mut self) {
         if let Some(runtime) = &self.runtime {
@@ -790,11 +807,12 @@ impl CombatView {
         if index >= 2 {
             return;
         }
-        if point.is_some() {
+        if let Some(ref pt) = point {
+            let [x, y, z] = pt.xyz();
             crate::combat_log::record(
                 "patrol",
                 format!(
-                    "set point {}",
+                    "set point {} ({x:.1}, {y:.1}, {z:.1})",
                     crate::combat_input::PatrolRoute::label(index)
                 ),
             );
@@ -802,6 +820,74 @@ impl CombatView {
         self.patrol_points[index] = point;
         if self.runtime.as_ref().and_then(Runtime::patrol).is_some() {
             self.change_patrol(None);
+        }
+    }
+
+    fn save_current_patrol(&mut self) {
+        let (Some(a), Some(b)) = (&self.patrol_points[0], &self.patrol_points[1]) else {
+            return;
+        };
+        let raw_name = self.patrol_name.trim();
+        let name = if raw_name.is_empty() {
+            let mut n = self.saved_patrols.len() + 1;
+            loop {
+                let candidate = format!("Route {n}");
+                if !self
+                    .saved_patrols
+                    .iter()
+                    .any(|p| p.name.eq_ignore_ascii_case(&candidate))
+                {
+                    break candidate;
+                }
+                n += 1;
+            }
+        } else {
+            raw_name.chars().take(48).collect()
+        };
+        let entry = crate::settings::SavedPatrol {
+            name: name.clone(),
+            area: self.patrol_area.clone(),
+            a: a.xyz(),
+            b: b.xyz(),
+        };
+        if let Some(existing) = self
+            .saved_patrols
+            .iter_mut()
+            .find(|p| p.name.eq_ignore_ascii_case(&name))
+        {
+            *existing = entry;
+        } else if self.saved_patrols.len() < crate::settings::MAX_SAVED_PATROLS {
+            self.saved_patrols.push(entry);
+        } else {
+            return;
+        }
+        self.patrol_name.clear();
+        self.save_patrols = Some(self.saved_patrols.clone());
+        crate::combat_log::record("patrol", format!("saved route '{name}'"));
+    }
+
+    fn load_saved_patrol(&mut self, patrol: &crate::settings::SavedPatrol, binding: &Binding) {
+        let (Some(a), Some(b)) = (
+            crate::combat_input::CampAnchor::from_binding_xyz(binding.clone(), patrol.a),
+            crate::combat_input::CampAnchor::from_binding_xyz(binding.clone(), patrol.b),
+        ) else {
+            return;
+        };
+        self.patrol_points = [Some(a), Some(b)];
+        if self.runtime.as_ref().and_then(Runtime::patrol).is_some() {
+            self.change_patrol(None);
+        }
+        crate::combat_log::record(
+            "patrol",
+            format!("loaded route '{}' ({:.0}u)", patrol.name, patrol.distance()),
+        );
+    }
+
+    fn delete_saved_patrol(&mut self, index: usize) {
+        if index < self.saved_patrols.len() {
+            let removed = self.saved_patrols.remove(index);
+            self.save_patrols = Some(self.saved_patrols.clone());
+            crate::combat_log::record("patrol", format!("deleted route '{}'", removed.name));
         }
     }
 
@@ -862,9 +948,13 @@ impl CombatView {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let toggle = crate::theme::toggle_switch(ui, &mut enabled, can_toggle)
                     .on_hover_text("Walk back and forth between points A and B (turns Camp off). Turn off to pause; Stop cancels.")
-                    .on_disabled_hover_text("Set both points A and B in the same area (within 20000u horizontal, 2000u vertical).");
+                    .on_disabled_hover_text("Set both points A and B in the same area.");
                 if toggle.changed() {
-                    self.change_patrol(if enabled { candidate_route } else { None });
+                    self.change_patrol(if enabled {
+                        candidate_route.clone()
+                    } else {
+                        None
+                    });
                 }
             });
         });
@@ -910,6 +1000,77 @@ impl CombatView {
                 self.clear_patrol();
             }
         });
+        if candidate_route.is_some() {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.patrol_name)
+                        .hint_text("Route name")
+                        .desired_width(82.0)
+                        .font(egui::TextStyle::Small),
+                );
+                let can_save = self.saved_patrols.len() < crate::settings::MAX_SAVED_PATROLS
+                    || self
+                        .saved_patrols
+                        .iter()
+                        .any(|p| p.name.eq_ignore_ascii_case(self.patrol_name.trim()));
+                if ui
+                    .add_enabled(
+                        can_save,
+                        egui::Button::new(egui::RichText::new("Save").size(10.5)),
+                    )
+                    .on_hover_text("Save points A and B for quick reloading.")
+                    .clicked()
+                {
+                    self.save_current_patrol();
+                }
+            });
+        }
+        if !self.saved_patrols.is_empty() {
+            let live_binding = position.as_ref().map(|pos| pos.binding.clone());
+            let mut to_load = None;
+            let mut to_delete = None;
+            egui::CollapsingHeader::new(
+                egui::RichText::new(format!("Saved ({})", self.saved_patrols.len())).size(10.5),
+            )
+            .id_salt(("saved_patrols", ui.id()))
+            .default_open(self.patrol_points.iter().all(Option::is_none))
+            .show(ui, |ui| {
+                for (index, patrol) in self.saved_patrols.iter().enumerate() {
+                    let meta = if patrol.area.is_empty() {
+                        format!("{:.0}u", patrol.distance())
+                    } else {
+                        format!("{} {:.0}u", patrol.area, patrol.distance())
+                    };
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new(&patrol.name).size(10.5).strong())
+                            .on_hover_text(meta);
+                        if ui
+                            .add_enabled(
+                                live_binding.is_some(),
+                                egui::Button::new(egui::RichText::new("Load").size(10.0)),
+                            )
+                            .on_hover_text("Load A and B from this saved route (keeps Patrol off).")
+                            .clicked()
+                        {
+                            to_load = Some(patrol.clone());
+                        }
+                        if ui
+                            .add(egui::Button::new(egui::RichText::new("Del").size(10.0)))
+                            .on_hover_text("Delete this saved route.")
+                            .clicked()
+                        {
+                            to_delete = Some(index);
+                        }
+                    });
+                }
+            });
+            if let (Some(patrol), Some(binding)) = (to_load, live_binding.as_ref()) {
+                self.load_saved_patrol(&patrol, binding);
+            }
+            if let Some(index) = to_delete {
+                self.delete_saved_patrol(index);
+            }
+        }
     }
 
     fn camp_toggle(&mut self, ui: &mut egui::Ui, snapshot: Option<&Snapshot>) {
@@ -2378,6 +2539,41 @@ mod tests {
         poll_inert(&mut view, &ctx, Some(&other), false);
         assert!(view.runtime.as_ref().unwrap().patrol().is_none());
         assert!(view.patrol_points.iter().all(Option::is_none));
+    }
+
+    #[test]
+    fn saved_patrol_round_trips_long_route_without_auto_arming() {
+        let _serial = crate::combat_input::LEASE_TEST.lock().unwrap();
+        let mut view = inert_experiment(Config::default());
+        let s_a = camp_observation();
+        let mut s_b = camp_observation();
+        s_b.player.position.as_mut().unwrap().value.xyz = [-2581.5, 10202.3, 154.5];
+        let mut s_a = s_a;
+        s_a.player.position.as_mut().unwrap().value.xyz = [-2481.4, -10260.5, 156.5];
+        let a =
+            crate::combat_input::CampAnchor::capture(&view.config, &s_a, Instant::now()).unwrap();
+        let b =
+            crate::combat_input::CampAnchor::capture(&view.config, &s_b, Instant::now()).unwrap();
+        view.set_patrol_area(Some("MMET101"));
+        view.set_patrol_point(0, Some(a));
+        view.set_patrol_point(1, Some(b));
+        view.patrol_name = "Long loop".into();
+        view.save_current_patrol();
+        let saved = view.take_saved_patrols().unwrap();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].name, "Long loop");
+        assert_eq!(saved[0].area, "MMET101");
+        assert!(saved[0].distance() > 20_400.0);
+
+        view.clear_patrol();
+        assert!(view.patrol_points.iter().all(Option::is_none));
+        view.load_saved_patrol(&saved[0], &s_b.binding);
+        assert!(view.patrol_points.iter().all(Option::is_some));
+        // Loading never auto-arms movement.
+        assert!(view.runtime.as_ref().unwrap().patrol().is_none());
+
+        view.delete_saved_patrol(0);
+        assert!(view.take_saved_patrols().unwrap().is_empty());
     }
 
     #[test]

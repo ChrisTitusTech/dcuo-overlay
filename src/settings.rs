@@ -13,6 +13,54 @@ static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 #[cfg(windows)]
 static SETTINGS_IO: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+pub const MAX_SAVED_PATROLS: usize = 32;
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SavedPatrol {
+    pub name: String,
+    #[serde(default)]
+    pub area: String,
+    pub a: [f64; 3],
+    pub b: [f64; 3],
+}
+
+impl SavedPatrol {
+    pub fn distance(&self) -> f64 {
+        (self.b[0] - self.a[0]).hypot(self.b[1] - self.a[1])
+    }
+}
+
+pub fn validate_patrols(patrols: &[SavedPatrol]) -> Result<(), String> {
+    if patrols.len() > MAX_SAVED_PATROLS {
+        return Err(format!(
+            "Saved patrols cannot exceed {MAX_SAVED_PATROLS} routes."
+        ));
+    }
+    for patrol in patrols {
+        let name = patrol.name.trim();
+        if name.is_empty() || name.len() > 48 || name.chars().any(char::is_control) {
+            return Err(
+                "Patrol name must be 1 to 48 characters without control characters.".into(),
+            );
+        }
+        if patrol.area.len() > 64 || patrol.area.chars().any(char::is_control) {
+            return Err(
+                "Patrol area exceeds its length limit or contains control characters.".into(),
+            );
+        }
+        if !patrol
+            .a
+            .iter()
+            .chain(patrol.b.iter())
+            .all(|v| v.is_finite())
+        {
+            return Err("Saved patrol coordinates must be finite numbers.".into());
+        }
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
@@ -30,6 +78,7 @@ pub struct Settings {
     pub only_monsters: bool,
     pub poll_ms: u64,
     pub combat: crate::combat::Config,
+    pub saved_patrols: Vec<SavedPatrol>,
 }
 
 impl Default for Settings {
@@ -49,6 +98,7 @@ impl Default for Settings {
             only_monsters: true,
             poll_ms: 250,
             combat: crate::combat::Config::default(),
+            saved_patrols: Vec::new(),
         }
     }
 }
@@ -56,6 +106,7 @@ impl Default for Settings {
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
         self.combat.validate()?;
+        validate_patrols(&self.saved_patrols)?;
         if !matches!(self.feat_faction.as_str(), "" | "Hero" | "Villain") {
             return Err("Choose All, Hero or Villain for the feat faction filter.".into());
         }
@@ -104,6 +155,21 @@ impl Settings {
     pub fn save(&self) -> Result<(), String> {
         let path = config_path().ok_or("The configuration directory is unavailable.")?;
         self.save_path(&path)
+    }
+
+    /// Persist only saved patrol routes, preserving unapplied preferences.
+    pub fn save_patrols(patrols: &[SavedPatrol]) -> Result<(), String> {
+        let path = config_path().ok_or("The configuration directory is unavailable.")?;
+        Self::save_patrols_path(&path, patrols)
+    }
+    fn save_patrols_path(path: &Path, patrols: &[SavedPatrol]) -> Result<(), String> {
+        validate_patrols(patrols)?;
+        let (mut saved, warning) = load_path(path);
+        if let Some(warning) = warning {
+            return Err(warning);
+        }
+        saved.saved_patrols = patrols.to_vec();
+        saved.save_path(path)
     }
 
     /// Persist only the Combat editor, preserving unapplied preferences.
@@ -629,5 +695,46 @@ mod tests {
             fs::read_dir(dir.path().parent().unwrap()).unwrap().count(),
             1
         );
+    }
+
+    #[test]
+    fn saved_patrols_validate_and_persist_independently() {
+        let dir = TempDir::new();
+        let path = dir.path();
+        let mut base = Settings::default();
+        base.poll_ms = 350;
+        base.save_path(&path).unwrap();
+
+        let route = SavedPatrol {
+            name: "Metro loop".into(),
+            area: "MMET101".into(),
+            a: [-2481.4, -10260.5, 156.5],
+            b: [-2581.5, 10202.3, 154.5],
+        };
+        assert!(route.distance() > 20_400.0);
+        Settings::save_patrols_path(&path, std::slice::from_ref(&route)).unwrap();
+        let (loaded, warning) = load_path(&path);
+        assert!(warning.is_none());
+        assert_eq!(loaded.poll_ms, 350);
+        assert_eq!(loaded.saved_patrols, vec![route.clone()]);
+
+        for bad in [
+            SavedPatrol {
+                name: "   ".into(),
+                ..route.clone()
+            },
+            SavedPatrol {
+                name: "bad\nname".into(),
+                ..route.clone()
+            },
+            SavedPatrol {
+                a: [f64::NAN, 0.0, 0.0],
+                ..route.clone()
+            },
+        ] {
+            assert!(Settings::save_patrols_path(&path, &[bad]).is_err());
+        }
+        let too_many = vec![route; MAX_SAVED_PATROLS + 1];
+        assert!(Settings::save_patrols_path(&path, &too_many).is_err());
     }
 }

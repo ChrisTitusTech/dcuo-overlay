@@ -432,6 +432,7 @@ impl Probe {
             options.smoke.is_none(),
         );
         combat.set_only_monsters(preferences.only_monsters);
+        combat.set_saved_patrols(preferences.saved_patrols.clone());
         if options.combat {
             combat.prepare_requested_abilities();
         }
@@ -784,6 +785,18 @@ impl eframe::App for Probe {
 
 impl Probe {
     fn persist_combat_save(&mut self) {
+        if let Some(patrols) = self.combat.take_saved_patrols() {
+            self.preferences.saved_patrols = patrols.clone();
+            let msg = if self.smoke.is_some() {
+                "Smoke mode: saved patrols not persisted".into()
+            } else {
+                match Settings::save_patrols(&patrols) {
+                    Ok(()) => "Saved patrol routes".into(),
+                    Err(error) => error,
+                }
+            };
+            self.set_preference_status(msg);
+        }
         if let Some(config) = self.combat.take_save() {
             self.preferences.combat = config.clone();
             self.controller
@@ -812,6 +825,11 @@ impl Probe {
             .native
             .as_ref()
             .and_then(|sample| sample.combat.as_deref());
+        self.combat.set_patrol_area(
+            view.native
+                .as_ref()
+                .and_then(|sample| sample.area_key.as_deref()),
+        );
 
         egui::Panel::bottom("hud-dock-footer")
             .frame(egui::Frame::new().inner_margin(egui::Margin::symmetric(0, 4)))
