@@ -15,7 +15,7 @@ use std::{
 };
 #[path = "camp_return.rs"]
 mod camp_return;
-use camp_return::{CampReturn, Step};
+use camp_return::{CampReturn, PatrolWatchdog, Step};
 
 #[cfg(target_os = "linux")]
 #[path = "combat_input_linux.rs"]
@@ -1248,6 +1248,8 @@ fn run(shared: Arc<Shared>) {
     let mut tracked_patrol: Option<Arc<PatrolRoute>> = None;
     let mut patrol_index: usize = 0;
     let mut patrol_engaging: bool = false;
+    let mut patrol_watchdog = PatrolWatchdog::default();
+    let mut exit_flight_after: Option<Instant> = None;
     let mut next_activity: Option<Instant> = None;
     let mut preflight_after: Option<Instant> = None;
     let mut preflight_sequence: Option<u64> = None;
@@ -1906,6 +1908,7 @@ fn run(shared: Arc<Shared>) {
                                 .is_none_or(|old| !Arc::ptr_eq(old, route))
                             {
                                 camp_return = CampReturn::default();
+                                patrol_watchdog.reset();
                                 patrol_index = route.start_index.min(1);
                                 tracked_patrol = Some(route.clone());
                             }
@@ -1919,9 +1922,11 @@ fn run(shared: Arc<Shared>) {
                                 camp_return = CampReturn::default();
                                 tracked_camp = Some(anchor.clone());
                             }
+                            patrol_watchdog.reset();
                             tracked_patrol = None;
                             Some((anchor, None))
                         } else {
+                            patrol_watchdog.reset();
                             tracked_camp = None;
                             tracked_patrol = None;
                             None
@@ -1979,6 +1984,7 @@ fn run(shared: Arc<Shared>) {
                             }
                             CampDecision::Arrived(drift) => {
                                 camp_return = CampReturn::default();
+                                patrol_watchdog.reset();
                                 if is_patrol {
                                     let next_index = 1 - patrol_index;
                                     let next_label = PatrolRoute::label(next_index);
@@ -2013,6 +2019,7 @@ fn run(shared: Arc<Shared>) {
                         if !patrol_engaging {
                             patrol_engaging = true;
                             camp_return = CampReturn::default();
+                            patrol_watchdog.pause();
                             crate::combat_log::record("patrol", "holding for hostile monster in range");
                         }
                     } else if patrol_pending && patrol_engaging {
@@ -2037,6 +2044,34 @@ fn run(shared: Arc<Shared>) {
                                 }
                             }
                             let pos = s.player.position.as_ref().ok_or("Movement position missing")?;
+                            if is_patrol {
+                                if patrol_watchdog.waiting_cooldown(now) {
+                                    idle_camp_capture = Some(s.capture_start);
+                                    return Ok(());
+                                }
+                                if patrol_watchdog.observe(now, pos.value.xyz) {
+                                    let next_index = 1 - patrol_index;
+                                    let next_label = PatrolRoute::label(next_index);
+                                    patrol_index = next_index;
+                                    if let Ok(mut m) = shared.mailbox.lock() {
+                                        m.patrol_target = next_index;
+                                    }
+                                    camp_return = CampReturn::default();
+                                    patrol_watchdog.record_redirect(now);
+                                    crate::combat_log::record(
+                                        "patrol",
+                                        format!(
+                                            "stationary too long near {label} ({drift:.0}u); forcing return to {next_label}"
+                                        ),
+                                    );
+                                    publish(
+                                        &shared,
+                                        State::Armed,
+                                        format!("Patrol stuck; forcing return to {next_label}"),
+                                    );
+                                    return Ok(());
+                                }
+                            }
                             let offset = [anchor.xyz[0] - pos.value.xyz[0], anchor.xyz[1] - pos.value.xyz[1]];
                             if camp_return.heading.observe(s.capture_start, offset) {
                                 crate::combat_log::record(
@@ -2075,15 +2110,35 @@ fn run(shared: Arc<Shared>) {
                                     return Ok(());
                                 }
                                 Step::Hold => {
-                                    publish(
-                                        &shared,
-                                        State::Armed,
-                                        if is_patrol {
-                                            "Patrol paused until closer to waypoint or reset"
-                                        } else {
-                                            "Camp paused until closer to anchor or reset"
-                                        },
-                                    );
+                                    if is_patrol {
+                                        let next_index = 1 - patrol_index;
+                                        let next_label = PatrolRoute::label(next_index);
+                                        patrol_index = next_index;
+                                        if let Ok(mut m) = shared.mailbox.lock() {
+                                            m.patrol_target = next_index;
+                                        }
+                                        camp_return = CampReturn::default();
+                                        patrol_watchdog.record_redirect(now);
+                                        crate::combat_log::record(
+                                            "patrol",
+                                            format!(
+                                                "stuck toward {label} ({drift:.0}u); forcing return to {next_label}"
+                                            ),
+                                        );
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            format!(
+                                                "Patrol stuck toward {label}; forcing return to {next_label}"
+                                            ),
+                                        );
+                                    } else {
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            "Camp paused until closer to anchor or reset",
+                                        );
+                                    }
                                     return Ok(());
                                 }
                             }
@@ -2113,55 +2168,146 @@ fn run(shared: Arc<Shared>) {
                             } else {
                                 anchor.xyz.map(|v| v as f32)
                             };
-                            let outcome = client.move_step(
-                                &s.binding, step_goal, CampAnchor::ARRIVAL_RADIUS as f32, camp_return.heading.bias, move_deadline,
-                                || {
-                                    if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
-                                        emergency_stop();
-                                        shared.stop.store(true, Ordering::Release);
-                                    }
-                                    let still_active = shared.mailbox.lock().is_ok_and(|m| {
-                                        if let Some(ref route) = cancel_patrol {
-                                            m.patrol.as_ref().is_some_and(|p| Arc::ptr_eq(p, route))
-                                        } else if let Some(ref camp) = cancel_camp {
-                                            m.camp.as_ref().is_some_and(|a| Arc::ptr_eq(a, camp))
-                                        } else {
-                                            false
-                                        }
-                                    });
-                                    shared.stop.load(Ordering::Acquire)
-                                        || Instant::now() >= move_deadline
-                                        || l.cancelled()
-                                        || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
-                                        || arm_generation != cancellation_generation()
-                                        || shared.authorization_epoch.load(Ordering::Acquire) != epoch
-                                        || !still_active
-                                        || backend.validate(&s.binding, shared.experimental).is_err()
-                                },
-                            )?;
-                            let guard = native_action_result(outcome, &mut dispatch_started, &mut budget, "movement");
-                            budget.movement_finished(Instant::now(), guard.is_some());
-                            if let Some(reason) = guard {
-                                camp_return.heading.interrupt();
-                                if client.needs_reconnect() {
-                                    return Err(format!("Native movement bridge needs reconnect: {reason}"));
+                            let mut is_cancelled = || {
+                                if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
+                                    emergency_stop();
+                                    shared.stop.store(true, Ordering::Release);
                                 }
-                                publish(
-                                    &shared,
-                                    State::Armed,
-                                    format!(
-                                        "{} paused: {reason}",
-                                        if is_patrol { "Patrol" } else { "Camp return" }
-                                    ),
-                                );
-                            } else {
-                                camp_return.heading.acknowledge(Instant::now(), offset);
-                                let message = if is_patrol {
-                                    format!("Patrolling to {label} ({drift:.0}u)")
-                                } else {
-                                    format!("Returning to camp ({drift:.0}u)")
-                                };
-                                publish(&shared, State::Executing, message);
+                                let still_active = shared.mailbox.lock().is_ok_and(|m| {
+                                    if let Some(ref route) = cancel_patrol {
+                                        m.patrol.as_ref().is_some_and(|p| Arc::ptr_eq(p, route))
+                                    } else if let Some(ref camp) = cancel_camp {
+                                        m.camp.as_ref().is_some_and(|a| Arc::ptr_eq(a, camp))
+                                    } else {
+                                        false
+                                    }
+                                });
+                                shared.stop.load(Ordering::Acquire)
+                                    || Instant::now() >= move_deadline
+                                    || l.cancelled()
+                                    || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
+                                    || arm_generation != cancellation_generation()
+                                    || shared.authorization_epoch.load(Ordering::Acquire) != epoch
+                                    || !still_active
+                                    || backend.validate(&s.binding, shared.experimental).is_err()
+                            };
+                            let outcome = client.move_step(
+                                &s.binding,
+                                step_goal,
+                                CampAnchor::ARRIVAL_RADIUS as f32,
+                                camp_return.heading.bias,
+                                move_deadline,
+                                &mut is_cancelled,
+                            )?;
+                            match outcome {
+                                crate::native_bridge::MoveActionResult::FlightModeActive(reason) => {
+                                    dispatch_started = false;
+                                    let now = Instant::now();
+                                    camp_return.pause_stall(now);
+                                    patrol_watchdog.pause();
+                                    if exit_flight_after.is_some_and(|until| now < until) {
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            format!(
+                                                "{} waiting to exit flight mode: {reason}",
+                                                if is_patrol { "Patrol" } else { "Camp return" }
+                                            ),
+                                        );
+                                        return Ok(());
+                                    }
+                                    crate::combat_log::record(
+                                        if is_patrol { "patrol" } else { "camp" },
+                                        "flight mode detected; exiting via native Supermove toggle",
+                                    );
+                                    publish(
+                                        &shared,
+                                        State::Executing,
+                                        "Exiting flight mode before moving",
+                                    );
+                                    dispatch_started = true;
+                                    let exit_outcome = client.exit_flight(
+                                        &s.binding,
+                                        move_deadline,
+                                        &mut is_cancelled,
+                                    )?;
+                                    exit_flight_after =
+                                        Some(Instant::now() + Duration::from_millis(1500));
+                                    let exit_guard = native_action_result(
+                                        exit_outcome,
+                                        &mut dispatch_started,
+                                        &mut budget,
+                                        "exit flight",
+                                    );
+                                    budget.movement_finished(Instant::now(), exit_guard.is_some());
+                                    if let Some(why) = exit_guard {
+                                        if client.needs_reconnect() {
+                                            return Err(format!(
+                                                "Native movement bridge needs reconnect: {why}"
+                                            ));
+                                        }
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            format!(
+                                                "{} paused in flight mode: {why}",
+                                                if is_patrol { "Patrol" } else { "Camp return" }
+                                            ),
+                                        );
+                                    } else {
+                                        crate::combat_log::record(
+                                            if is_patrol { "patrol" } else { "camp" },
+                                            "exited flight mode; waiting for fresh grounded observation",
+                                        );
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            "Exited flight mode; resuming movement",
+                                        );
+                                    }
+                                }
+                                crate::native_bridge::MoveActionResult::Moved => {
+                                    let _ = native_action_result(
+                                        crate::native_bridge::NativeActionResult::Completed,
+                                        &mut dispatch_started,
+                                        &mut budget,
+                                        "movement",
+                                    );
+                                    budget.movement_finished(Instant::now(), false);
+                                    camp_return.heading.acknowledge(Instant::now(), offset);
+                                    let message = if is_patrol {
+                                        format!("Patrolling to {label} ({drift:.0}u)")
+                                    } else {
+                                        format!("Returning to camp ({drift:.0}u)")
+                                    };
+                                    publish(&shared, State::Executing, message);
+                                }
+                                crate::native_bridge::MoveActionResult::Guarded(reason) => {
+                                    let guard = native_action_result(
+                                        crate::native_bridge::NativeActionResult::Guarded(reason),
+                                        &mut dispatch_started,
+                                        &mut budget,
+                                        "movement",
+                                    )
+                                    .unwrap_or_default();
+                                    let now = Instant::now();
+                                    camp_return.pause_stall(now);
+                                    patrol_watchdog.pause();
+                                    budget.movement_finished(now, true);
+                                    if client.needs_reconnect() {
+                                        return Err(format!(
+                                            "Native movement bridge needs reconnect: {guard}"
+                                        ));
+                                    }
+                                    publish(
+                                        &shared,
+                                        State::Armed,
+                                        format!(
+                                            "{} paused: {guard}",
+                                            if is_patrol { "Patrol" } else { "Camp return" }
+                                        ),
+                                    );
+                                }
                             }
                         }
                         Ok(())

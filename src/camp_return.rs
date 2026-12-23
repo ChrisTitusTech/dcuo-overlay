@@ -85,6 +85,62 @@ impl Heading {
     }
 }
 
+pub(super) const PATROL_STUCK_RADIUS: f64 = 25.0;
+pub(super) const PATROL_STUCK_TIMEOUT: Duration = Duration::from_secs(30);
+pub(super) const PATROL_REDIRECT_COOLDOWN: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub(super) struct PatrolWatchdog {
+    anchor: Option<(Instant, [f64; 3])>,
+    redirect_after: Option<Instant>,
+    consecutive_stalls: u8,
+}
+
+impl PatrolWatchdog {
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn pause(&mut self) {
+        self.anchor = None;
+    }
+
+    pub(super) fn waiting_cooldown(&self, now: Instant) -> bool {
+        self.redirect_after.is_some_and(|until| now < until)
+    }
+
+    pub(super) fn record_redirect(&mut self, now: Instant) {
+        self.anchor = None;
+        self.consecutive_stalls = self.consecutive_stalls.saturating_add(1);
+        let delay = if self.consecutive_stalls == 1 {
+            CAMP_RETRY
+        } else {
+            PATROL_REDIRECT_COOLDOWN
+        };
+        self.redirect_after = Some(now + delay);
+    }
+
+    /// Returns true once the player remains within `PATROL_STUCK_RADIUS`
+    /// horizontally for at least `PATROL_STUCK_TIMEOUT`.
+    pub(super) fn observe(&mut self, now: Instant, xyz: [f64; 3]) -> bool {
+        if !xyz.iter().all(|v| v.is_finite()) {
+            return false;
+        }
+        let Some((since, anchor)) = self.anchor else {
+            self.anchor = Some((now, xyz));
+            return false;
+        };
+        let moved = (xyz[0] - anchor[0]).hypot(xyz[1] - anchor[1]);
+        if moved > PATROL_STUCK_RADIUS {
+            self.anchor = Some((now, xyz));
+            self.consecutive_stalls = 0;
+            self.redirect_after = None;
+            return false;
+        }
+        now.duration_since(since) >= PATROL_STUCK_TIMEOUT
+    }
+}
+
 #[derive(Debug, PartialEq)]
 pub(super) enum Step {
     Move,
@@ -103,6 +159,17 @@ impl CampReturn {
     // same observation when the last position actually moved closer.
     pub(super) fn submitted(&mut self) {
         self.submitted = true;
+    }
+
+    /// Defer stall accounting when a movement attempt was blocked by a guard
+    /// (gameplay lock, flight mode, input conflict) so unattempted wait time
+    /// never burns the stall retry budget.
+    pub(super) fn pause_stall(&mut self, now: Instant) {
+        self.submitted = false;
+        self.heading.interrupt();
+        if let Some((_, best)) = self.best {
+            self.best = Some((now, best));
+        }
     }
 
     pub(super) fn observe(&mut self, capture: Instant, distance: f64, now: Instant) -> Step {
@@ -348,5 +415,48 @@ mod tests {
         assert_eq!(at(30000, 179.), Step::Wait);
         assert_eq!(at(31000, 168.), Step::Move);
         assert!(progress.active());
+    }
+
+    #[test]
+    fn guard_pause_preserves_distance_without_burning_stall_timer() {
+        let mut progress = CampReturn::default();
+        let start = Instant::now();
+        assert_eq!(progress.observe(start, 400., start), Step::Move);
+        progress.submitted();
+        // Simulated 80s gameplay lock refreshed by guard replies.
+        for sec in (4..=80).step_by(4) {
+            progress.pause_stall(start + Duration::from_secs(sec));
+        }
+        let unlocked = start + Duration::from_secs(82);
+        assert_eq!(progress.observe(unlocked, 400., unlocked), Step::Move);
+        let later = unlocked + Duration::from_secs(5);
+        assert_eq!(progress.observe(later, 400., later), Step::Stalled);
+    }
+
+    #[test]
+    fn patrol_watchdog_detects_stationary_loop_and_backs_off_repeated_stalls() {
+        let mut dog = PatrolWatchdog::default();
+        let start = Instant::now();
+        assert!(!dog.observe(start, [0., 0., 0.]));
+        assert!(!dog.observe(start + Duration::from_secs(29), [10., 10., 0.]));
+        assert!(dog.observe(start + Duration::from_secs(30), [10., 10., 0.]));
+
+        // First redirect uses short CAMP_RETRY cooldown.
+        let t1 = start + Duration::from_secs(30);
+        dog.record_redirect(t1);
+        assert!(dog.waiting_cooldown(t1 + Duration::from_millis(200)));
+        assert!(!dog.waiting_cooldown(t1 + CAMP_RETRY));
+
+        // Second consecutive stall uses longer PATROL_REDIRECT_COOLDOWN.
+        let t2 = t1 + Duration::from_secs(10);
+        dog.record_redirect(t2);
+        assert!(dog.waiting_cooldown(t2 + Duration::from_secs(4)));
+        assert!(!dog.waiting_cooldown(t2 + PATROL_REDIRECT_COOLDOWN));
+
+        // Actual movement clears the stall counter and cooldown.
+        let t3 = t2 + Duration::from_secs(6);
+        assert!(!dog.observe(t3, [0., 0., 0.]));
+        assert!(!dog.observe(t3 + Duration::from_secs(1), [100., 0., 0.]));
+        assert!(!dog.waiting_cooldown(t3 + Duration::from_secs(1)));
     }
 }
