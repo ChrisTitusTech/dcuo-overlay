@@ -329,6 +329,7 @@ pub fn parse_pactl_sink_inputs_with_clients(
     results
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn sink_inputs_need_clients(output: &str) -> bool {
     let mut has_id = false;
     let mut has_client = false;
