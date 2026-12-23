@@ -88,6 +88,58 @@ impl Heading {
 pub(super) const PATROL_STUCK_RADIUS: f64 = 25.0;
 pub(super) const PATROL_STUCK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const PATROL_REDIRECT_COOLDOWN: Duration = Duration::from_secs(5);
+pub(super) const EXIT_FLIGHT_SETTLE: Duration = Duration::from_millis(2500);
+pub(super) const MAX_EXIT_FLIGHT_ATTEMPTS: u8 = 2;
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ExitFlightDecision {
+    Send(u8),
+    Wait,
+    Exhausted { attempts: u8, first: bool },
+}
+
+/// Bounds retries of the `GBA_TOGGLESUPERMOVE` toggle so a delayed transition
+/// cannot repeatedly flip flight mode back on.
+#[derive(Default)]
+pub(super) struct ExitFlightGuard {
+    after: Option<Instant>,
+    attempts: u8,
+    logged_exhausted: bool,
+}
+
+impl ExitFlightGuard {
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn decide(&mut self, now: Instant) -> ExitFlightDecision {
+        if self.after.is_some_and(|until| now < until) {
+            return ExitFlightDecision::Wait;
+        }
+        if self.attempts >= MAX_EXIT_FLIGHT_ATTEMPTS {
+            let first = !self.logged_exhausted;
+            self.logged_exhausted = true;
+            return ExitFlightDecision::Exhausted {
+                attempts: self.attempts,
+                first,
+            };
+        }
+        ExitFlightDecision::Send(self.attempts + 1)
+    }
+
+    pub(super) fn record_attempt(&mut self, now: Instant) {
+        self.attempts = self.attempts.saturating_add(1);
+        self.after = Some(now + EXIT_FLIGHT_SETTLE);
+    }
+
+    pub(super) fn refresh_settle(&mut self, now: Instant) {
+        self.after = Some(now + EXIT_FLIGHT_SETTLE);
+    }
+
+    pub(super) fn rollback_guarded(&mut self) {
+        self.attempts = self.attempts.saturating_sub(1);
+    }
+}
 
 #[derive(Default)]
 pub(super) struct PatrolWatchdog {
@@ -458,5 +510,54 @@ mod tests {
         assert!(!dog.observe(t3, [0., 0., 0.]));
         assert!(!dog.observe(t3 + Duration::from_secs(1), [100., 0., 0.]));
         assert!(!dog.waiting_cooldown(t3 + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn exit_flight_guard_waits_for_settle_caps_toggles_and_resets() {
+        let mut guard = ExitFlightGuard::default();
+        let t0 = Instant::now();
+        assert_eq!(guard.decide(t0), ExitFlightDecision::Send(1));
+        guard.record_attempt(t0);
+        // Simulate a slow acknowledgement arriving after 3s; settle restarts from return time.
+        let slow_return = t0 + Duration::from_secs(3);
+        guard.refresh_settle(slow_return);
+        assert_eq!(
+            guard.decide(slow_return + Duration::from_millis(1500)),
+            ExitFlightDecision::Wait
+        );
+        assert_eq!(
+            guard.decide(slow_return + EXIT_FLIGHT_SETTLE),
+            ExitFlightDecision::Send(2)
+        );
+        guard.record_attempt(slow_return + EXIT_FLIGHT_SETTLE);
+        guard.rollback_guarded();
+        assert_eq!(
+            guard.decide(slow_return + EXIT_FLIGHT_SETTLE + Duration::from_secs(1)),
+            ExitFlightDecision::Wait
+        );
+        assert_eq!(
+            guard.decide(slow_return + EXIT_FLIGHT_SETTLE * 2),
+            ExitFlightDecision::Send(2)
+        );
+        guard.record_attempt(slow_return + EXIT_FLIGHT_SETTLE * 2);
+        assert_eq!(
+            guard.decide(slow_return + EXIT_FLIGHT_SETTLE * 3),
+            ExitFlightDecision::Exhausted {
+                attempts: MAX_EXIT_FLIGHT_ATTEMPTS,
+                first: true,
+            }
+        );
+        assert_eq!(
+            guard.decide(slow_return + EXIT_FLIGHT_SETTLE * 4),
+            ExitFlightDecision::Exhausted {
+                attempts: MAX_EXIT_FLIGHT_ATTEMPTS,
+                first: false,
+            }
+        );
+        guard.reset();
+        assert_eq!(
+            guard.decide(slow_return + EXIT_FLIGHT_SETTLE * 4),
+            ExitFlightDecision::Send(1)
+        );
     }
 }

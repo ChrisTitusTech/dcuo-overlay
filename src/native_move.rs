@@ -571,13 +571,9 @@ pub fn prepare(
         return Err("Native movement axis delegate is bound".into());
     }
     let cinematic = word(&r.guard.watch(add(controller, 0x4c0)?, 4)?, 0);
+    let lock_counter = word(&r.guard.watch(add(pawn, 0x720)?, 4)?, 0);
     let locks = word(&r.guard.watch(add(pawn, 0x564)?, 4)?, 0);
-    if cinematic & (0x20000 | 0x04000000) != 0
-        || word(&r.guard.watch(add(pawn, 0x720)?, 4)?, 0) != 0
-        || locks & (0x4000 | 0x10000 | 0x20000 | 0x80000 | 0x800000 | 0x2000000 | 0x4000000) != 0
-    {
-        return Err("Native movement gameplay locked".into());
-    }
+    check_gameplay_locks("Native movement", cinematic, lock_counter, locks, None)?;
     let (flight_active, _) = flight_mode_active(&mut r, pawn)?;
     let (left_x_key, left_y_key) = bindings(&mut r, input)?;
     let prepared = Instant::now();
@@ -647,13 +643,9 @@ pub fn prepare_exit_flight(
         return Err("Native exit-flight input owner changed".into());
     }
     let cinematic = word(&r.guard.watch(add(controller, 0x4c0)?, 4)?, 0);
+    let lock_counter = word(&r.guard.watch(add(pawn, 0x720)?, 4)?, 0);
     let locks = word(&r.guard.watch(add(pawn, 0x564)?, 4)?, 0);
-    if cinematic & (0x20000 | 0x04000000) != 0
-        || word(&r.guard.watch(add(pawn, 0x720)?, 4)?, 0) != 0
-        || locks & (0x4000 | 0x10000 | 0x20000 | 0x80000 | 0x800000 | 0x2000000 | 0x4000000) != 0
-    {
-        return Err("Native exit-flight gameplay locked".into());
-    }
+    check_gameplay_locks("Native exit-flight", cinematic, lock_counter, locks, None)?;
     let (in_flight, move_flags) = flight_mode_active(&mut r, pawn)?;
     if !in_flight {
         return Err("Already in normal movement mode".into());

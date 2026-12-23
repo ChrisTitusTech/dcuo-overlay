@@ -57,15 +57,17 @@ pub fn verify(
         return Err("Native recovery player health unavailable".into());
     }
     let cinematic = word(&coherent(add(controller, 0x4c0)?, 4)?, 0);
+    let lock_counter = word(&coherent(add(pawn, 0x720)?, 4)?, 0);
     let locks = word(&coherent(add(pawn, 0x564)?, 4)?, 0);
     let manager = pointer(wide(&coherent(add(base, 0x2165190)?, 8)?, 0))?;
-    if cinematic & (0x20000 | 0x04000000) != 0
-        || locks & (0x4000 | 0x10000 | 0x20000 | 0x80000 | 0x800000 | 0x2000000 | 0x4000000) != 0
-        || word(&coherent(add(pawn, 0x720)?, 4)?, 0) != 0
-        || word(&coherent(add(manager, 0x34)?, 4)?, 0) != 33
-    {
-        return Err("Native recovery gameplay locked".into());
-    }
+    let manager_state = word(&coherent(add(manager, 0x34)?, 4)?, 0);
+    check_gameplay_locks(
+        "Native recovery",
+        cinematic,
+        lock_counter,
+        locks,
+        Some(manager_state),
+    )?;
     let queue = coherent(add(pawn, 0x1120)?, 8)?;
     let last_input = coherent(add(input, 0x2ba)?, 1)?;
     quiescent(&queue, &last_input)?;

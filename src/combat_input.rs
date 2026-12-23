@@ -15,7 +15,7 @@ use std::{
 };
 #[path = "camp_return.rs"]
 mod camp_return;
-use camp_return::{CampReturn, PatrolWatchdog, Step};
+use camp_return::{CampReturn, ExitFlightDecision, ExitFlightGuard, PatrolWatchdog, Step};
 
 #[cfg(target_os = "linux")]
 #[path = "combat_input_linux.rs"]
@@ -208,6 +208,7 @@ pub(crate) struct PatrolRoute {
 impl PatrolRoute {
     const STEP_HORIZON: f64 = 2_000.0;
     const STEP_VERTICAL_LIMIT: f64 = 350.0;
+    const MAX_VERTICAL_DRIFT: f64 = 400.0;
 
     pub(crate) fn new(points: [CampAnchor; 2], current: Option<&CampAnchor>) -> Option<Self> {
         let [a, b] = &points;
@@ -245,6 +246,20 @@ impl PatrolRoute {
         };
         let tz = pos[2] + dz.clamp(-Self::STEP_VERTICAL_LIMIT, Self::STEP_VERTICAL_LIMIT);
         [tx as f32, ty as f32, tz as f32]
+    }
+    pub(crate) fn elevation_offset(&self, z: f64) -> f64 {
+        let low = self.points[0].xyz[2].min(self.points[1].xyz[2]);
+        let high = self.points[0].xyz[2].max(self.points[1].xyz[2]);
+        if !z.is_finite() || !low.is_finite() || !high.is_finite() {
+            return f64::INFINITY;
+        }
+        if z < low {
+            low - z
+        } else if z > high {
+            z - high
+        } else {
+            0.0
+        }
     }
     pub(crate) fn distance(&self) -> f64 {
         self.points[0].distance_to(&self.points[1])
@@ -1248,8 +1263,9 @@ fn run(shared: Arc<Shared>) {
     let mut tracked_patrol: Option<Arc<PatrolRoute>> = None;
     let mut patrol_index: usize = 0;
     let mut patrol_engaging: bool = false;
+    let mut patrol_elevation_paused: bool = false;
     let mut patrol_watchdog = PatrolWatchdog::default();
-    let mut exit_flight_after: Option<Instant> = None;
+    let mut exit_flight_guard = ExitFlightGuard::default();
     let mut next_activity: Option<Instant> = None;
     let mut preflight_after: Option<Instant> = None;
     let mut preflight_sequence: Option<u64> = None;
@@ -1909,6 +1925,8 @@ fn run(shared: Arc<Shared>) {
                             {
                                 camp_return = CampReturn::default();
                                 patrol_watchdog.reset();
+                                patrol_elevation_paused = false;
+                                exit_flight_guard.reset();
                                 patrol_index = route.start_index.min(1);
                                 tracked_patrol = Some(route.clone());
                             }
@@ -1920,13 +1938,17 @@ fn run(shared: Arc<Shared>) {
                                 .is_none_or(|old| !Arc::ptr_eq(old, anchor))
                             {
                                 camp_return = CampReturn::default();
+                                exit_flight_guard.reset();
                                 tracked_camp = Some(anchor.clone());
                             }
                             patrol_watchdog.reset();
+                            patrol_elevation_paused = false;
                             tracked_patrol = None;
                             Some((anchor, None))
                         } else {
                             patrol_watchdog.reset();
+                            patrol_elevation_paused = false;
+                            exit_flight_guard.reset();
                             tracked_camp = None;
                             tracked_patrol = None;
                             None
@@ -2036,14 +2058,61 @@ fn run(shared: Arc<Shared>) {
                             let is_patrol = active_patrol.is_some();
                             let label = PatrolRoute::label(patrol_index);
                             let now = Instant::now();
+                            let pos = s.player.position.as_ref().ok_or("Movement position missing")?;
+                            // Fail closed before sending horizontal movement when outside the route
+                            // elevation envelope (until Snapshot exposes flight state directly, this
+                            // intentionally pauses rather than invoking move_step while far off-plane).
+                            if let Some(ref route) = active_patrol {
+                                let vdrift = route.elevation_offset(pos.value.xyz[2]);
+                                if !vdrift.is_finite() || vdrift > PatrolRoute::MAX_VERTICAL_DRIFT {
+                                    camp_return.pause_stall(now);
+                                    patrol_watchdog.pause();
+                                    if !patrol_elevation_paused {
+                                        patrol_elevation_paused = true;
+                                        let low = route.points[0].xyz[2].min(route.points[1].xyz[2]);
+                                        let high = route.points[0].xyz[2].max(route.points[1].xyz[2]);
+                                        crate::combat_log::record(
+                                            "patrol",
+                                            format!(
+                                                "paused: vertical drift {vdrift:.0}u outside route z=[{low:.0}, {high:.0}] (player z={:.0}); return to route elevation to resume",
+                                                pos.value.xyz[2]
+                                            ),
+                                        );
+                                    }
+                                    publish(
+                                        &shared,
+                                        State::Armed,
+                                        format!(
+                                            "Patrol paused: {vdrift:.0}u outside route elevation (z={:.0}); return to route elevation to resume",
+                                            pos.value.xyz[2]
+                                        ),
+                                    );
+                                    return Ok(());
+                                }
+                                if patrol_elevation_paused {
+                                    patrol_elevation_paused = false;
+                                    crate::combat_log::record(
+                                        "patrol",
+                                        format!(
+                                            "returned to route elevation (z={:.0}); resuming",
+                                            pos.value.xyz[2]
+                                        ),
+                                    );
+                                }
+                            }
                             if !camp_return.active() {
                                 if is_patrol {
-                                    crate::combat_log::record("patrol", format!("moving to {label} from {drift:.0}u"));
+                                    crate::combat_log::record(
+                                        "patrol",
+                                        format!(
+                                            "moving to {label} from {drift:.0}u (z={:.0})",
+                                            pos.value.xyz[2]
+                                        ),
+                                    );
                                 } else {
                                     crate::combat_log::record("camp", format!("returning from {drift:.0}u"));
                                 }
                             }
-                            let pos = s.player.position.as_ref().ok_or("Movement position missing")?;
                             if is_patrol {
                                 if patrol_watchdog.waiting_cooldown(now) {
                                     idle_camp_capture = Some(s.capture_start);
@@ -2205,34 +2274,60 @@ fn run(shared: Arc<Shared>) {
                                     let now = Instant::now();
                                     camp_return.pause_stall(now);
                                     patrol_watchdog.pause();
-                                    if exit_flight_after.is_some_and(|until| now < until) {
-                                        publish(
-                                            &shared,
-                                            State::Armed,
-                                            format!(
-                                                "{} waiting to exit flight mode: {reason}",
-                                                if is_patrol { "Patrol" } else { "Camp return" }
-                                            ),
-                                        );
-                                        return Ok(());
-                                    }
+                                    let player_z = pos.value.xyz[2];
+                                    let attempt = match exit_flight_guard.decide(now) {
+                                        ExitFlightDecision::Wait => {
+                                            publish(
+                                                &shared,
+                                                State::Armed,
+                                                format!(
+                                                    "{} waiting to exit flight mode (z={player_z:.0}): {reason}",
+                                                    if is_patrol { "Patrol" } else { "Camp return" }
+                                                ),
+                                            );
+                                            return Ok(());
+                                        }
+                                        ExitFlightDecision::Exhausted { attempts, first } => {
+                                            if first {
+                                                crate::combat_log::record(
+                                                    if is_patrol { "patrol" } else { "camp" },
+                                                    format!(
+                                                        "flight mode remained active after {attempts} exit toggles (z={player_z:.0}); stopping further toggles (exit flight manually to resume)"
+                                                    ),
+                                                );
+                                            }
+                                            publish(
+                                                &shared,
+                                                State::Armed,
+                                                format!(
+                                                    "{} paused: flight mode active after {attempts} exit toggles (z={player_z:.0}); exit flight manually to resume",
+                                                    if is_patrol { "Patrol" } else { "Camp return" }
+                                                ),
+                                            );
+                                            return Ok(());
+                                        }
+                                        ExitFlightDecision::Send(attempt) => attempt,
+                                    };
                                     crate::combat_log::record(
                                         if is_patrol { "patrol" } else { "camp" },
-                                        "flight mode detected; exiting via native Supermove toggle",
+                                        format!(
+                                            "flight mode detected (z={player_z:.0}); exiting via native Supermove toggle (attempt {attempt}/{})",
+                                            camp_return::MAX_EXIT_FLIGHT_ATTEMPTS
+                                        ),
                                     );
                                     publish(
                                         &shared,
                                         State::Executing,
                                         "Exiting flight mode before moving",
                                     );
+                                    exit_flight_guard.record_attempt(now);
                                     dispatch_started = true;
                                     let exit_outcome = client.exit_flight(
                                         &s.binding,
                                         move_deadline,
                                         &mut is_cancelled,
                                     )?;
-                                    exit_flight_after =
-                                        Some(Instant::now() + Duration::from_millis(1500));
+                                    exit_flight_guard.refresh_settle(Instant::now());
                                     let exit_guard = native_action_result(
                                         exit_outcome,
                                         &mut dispatch_started,
@@ -2241,6 +2336,7 @@ fn run(shared: Arc<Shared>) {
                                     );
                                     budget.movement_finished(Instant::now(), exit_guard.is_some());
                                     if let Some(why) = exit_guard {
+                                        exit_flight_guard.rollback_guarded();
                                         if client.needs_reconnect() {
                                             return Err(format!(
                                                 "Native movement bridge needs reconnect: {why}"
@@ -2267,6 +2363,7 @@ fn run(shared: Arc<Shared>) {
                                     }
                                 }
                                 crate::native_bridge::MoveActionResult::Moved => {
+                                    exit_flight_guard.reset();
                                     let _ = native_action_result(
                                         crate::native_bridge::NativeActionResult::Completed,
                                         &mut dispatch_started,
@@ -3143,6 +3240,21 @@ mod tests {
         let route = PatrolRoute::new([a.clone(), b.clone()], Some(&b)).unwrap();
         assert_eq!(route.start_index, 0);
         assert!((route.distance() - 300.).abs() < 1e-6);
+        assert_eq!(route.elevation_offset(0.), 0.);
+        assert_eq!(route.elevation_offset(400.), 400.);
+        assert!(route.elevation_offset(401.) > PatrolRoute::MAX_VERTICAL_DRIFT);
+        assert!(route.elevation_offset(-401.) > PatrolRoute::MAX_VERTICAL_DRIFT);
+        let sloped = PatrolRoute::new(
+            [
+                a.clone(),
+                CampAnchor::capture(&config, &snap_at(300., 0., 1_000., 1), now).unwrap(),
+            ],
+            None,
+        )
+        .unwrap();
+        assert_eq!(sloped.elevation_offset(500.), 0.);
+        assert_eq!(sloped.elevation_offset(1_200.), 200.);
+        assert!(!sloped.elevation_offset(f64::NAN).is_finite());
 
         // Camp and Patrol are mutually exclusive; Patrol reuses restricted InputMode::Camp.
         runtime.set_camp(Some(a.clone()));

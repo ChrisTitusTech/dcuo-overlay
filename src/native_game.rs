@@ -632,6 +632,43 @@ fn prepare(
     })
 }
 
+const GAMEPLAY_LOCK_MASK: u32 =
+    0x4000 | 0x10000 | 0x20000 | 0x80000 | 0x800000 | 0x2000000 | 0x4000000;
+const CINEMATIC_MODE_BIT: u32 = 0x20000;
+const LAST_INPUT_FROM_GAMEPAD_BIT: u32 = 0x04000000;
+
+fn check_gameplay_locks(
+    scope: &str,
+    cinematic: u32,
+    lock_counter: u32,
+    locks: u32,
+    manager_state: Option<u32>,
+) -> Result<(), String> {
+    if cinematic & CINEMATIC_MODE_BIT != 0 {
+        return Err(format!("{scope} gameplay locked: cinematic mode active"));
+    }
+    if lock_counter != 0 {
+        return Err(format!(
+            "{scope} gameplay locked: pawn lock counter {lock_counter}"
+        ));
+    }
+    let masked = locks & GAMEPLAY_LOCK_MASK;
+    if masked != 0 {
+        return Err(format!("{scope} gameplay locked: pawn flags 0x{masked:x}"));
+    }
+    if let Some(state) = manager_state
+        && state != 33
+    {
+        return Err(format!("{scope} gameplay locked: manager state {state}"));
+    }
+    if cinematic & LAST_INPUT_FROM_GAMEPAD_BIT != 0 {
+        return Err(format!(
+            "{scope} paused: gamepad input active (bLastInputFromGamepad)"
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -990,5 +1027,41 @@ mod tests {
             guard.get(0x10000, 4096).unwrap();
         }
         assert!(guard.get(0x10000, 1).is_err());
+    }
+
+    #[test]
+    fn check_gameplay_locks_distinguishes_gamepad_from_locks() {
+        assert!(check_gameplay_locks("Test", 0, 0, 0, Some(33)).is_ok());
+        assert!(
+            check_gameplay_locks("Test", LAST_INPUT_FROM_GAMEPAD_BIT, 0, 0, Some(33))
+                .unwrap_err()
+                .contains("gamepad input active")
+        );
+        assert!(
+            check_gameplay_locks(
+                "Test",
+                CINEMATIC_MODE_BIT | LAST_INPUT_FROM_GAMEPAD_BIT,
+                0,
+                0,
+                Some(33),
+            )
+            .unwrap_err()
+            .contains("cinematic mode active")
+        );
+        assert!(
+            check_gameplay_locks("Test", 0, 2, 0, Some(33))
+                .unwrap_err()
+                .contains("lock counter 2")
+        );
+        assert!(
+            check_gameplay_locks("Test", 0, 0, 0x20000, Some(33))
+                .unwrap_err()
+                .contains("0x20000")
+        );
+        assert!(
+            check_gameplay_locks("Test", 0, 0, 0, Some(13))
+                .unwrap_err()
+                .contains("manager state 13")
+        );
     }
 }

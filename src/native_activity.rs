@@ -268,13 +268,9 @@ pub fn prepare(
         return Err("Native activity player health unavailable".into());
     }
     let cinematic = word(&r.guard.watch(add(controller, 0x4c0)?, 4)?, 0);
+    let lock_counter = word(&r.guard.watch(add(pawn, 0x720)?, 4)?, 0);
     let locks = word(&r.guard.watch(add(pawn, 0x564)?, 4)?, 0);
-    if cinematic & (0x20000 | 0x04000000) != 0
-        || word(&r.guard.watch(add(pawn, 0x720)?, 4)?, 0) != 0
-        || locks & (0x4000 | 0x10000 | 0x20000 | 0x80000 | 0x800000 | 0x2000000 | 0x4000000) != 0
-    {
-        return Err("Native activity gameplay locked".into());
-    }
+    check_gameplay_locks("Native activity", cinematic, lock_counter, locks, None)?;
     let chat = r.guard.ptr(add(base, 0x2165400)?)?;
     if word(&r.guard.watch(add(chat, 0xc)?, 4)?, 0) != 0
         || r.guard.watch(add(input, 0x2b8)?, 1)?[0] != 0
