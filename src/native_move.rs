@@ -436,31 +436,182 @@ fn validate_supermove_script<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
     let refs: &[(usize, &[(&str, &str)])] = if down {
         &[
             (26, &[("DCCharacterPlayer", "Class"), ("DCGame", "Package")]),
-            (36, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
-            (46, &[("Pawn", "ObjectProperty"), ("Controller", "Class"), ("Engine", "Package")]),
-            (56, &[("Pawn", "ObjectProperty"), ("Controller", "Class"), ("Engine", "Package")]),
-            (107, &[("bIsInCharSelect", "BoolProperty"), ("DCCharacter", "Class"), ("DCGame", "Package")]),
-            (156, &[("currentMoveMode", "ObjectProperty"), ("DCCharacter", "Class"), ("DCGame", "Package")]),
-            (188, &[("ToggleMovementMode", "Function"), ("DCCharacterPlayer", "Class"), ("DCGame", "Package")]),
-            (202, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
-            (222, &[("ClearTimer", "Function"), ("Actor", "Class"), ("Engine", "Package")]),
-            (243, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
-            (265, &[("kTargetingTapDelay", "FloatProperty"), ("DCPlayerInput", "Class"), ("DCGame", "Package")]),
-            (291, &[("bUfoBoost", "BoolProperty"), ("DCPlayerInput", "Class"), ("DCGame", "Package")]),
-            (302, &[("bUfoBoost", "BoolProperty"), ("DCPlayerInput", "Class"), ("DCGame", "Package")]),
+            (
+                36,
+                &[
+                    ("Outer", "ObjectProperty"),
+                    ("Object", "Class"),
+                    ("Core", "Package"),
+                ],
+            ),
+            (
+                46,
+                &[
+                    ("Pawn", "ObjectProperty"),
+                    ("Controller", "Class"),
+                    ("Engine", "Package"),
+                ],
+            ),
+            (
+                56,
+                &[
+                    ("Pawn", "ObjectProperty"),
+                    ("Controller", "Class"),
+                    ("Engine", "Package"),
+                ],
+            ),
+            (
+                107,
+                &[
+                    ("bIsInCharSelect", "BoolProperty"),
+                    ("DCCharacter", "Class"),
+                    ("DCGame", "Package"),
+                ],
+            ),
+            (
+                156,
+                &[
+                    ("currentMoveMode", "ObjectProperty"),
+                    ("DCCharacter", "Class"),
+                    ("DCGame", "Package"),
+                ],
+            ),
+            (
+                188,
+                &[
+                    ("ToggleMovementMode", "Function"),
+                    ("DCCharacterPlayer", "Class"),
+                    ("DCGame", "Package"),
+                ],
+            ),
+            (
+                202,
+                &[
+                    ("Outer", "ObjectProperty"),
+                    ("Object", "Class"),
+                    ("Core", "Package"),
+                ],
+            ),
+            (
+                222,
+                &[
+                    ("ClearTimer", "Function"),
+                    ("Actor", "Class"),
+                    ("Engine", "Package"),
+                ],
+            ),
+            (
+                243,
+                &[
+                    ("Outer", "ObjectProperty"),
+                    ("Object", "Class"),
+                    ("Core", "Package"),
+                ],
+            ),
+            (
+                265,
+                &[
+                    ("kTargetingTapDelay", "FloatProperty"),
+                    ("DCPlayerInput", "Class"),
+                    ("DCGame", "Package"),
+                ],
+            ),
+            (
+                291,
+                &[
+                    ("bUfoBoost", "BoolProperty"),
+                    ("DCPlayerInput", "Class"),
+                    ("DCGame", "Package"),
+                ],
+            ),
+            (
+                302,
+                &[
+                    ("bUfoBoost", "BoolProperty"),
+                    ("DCPlayerInput", "Class"),
+                    ("DCGame", "Package"),
+                ],
+            ),
         ]
     } else {
         &[
-            (20, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
-            (30, &[("ReturnValue", "BoolProperty"), ("IsTimerActive", "Function"), ("Actor", "Class"), ("Engine", "Package")]),
-            (40, &[("IsTimerActive", "Function"), ("Actor", "Class"), ("Engine", "Package")]),
-            (61, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
-            (81, &[("ClearTimer", "Function"), ("Actor", "Class"), ("Engine", "Package")]),
-            (111, &[("DCCharacterPlayer", "Class"), ("DCGame", "Package")]),
-            (121, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
-            (131, &[("Pawn", "ObjectProperty"), ("Controller", "Class"), ("Engine", "Package")]),
-            (141, &[("Pawn", "ObjectProperty"), ("Controller", "Class"), ("Engine", "Package")]),
-            (186, &[("ToggleMovementMode", "Function"), ("DCCharacterPlayer", "Class"), ("DCGame", "Package")]),
+            (
+                20,
+                &[
+                    ("Outer", "ObjectProperty"),
+                    ("Object", "Class"),
+                    ("Core", "Package"),
+                ],
+            ),
+            (
+                30,
+                &[
+                    ("ReturnValue", "BoolProperty"),
+                    ("IsTimerActive", "Function"),
+                    ("Actor", "Class"),
+                    ("Engine", "Package"),
+                ],
+            ),
+            (
+                40,
+                &[
+                    ("IsTimerActive", "Function"),
+                    ("Actor", "Class"),
+                    ("Engine", "Package"),
+                ],
+            ),
+            (
+                61,
+                &[
+                    ("Outer", "ObjectProperty"),
+                    ("Object", "Class"),
+                    ("Core", "Package"),
+                ],
+            ),
+            (
+                81,
+                &[
+                    ("ClearTimer", "Function"),
+                    ("Actor", "Class"),
+                    ("Engine", "Package"),
+                ],
+            ),
+            (
+                111,
+                &[("DCCharacterPlayer", "Class"), ("DCGame", "Package")],
+            ),
+            (
+                121,
+                &[
+                    ("Outer", "ObjectProperty"),
+                    ("Object", "Class"),
+                    ("Core", "Package"),
+                ],
+            ),
+            (
+                131,
+                &[
+                    ("Pawn", "ObjectProperty"),
+                    ("Controller", "Class"),
+                    ("Engine", "Package"),
+                ],
+            ),
+            (
+                141,
+                &[
+                    ("Pawn", "ObjectProperty"),
+                    ("Controller", "Class"),
+                    ("Engine", "Package"),
+                ],
+            ),
+            (
+                186,
+                &[
+                    ("ToggleMovementMode", "Function"),
+                    ("DCCharacterPlayer", "Class"),
+                    ("DCGame", "Package"),
+                ],
+            ),
         ]
     };
     for (offset, path) in refs {
@@ -658,7 +809,14 @@ pub fn prepare_exit_flight(
     }
     validate_supermove_binding(&mut r, input)?;
     let [down, up] = r.functions(input_obj.class, ["SupermoveDown", "SupermoveUp"])?;
-    validate_supermove_script(&mut r, base, down, "SupermoveDown", true, SUPERMOVE_DOWN_DIGEST)?;
+    validate_supermove_script(
+        &mut r,
+        base,
+        down,
+        "SupermoveDown",
+        true,
+        SUPERMOVE_DOWN_DIGEST,
+    )?;
     validate_supermove_script(&mut r, base, up, "SupermoveUp", false, SUPERMOVE_UP_DIGEST)?;
     let prepared = Instant::now();
     r.guard.stable()?;
@@ -778,9 +936,21 @@ mod tests {
                 "FlightSuper",
                 "FlightRun",
             ];
-            put(&mut mem, TEST_BASE + 0x2177c50, &(TEST_NAMES as u64).to_le_bytes());
-            put(&mut mem, TEST_BASE + 0x2177c58, &(names.len() as u32).to_le_bytes());
-            put(&mut mem, TEST_BASE + 0x2177c5c, &(names.len() as u32).to_le_bytes());
+            put(
+                &mut mem,
+                TEST_BASE + 0x2177c50,
+                &(TEST_NAMES as u64).to_le_bytes(),
+            );
+            put(
+                &mut mem,
+                TEST_BASE + 0x2177c58,
+                &(names.len() as u32).to_le_bytes(),
+            );
+            put(
+                &mut mem,
+                TEST_BASE + 0x2177c5c,
+                &(names.len() as u32).to_le_bytes(),
+            );
             for (i, name) in names.iter().enumerate() {
                 let entry = 0x2200_0000 + i * 0x100;
                 put(&mut mem, TEST_NAMES + i * 8, &(entry as u64).to_le_bytes());
@@ -794,11 +964,27 @@ mod tests {
                 (0x4000_1000usize, 4u32, 0x4000_0000usize), // super mode obj
                 (0x4000_2000usize, 5u32, 0x4000_0000usize), // normal mode obj
             ];
-            put(&mut mem, TEST_BASE + 0x2177cd8, &(TEST_OBJECTS as u64).to_le_bytes());
-            put(&mut mem, TEST_BASE + 0x2177ce0, &(objs.len() as u32).to_le_bytes());
-            put(&mut mem, TEST_BASE + 0x2177ce4, &(objs.len() as u32).to_le_bytes());
+            put(
+                &mut mem,
+                TEST_BASE + 0x2177cd8,
+                &(TEST_OBJECTS as u64).to_le_bytes(),
+            );
+            put(
+                &mut mem,
+                TEST_BASE + 0x2177ce0,
+                &(objs.len() as u32).to_le_bytes(),
+            );
+            put(
+                &mut mem,
+                TEST_BASE + 0x2177ce4,
+                &(objs.len() as u32).to_le_bytes(),
+            );
             for (idx, (addr, name_idx, cls)) in objs.iter().enumerate() {
-                put(&mut mem, TEST_OBJECTS + idx * 8, &(*addr as u64).to_le_bytes());
+                put(
+                    &mut mem,
+                    TEST_OBJECTS + idx * 8,
+                    &(*addr as u64).to_le_bytes(),
+                );
                 let mut obj = vec![0u8; 0x54];
                 obj[8..12].copy_from_slice(&(idx as u32).to_le_bytes());
                 obj[0x44..0x48].copy_from_slice(&name_idx.to_le_bytes());
@@ -806,14 +992,26 @@ mod tests {
                 put(&mut mem, *addr, &obj);
             }
             put(&mut mem, TEST_PAWN + 0x560, &flags_560.to_le_bytes());
-            put(&mut mem, TEST_PAWN + SUPER_MOVE_MODE_OFF, &(0x4000_1000u64).to_le_bytes());
-            put(&mut mem, TEST_PAWN + NORMAL_MOVE_MODE_OFF, &(0x4000_2000u64).to_le_bytes());
+            put(
+                &mut mem,
+                TEST_PAWN + SUPER_MOVE_MODE_OFF,
+                &(0x4000_1000u64).to_le_bytes(),
+            );
+            put(
+                &mut mem,
+                TEST_PAWN + NORMAL_MOVE_MODE_OFF,
+                &(0x4000_2000u64).to_le_bytes(),
+            );
             let cur = if current_is_super {
                 0x4000_1000u64
             } else {
                 0x4000_2000u64
             };
-            put(&mut mem, TEST_PAWN + CURRENT_MOVE_MODE_OFF, &cur.to_le_bytes());
+            put(
+                &mut mem,
+                TEST_PAWN + CURRENT_MOVE_MODE_OFF,
+                &cur.to_le_bytes(),
+            );
             mem
         };
         let check = |mode_class: &str, flags: u32, is_super: bool| {
@@ -827,7 +1025,11 @@ mod tests {
             flight_mode_active(&mut r, TEST_PAWN).unwrap().0
         };
         // Normal running on a Flight character.
-        assert!(!check("DCMovementModeDiscFlight", ALLOW_MOVE_MODE_CHANGE, false));
+        assert!(!check(
+            "DCMovementModeDiscFlight",
+            ALLOW_MOVE_MODE_CHANGE,
+            false
+        ));
         // Flying via bSuperMoveOn flag.
         assert!(check(
             "DCMovementModeDiscFlight",
@@ -835,7 +1037,11 @@ mod tests {
             false
         ));
         // Flying via currentMoveMode == superMoveMode.
-        assert!(check("DCMovementModeDiscFlight", ALLOW_MOVE_MODE_CHANGE, true));
+        assert!(check(
+            "DCMovementModeDiscFlight",
+            ALLOW_MOVE_MODE_CHANGE,
+            true
+        ));
         // Standard Flight class.
         assert!(check("DCMovementModeFlight", SUPER_MOVE_ON, true));
         // Non-flight movement powers (Super Speed / Acrobatics) are left alone.
