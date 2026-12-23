@@ -14,6 +14,12 @@ pub enum NativeActionResult {
     Completed,
     Guarded(String),
 }
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MoveActionResult {
+    Moved,
+    FlightModeActive(String),
+    Guarded(String),
+}
 fn action_reply(
     outcome: wire::Outcome,
     expected: wire::Outcome,
@@ -596,6 +602,16 @@ impl Client {
         expires: Instant,
         mut cancelled: impl FnMut() -> bool,
     ) -> Result<NativeActionResult, String> {
+        let (outcome, reason) = self.await_outcome(sequence, expected, expires, &mut cancelled)?;
+        action_reply(outcome, expected, reason)
+    }
+    fn await_outcome(
+        &mut self,
+        sequence: u64,
+        expected: wire::Outcome,
+        expires: Instant,
+        cancelled: &mut impl FnMut() -> bool,
+    ) -> Result<(wire::Outcome, String), String> {
         let acknowledgement_deadline = Instant::now() + Duration::from_secs(3);
         let mut stop_sequence = None;
         loop {
@@ -644,7 +660,7 @@ impl Client {
                     if std::env::var_os("DCUO_NATIVE_TRACE").is_some() {
                         eprintln!("native reply: {}", reply.reason);
                     }
-                    return action_reply(reply.outcome, expected, reply.reason);
+                    return Ok((reply.outcome, reply.reason));
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
                 Err(_) => return Err("Native helper disconnected; outcome unknown".into()),
@@ -710,16 +726,16 @@ impl Client {
         heading_bias: i16,
         source_expires_at: Instant,
         mut cancelled: impl FnMut() -> bool,
-    ) -> Result<NativeActionResult, String> {
+    ) -> Result<MoveActionResult, String> {
         if !self.mode.movement() || cancelled() {
-            return Ok(NativeActionResult::Guarded(
+            return Ok(MoveActionResult::Guarded(
                 "Native movement is not enabled or was cancelled".into(),
             ));
         }
         let now = Instant::now();
         let expires_at = source_expires_at.min(now + Duration::from_millis(350));
         if expires_at <= now {
-            return Ok(NativeActionResult::Guarded(
+            return Ok(MoveActionResult::Guarded(
                 "Native movement observation expired".into(),
             ));
         }
@@ -729,7 +745,7 @@ impl Client {
             .checked_add(expires_at.duration_since(self.clock.1).as_millis() as u64)
             .and_then(|t| t.checked_sub(2))
         else {
-            return Ok(NativeActionResult::Guarded(
+            return Ok(MoveActionResult::Guarded(
                 "Native movement deadline overflow".into(),
             ));
         };
@@ -742,9 +758,59 @@ impl Client {
                 deadline_tick,
             },
         })?;
-        self.await_action(
+        let (outcome, reason) = self.await_outcome(
             sequence,
             wire::Outcome::MoveRecorded,
+            expires_at,
+            &mut cancelled,
+        )?;
+        match outcome {
+            wire::Outcome::MoveRecorded => Ok(MoveActionResult::Moved),
+            wire::Outcome::FlightModeActive => Ok(MoveActionResult::FlightModeActive(reason)),
+            wire::Outcome::Guarded => Ok(MoveActionResult::Guarded(reason)),
+            _ => Err(format!(
+                "Native movement blocked: {reason}; invocation outcome not proven"
+            )),
+        }
+    }
+
+    pub(crate) fn exit_flight(
+        &mut self,
+        binding: &combat::Binding,
+        source_expires_at: Instant,
+        mut cancelled: impl FnMut() -> bool,
+    ) -> Result<NativeActionResult, String> {
+        if !self.mode.movement() || cancelled() {
+            return Ok(NativeActionResult::Guarded(
+                "Native movement is not enabled or was cancelled".into(),
+            ));
+        }
+        let now = Instant::now();
+        let expires_at = source_expires_at.min(now + Duration::from_millis(350));
+        if expires_at <= now {
+            return Ok(NativeActionResult::Guarded(
+                "Native exit-flight observation expired".into(),
+            ));
+        }
+        let Some(deadline_tick) = self
+            .clock
+            .0
+            .checked_add(expires_at.duration_since(self.clock.1).as_millis() as u64)
+            .and_then(|t| t.checked_sub(2))
+        else {
+            return Ok(NativeActionResult::Guarded(
+                "Native exit-flight deadline overflow".into(),
+            ));
+        };
+        let sequence = self.send(wire::Command::ExitFlight {
+            activity: wire::Activity {
+                context: Self::context(binding),
+                deadline_tick,
+            },
+        })?;
+        self.await_action(
+            sequence,
+            wire::Outcome::FlightExited,
             expires_at,
             &mut cancelled,
         )

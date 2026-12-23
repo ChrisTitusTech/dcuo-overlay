@@ -7,6 +7,17 @@ const AXIS: usize = 0x5daf80;
 const INTERACTION_VTABLE: usize = 0x1cde3d8;
 const MAX_RETURN_DISTANCE: f64 = 2500.0;
 const MAX_RETURN_VERTICAL_DELTA: f64 = 400.0;
+const SUPER_MOVE_ON: u32 = 0x2000_0000;
+const ALLOW_MOVE_MODE_CHANGE: u32 = 0x8000_0000;
+const IS_IN_CHAR_SELECT: u32 = 0x0000_4000;
+const SUPER_MOVE_MODE_OFF: usize = 0x7a4;
+const NORMAL_MOVE_MODE_OFF: usize = 0x7ac;
+const CURRENT_MOVE_MODE_OFF: usize = 0x7bc;
+const TOGGLE_SUPERMOVE_IDX: u32 = 26987;
+const SUPERMOVE_DOWN_DIGEST: &str =
+    "83f9f23e793334eb0a502d861fb7e1029a58f25c92515a06e90582ad9707894c";
+const SUPERMOVE_UP_DIGEST: &str =
+    "3d85760c5244527d9122b4473a67ab87d0e4731320044c2f686d1aecd8539686";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Steering {
@@ -75,7 +86,82 @@ pub struct Plan {
     pawn: usize,
     left_x_key: u64,
     left_y_key: u64,
+    flight_active: bool,
     _thread_local: PhantomData<Rc<()>>,
+}
+
+pub struct ExitFlightPlan {
+    base: usize,
+    prepared: Instant,
+    started: Instant,
+    reads: usize,
+    bytes: usize,
+    watched: Vec<(usize, Vec<u8>)>,
+    input: usize,
+    down: usize,
+    up: usize,
+    _thread_local: PhantomData<Rc<()>>,
+}
+
+pub struct ExitFlightAddresses {
+    input: usize,
+    event: usize,
+    down: usize,
+    up: usize,
+    _thread_local: PhantomData<Rc<()>>,
+}
+
+impl ExitFlightAddresses {
+    pub fn input(&self) -> usize {
+        self.input
+    }
+    pub fn process_event(&self) -> usize {
+        self.event
+    }
+    pub fn down(&self) -> usize {
+        self.down
+    }
+    pub fn up(&self) -> usize {
+        self.up
+    }
+}
+
+impl ExitFlightPlan {
+    pub fn reread_validate(
+        &mut self,
+        read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
+    ) -> Result<(), String> {
+        let mut guard = Guard::new(read);
+        guard.started = self.started;
+        guard.calls = self.reads;
+        guard.bytes = self.bytes;
+        let result = self.watched.iter().try_for_each(|(address, expected)| {
+            if guard.get(*address, expected.len())? != *expected {
+                return Err("Native exit-flight identity or gameplay context changed".into());
+            }
+            Ok(())
+        });
+        self.reads = guard.calls;
+        self.bytes = guard.bytes;
+        result
+    }
+
+    pub fn addresses(&self, boundary: &Boundary) -> Result<ExitFlightAddresses, String> {
+        if self.base != boundary.base
+            || !boundary.safe()
+            || boundary.observed < self.prepared
+            || self.started.elapsed() > LIMIT
+        {
+            return Err("Native exit-flight plan has no current safe boundary".into());
+        }
+        Ok(ExitFlightAddresses {
+            input: self.input,
+            event: add(self.base, PROCESS_EVENT)?,
+            down: self.down,
+            up: self.up,
+            _thread_local: PhantomData,
+        })
+    }
 }
 
 pub struct Addresses {
@@ -130,6 +216,9 @@ impl Addresses {
 }
 
 impl Plan {
+    pub fn flight_active(&self) -> bool {
+        self.flight_active
+    }
     pub fn reread_validate(
         &mut self,
         read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
@@ -230,6 +319,180 @@ fn bindings<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
     }
 }
 
+fn flight_mode_active<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
+    r: &mut Resolver<F>,
+    pawn: usize,
+) -> Result<(bool, u32), String> {
+    let move_flags = word(&r.guard.watch(add(pawn, 0x560)?, 4)?, 0);
+    let super_mode = wide(&r.guard.watch(add(pawn, SUPER_MOVE_MODE_OFF)?, 8)?, 0);
+    let current_mode = wide(&r.guard.watch(add(pawn, CURRENT_MOVE_MODE_OFF)?, 8)?, 0);
+    let normal_mode = wide(&r.guard.watch(add(pawn, NORMAL_MOVE_MODE_OFF)?, 8)?, 0);
+    if super_mode == 0 {
+        return Ok((false, move_flags));
+    }
+    // Only treat flight/skimming modes as flight; leave Super Speed and Acrobatics alone.
+    let super_obj = r.object(pointer(super_mode)?)?;
+    let super_class = r.object(super_obj.class)?;
+    if !super_class.name.contains("Flight") {
+        return Ok((false, move_flags));
+    }
+    let super_on = move_flags & SUPER_MOVE_ON != 0;
+    let on_super_mode = current_mode == super_mode && current_mode != normal_mode;
+    Ok((super_on || on_super_mode, move_flags))
+}
+
+fn validate_supermove_binding<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
+    r: &mut Resolver<F>,
+    input: usize,
+) -> Result<(), String> {
+    let bytes = r.guard.watch(add(input, 0x9c)?, 16)?;
+    let (data, count) = array(&bytes, 512)?;
+    let expected: Vec<u8> = "SupermoveDown | OnRelease SupermoveUp"
+        .encode_utf16()
+        .chain(std::iter::once(0))
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let mut found = false;
+    for index in 0..count {
+        let row = r.guard.watch(add(data, index * 28)?, 28)?;
+        if r.name(word(&row, 0))? != "GBA_TOGGLESUPERMOVE" {
+            continue;
+        }
+        if found
+            || word(&row, 0) != TOGGLE_SUPERMOVE_IDX
+            || word(&row, 4) != 0
+            || word(&row, 24) & 0x3f != 0
+        {
+            return Err("Native supermove binding ambiguous or unsupported".into());
+        }
+        let length = expected.len() / 2;
+        if word(&row, 16) as usize != length || word(&row, 20) as usize != length {
+            return Err("Native supermove command bounds changed".into());
+        }
+        if r.guard.watch(pointer(wide(&row, 8))?, expected.len())? != expected {
+            return Err("Native supermove command changed".into());
+        }
+        found = true;
+    }
+    if found {
+        Ok(())
+    } else {
+        Err("Native supermove binding missing".into())
+    }
+}
+
+fn validate_supermove_script<F: FnMut(usize, usize) -> Result<Vec<u8>, String>>(
+    r: &mut Resolver<F>,
+    base: usize,
+    function: usize,
+    function_name: &str,
+    down: bool,
+    digest: &str,
+) -> Result<(), String> {
+    let metadata = r.guard.watch(add(function, 0x84)?, 0x88)?;
+    let length = if down { 314 } else { 198 };
+    if word(&metadata, 0) != 8
+        || word(&metadata, 0x60) != 0x20202
+        || short(&metadata, 0x72) != 0
+        || short(&metadata, 0x74) != 0xffff
+        || wide(&metadata, 0x80) != add(base, SCRIPT_EXEC)? as u64
+        || word(&metadata, 0xc) as usize != length
+        || word(&metadata, 0x10) as usize != length
+    {
+        return Err("Native supermove script function schema changed".into());
+    }
+    let script = pointer(wide(&metadata, 4))?;
+    let mut bytes = r.guard.watch(script, length)?;
+    let local = r.guard.ptr(add(function, 0x7c)?)?;
+    r.path(
+        local,
+        &[
+            ("dcCharPlayer", "ObjectProperty"),
+            (function_name, "Function"),
+            ("DCPlayerInput", "Class"),
+            ("DCGame", "Package"),
+        ],
+    )?;
+    let field = r.guard.watch(add(local, 0x64)?, 0x30)?;
+    if wide(&field, 0) != 0
+        || word(&field, 8) != 1
+        || word(&field, 0xc) != 8
+        || wide(&field, 0x10) != 0
+        || word(&field, 0x2c) != 0
+    {
+        return Err("Native supermove local schema changed".into());
+    }
+    let locals: &[usize] = if down {
+        &[17, 70, 86, 136, 168]
+    } else {
+        &[102, 154, 166]
+    };
+    for offset in locals {
+        if pointer(wide(&bytes, *offset))? != local {
+            return Err("Native supermove local identity changed".into());
+        }
+        bytes[*offset..*offset + 8].fill(0);
+    }
+    let refs: &[(usize, &[(&str, &str)])] = if down {
+        &[
+            (26, &[("DCCharacterPlayer", "Class"), ("DCGame", "Package")]),
+            (36, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
+            (46, &[("Pawn", "ObjectProperty"), ("Controller", "Class"), ("Engine", "Package")]),
+            (56, &[("Pawn", "ObjectProperty"), ("Controller", "Class"), ("Engine", "Package")]),
+            (107, &[("bIsInCharSelect", "BoolProperty"), ("DCCharacter", "Class"), ("DCGame", "Package")]),
+            (156, &[("currentMoveMode", "ObjectProperty"), ("DCCharacter", "Class"), ("DCGame", "Package")]),
+            (188, &[("ToggleMovementMode", "Function"), ("DCCharacterPlayer", "Class"), ("DCGame", "Package")]),
+            (202, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
+            (222, &[("ClearTimer", "Function"), ("Actor", "Class"), ("Engine", "Package")]),
+            (243, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
+            (265, &[("kTargetingTapDelay", "FloatProperty"), ("DCPlayerInput", "Class"), ("DCGame", "Package")]),
+            (291, &[("bUfoBoost", "BoolProperty"), ("DCPlayerInput", "Class"), ("DCGame", "Package")]),
+            (302, &[("bUfoBoost", "BoolProperty"), ("DCPlayerInput", "Class"), ("DCGame", "Package")]),
+        ]
+    } else {
+        &[
+            (20, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
+            (30, &[("ReturnValue", "BoolProperty"), ("IsTimerActive", "Function"), ("Actor", "Class"), ("Engine", "Package")]),
+            (40, &[("IsTimerActive", "Function"), ("Actor", "Class"), ("Engine", "Package")]),
+            (61, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
+            (81, &[("ClearTimer", "Function"), ("Actor", "Class"), ("Engine", "Package")]),
+            (111, &[("DCCharacterPlayer", "Class"), ("DCGame", "Package")]),
+            (121, &[("Outer", "ObjectProperty"), ("Object", "Class"), ("Core", "Package")]),
+            (131, &[("Pawn", "ObjectProperty"), ("Controller", "Class"), ("Engine", "Package")]),
+            (141, &[("Pawn", "ObjectProperty"), ("Controller", "Class"), ("Engine", "Package")]),
+            (186, &[("ToggleMovementMode", "Function"), ("DCCharacterPlayer", "Class"), ("DCGame", "Package")]),
+        ]
+    };
+    for (offset, path) in refs {
+        r.path(pointer(wide(&bytes, *offset))?, path)?;
+        bytes[*offset..*offset + 8].fill(0);
+    }
+    let names: &[(usize, &str)] = if down {
+        &[
+            (5, "CameraOverridingInput"),
+            (121, "InKeyboardMode"),
+            (231, "OnSuperMoveHeld"),
+            (275, "OnSuperMoveHeld"),
+        ]
+    } else {
+        &[
+            (5, "InKeyboardMode"),
+            (49, "OnSuperMoveHeld"),
+            (90, "OnSuperMoveHeld"),
+        ]
+    };
+    for (offset, expected) in names {
+        if word(&bytes, *offset + 4) != 0 || r.name(word(&bytes, *offset))? != *expected {
+            return Err("Native supermove virtual function name changed".into());
+        }
+        bytes[*offset..*offset + 8].fill(0);
+    }
+    if format!("{:x}", Sha256::digest(&bytes)) != digest {
+        return Err("Native supermove normalized script digest changed".into());
+    }
+    Ok(())
+}
+
 pub fn prepare(
     base: usize,
     context: &GameContext,
@@ -315,6 +578,7 @@ pub fn prepare(
     {
         return Err("Native movement gameplay locked".into());
     }
+    let (flight_active, _) = flight_mode_active(&mut r, pawn)?;
     let (left_x_key, left_y_key) = bindings(&mut r, input)?;
     let prepared = Instant::now();
     r.guard.stable()?;
@@ -330,6 +594,92 @@ pub fn prepare(
         pawn,
         left_x_key,
         left_y_key,
+        flight_active,
+        _thread_local: PhantomData,
+    })
+}
+
+/// Resolves the original `GBA_TOGGLESUPERMOVE` (`SupermoveDown` / `SupermoveUp`)
+/// pair strictly when the controlled character is currently in a Flight mode.
+pub fn prepare_exit_flight(
+    base: usize,
+    context: &GameContext,
+    read: impl FnMut(usize, usize) -> Result<Vec<u8>, String>,
+) -> Result<ExitFlightPlan, String> {
+    if [context.session, context.world, context.pawn, context.owner].contains(&0) {
+        return Err("Incomplete native exit-flight context".into());
+    }
+    let mut r = Resolver::new(base, read)?;
+    let engine = r.guard.ptr(add(base, 0x2161f00)?)?;
+    r.class(engine, "GameEngine")?;
+    let players = r.guard.watch(add(engine, 0x6b4)?, 16)?;
+    let (players, count) = array(&players, 64)?;
+    if count != 1 {
+        return Err("Native exit-flight local player ambiguity".into());
+    }
+    let local = r.guard.ptr(players)?;
+    r.class(local, "DCLocalPlayer")?;
+    if word(&r.guard.watch(add(local, 0x88)?, 4)?, 0) != 0 {
+        return Err("Native exit-flight controller ID changed".into());
+    }
+    let controller = r.guard.ptr(add(local, 0x64)?)?;
+    r.class(controller, "DCPlayerController")?;
+    let pawn = r.guard.ptr(add(controller, 0x290)?)?;
+    r.class(pawn, "DCCharacterPlayer")?;
+    if pawn as u64 != context.pawn
+        || wide(&r.guard.watch(add(pawn, 0x68)?, 8)?, 0) != context.owner
+        || r.guard.ptr(add(pawn, 0x164)?)? as u64 != context.world
+        || r.guard.ptr(add(pawn, 0x2a0)?)? != controller
+    {
+        return Err("Native exit-flight controlled owner/world changed".into());
+    }
+    r.object(pointer(context.world)?)?;
+    let client = r.guard.ptr(add(pawn, 0x5c)?)?;
+    let manager = r.guard.ptr(add(base, 0x2165190)?)?;
+    if r.guard.ptr(add(manager, 0x94)?)? != client
+        || word(&r.guard.watch(add(manager, 0x34)?, 4)?, 0) != 33
+    {
+        return Err("Native exit-flight gameplay manager changed".into());
+    }
+    let input = r.guard.ptr(add(controller, 0x618)?)?;
+    let input_obj = r.class(input, "DCPlayerInput")?;
+    if input_obj.outer != controller {
+        return Err("Native exit-flight input owner changed".into());
+    }
+    let cinematic = word(&r.guard.watch(add(controller, 0x4c0)?, 4)?, 0);
+    let locks = word(&r.guard.watch(add(pawn, 0x564)?, 4)?, 0);
+    if cinematic & (0x20000 | 0x04000000) != 0
+        || word(&r.guard.watch(add(pawn, 0x720)?, 4)?, 0) != 0
+        || locks & (0x4000 | 0x10000 | 0x20000 | 0x80000 | 0x800000 | 0x2000000 | 0x4000000) != 0
+    {
+        return Err("Native exit-flight gameplay locked".into());
+    }
+    let (in_flight, move_flags) = flight_mode_active(&mut r, pawn)?;
+    if !in_flight {
+        return Err("Already in normal movement mode".into());
+    }
+    if move_flags & ALLOW_MOVE_MODE_CHANGE == 0 {
+        return Err("Native movement mode change not allowed".into());
+    }
+    if move_flags & IS_IN_CHAR_SELECT != 0 {
+        return Err("Character select active; cannot exit flight mode".into());
+    }
+    validate_supermove_binding(&mut r, input)?;
+    let [down, up] = r.functions(input_obj.class, ["SupermoveDown", "SupermoveUp"])?;
+    validate_supermove_script(&mut r, base, down, "SupermoveDown", true, SUPERMOVE_DOWN_DIGEST)?;
+    validate_supermove_script(&mut r, base, up, "SupermoveUp", false, SUPERMOVE_UP_DIGEST)?;
+    let prepared = Instant::now();
+    r.guard.stable()?;
+    Ok(ExitFlightPlan {
+        base,
+        prepared,
+        started: r.guard.started,
+        reads: r.guard.calls,
+        bytes: r.guard.bytes,
+        watched: r.guard.watched,
+        input,
+        down,
+        up,
         _thread_local: PhantomData,
     })
 }
@@ -412,5 +762,92 @@ mod tests {
         // Too far or different floor -> refused.
         assert!(steer_toward([0.0, 0.0, 0.0], 0, [3000.0, 0.0, 0.0], 35.0).is_err());
         assert!(steer_toward([0.0, 0.0, 0.0], 0, [200.0, 0.0, 500.0], 35.0).is_err());
+    }
+
+    #[test]
+    fn flight_mode_detects_flight_and_ignores_ground_and_super_speed() {
+        use std::collections::HashMap;
+        const TEST_BASE: usize = 0x1000_0000;
+        const TEST_NAMES: usize = 0x2000_0000;
+        const TEST_OBJECTS: usize = 0x2100_0000;
+        const TEST_PAWN: usize = 0x3000_0000;
+        let build = |mode_class: &str, flags_560: u32, current_is_super: bool| {
+            let mut mem: HashMap<usize, u8> = HashMap::new();
+            let put = |m: &mut HashMap<usize, u8>, addr: usize, data: &[u8]| {
+                for (i, b) in data.iter().enumerate() {
+                    m.insert(addr + i, *b);
+                }
+            };
+            let names = [
+                "None",
+                "ByteProperty",
+                "IntProperty",
+                mode_class,
+                "FlightSuper",
+                "FlightRun",
+            ];
+            put(&mut mem, TEST_BASE + 0x2177c50, &(TEST_NAMES as u64).to_le_bytes());
+            put(&mut mem, TEST_BASE + 0x2177c58, &(names.len() as u32).to_le_bytes());
+            put(&mut mem, TEST_BASE + 0x2177c5c, &(names.len() as u32).to_le_bytes());
+            for (i, name) in names.iter().enumerate() {
+                let entry = 0x2200_0000 + i * 0x100;
+                put(&mut mem, TEST_NAMES + i * 8, &(entry as u64).to_le_bytes());
+                let mut bytes = vec![0u8; 0x14];
+                bytes.extend_from_slice(name.as_bytes());
+                bytes.push(0);
+                put(&mut mem, entry, &bytes);
+            }
+            let objs = [
+                (0x4000_0000usize, 3u32, 0x4000_0000usize), // class obj (self-ref class)
+                (0x4000_1000usize, 4u32, 0x4000_0000usize), // super mode obj
+                (0x4000_2000usize, 5u32, 0x4000_0000usize), // normal mode obj
+            ];
+            put(&mut mem, TEST_BASE + 0x2177cd8, &(TEST_OBJECTS as u64).to_le_bytes());
+            put(&mut mem, TEST_BASE + 0x2177ce0, &(objs.len() as u32).to_le_bytes());
+            put(&mut mem, TEST_BASE + 0x2177ce4, &(objs.len() as u32).to_le_bytes());
+            for (idx, (addr, name_idx, cls)) in objs.iter().enumerate() {
+                put(&mut mem, TEST_OBJECTS + idx * 8, &(*addr as u64).to_le_bytes());
+                let mut obj = vec![0u8; 0x54];
+                obj[8..12].copy_from_slice(&(idx as u32).to_le_bytes());
+                obj[0x44..0x48].copy_from_slice(&name_idx.to_le_bytes());
+                obj[0x4c..0x54].copy_from_slice(&(*cls as u64).to_le_bytes());
+                put(&mut mem, *addr, &obj);
+            }
+            put(&mut mem, TEST_PAWN + 0x560, &flags_560.to_le_bytes());
+            put(&mut mem, TEST_PAWN + SUPER_MOVE_MODE_OFF, &(0x4000_1000u64).to_le_bytes());
+            put(&mut mem, TEST_PAWN + NORMAL_MOVE_MODE_OFF, &(0x4000_2000u64).to_le_bytes());
+            let cur = if current_is_super {
+                0x4000_1000u64
+            } else {
+                0x4000_2000u64
+            };
+            put(&mut mem, TEST_PAWN + CURRENT_MOVE_MODE_OFF, &cur.to_le_bytes());
+            mem
+        };
+        let check = |mode_class: &str, flags: u32, is_super: bool| {
+            let mem = build(mode_class, flags, is_super);
+            let mut r = Resolver::new(TEST_BASE, |addr, len| {
+                Ok((0..len)
+                    .map(|i| *mem.get(&(addr + i)).unwrap_or(&0))
+                    .collect())
+            })
+            .unwrap();
+            flight_mode_active(&mut r, TEST_PAWN).unwrap().0
+        };
+        // Normal running on a Flight character.
+        assert!(!check("DCMovementModeDiscFlight", ALLOW_MOVE_MODE_CHANGE, false));
+        // Flying via bSuperMoveOn flag.
+        assert!(check(
+            "DCMovementModeDiscFlight",
+            ALLOW_MOVE_MODE_CHANGE | SUPER_MOVE_ON,
+            false
+        ));
+        // Flying via currentMoveMode == superMoveMode.
+        assert!(check("DCMovementModeDiscFlight", ALLOW_MOVE_MODE_CHANGE, true));
+        // Standard Flight class.
+        assert!(check("DCMovementModeFlight", SUPER_MOVE_ON, true));
+        // Non-flight movement powers (Super Speed / Acrobatics) are left alone.
+        assert!(!check("DCMovementModeSuperSpeed", SUPER_MOVE_ON, true));
+        assert!(!check("DCMovementModeAcrobat", SUPER_MOVE_ON, true));
     }
 }

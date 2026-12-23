@@ -231,6 +231,7 @@ fn process_request(
             | Command::SelectTarget { .. }
             | Command::Activity { .. }
             | Command::MoveStep { .. }
+            | Command::ExitFlight { .. }
             | Command::Recover { .. }
     );
     // Validate deadlines only after excluding replays. A fresh request which
@@ -315,6 +316,31 @@ fn process_request(
                 );
             }
             Err("Native movement requires exact DCGAME.EXE game mode".into())
+        }
+        Command::ExitFlight { activity } => {
+            if page.mode == MODE_OBSERVE
+                || page.allow_casts.load(Ordering::Acquire) & ALLOW_MOVEMENT == 0
+            {
+                return Err("Native movement is not enabled".into());
+            }
+            if page.mode == MODE_GAME
+                && page.allow_casts.load(Ordering::Acquire) & ALLOW_EXPERIMENTAL_PAIR == 0
+            {
+                return Err("Native movement requires the experimental session".into());
+            }
+            check_request_context(page, activity.deadline_tick, request.cancel_epoch)?;
+            check_foreground(page)?;
+            if module.game && page.mode == MODE_GAME {
+                return game_exit_flight(
+                    page,
+                    activity,
+                    request.cancel_epoch,
+                    module,
+                    &_absolute_frames,
+                    invocation,
+                );
+            }
+            Err("Native exit-flight requires exact DCGAME.EXE game mode".into())
         }
         Command::Activity { activity } | Command::CheckActivity { activity } => {
             let activate = matches!(request.command, Command::Activity { .. });
@@ -730,6 +756,13 @@ fn game_move(
     }
     let mut plan = native_game::movement::prepare(module.base, &step.context, local_read)?;
     plan.reread_validate(local_read)?;
+    if plan.flight_active() {
+        return Ok(Some((
+            Outcome::FlightModeActive,
+            "Flight/supermove mode active; movement deferred until grounded".into(),
+            Some(boundary.report()),
+        )));
+    }
     host_alive(page)?;
     check_foreground(page)?;
     const VK_W: u16 = 0x57;
@@ -811,6 +844,79 @@ fn game_move(
     Ok(Some((
         Outcome::MoveRecorded,
         format!("Camp step ({distance:.0}u, fwd={forward:.2}, str={strafe:.2}, c={cy}/{cx})"),
+        Some(boundary.report()),
+    )))
+}
+
+fn game_exit_flight(
+    page: &Page,
+    activity: &Activity,
+    epoch: u64,
+    module: &Module,
+    frames: &[u64],
+    invocation: &mut Invocation,
+) -> Result<Response, String> {
+    use dcuo_companion::native_game;
+    let frames: Vec<usize> = frames.iter().map(|p| *p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    if !boundary.safe() {
+        check_request_context(page, activity.deadline_tick, epoch)?;
+        return Ok(None);
+    }
+    let mut plan =
+        native_game::movement::prepare_exit_flight(module.base, &activity.context, local_read)?;
+    plan.reread_validate(local_read)?;
+    host_alive(page)?;
+    check_foreground(page)?;
+    if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
+        .iter()
+        .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
+    {
+        return Err("Physical modifier conflicts with exit flight".into());
+    }
+    let (_, frames) = capture_proof(module)?;
+    let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
+    let boundary = native_game::inspect_boundary(
+        module.base,
+        unsafe { GetCurrentThreadId() },
+        &frames,
+        local_read,
+    )?;
+    let addresses = plan.addresses(&boundary)?;
+    check_request_context(page, activity.deadline_tick, epoch)?;
+    if page.allow_casts.load(Ordering::Acquire) & (ALLOW_MOVEMENT | ALLOW_EXPERIMENTAL_PAIR)
+        != (ALLOW_MOVEMENT | ALLOW_EXPERIMENTAL_PAIR)
+    {
+        return Err("Native movement permission revoked before exiting flight".into());
+    }
+    type Event = unsafe extern "system" fn(*mut c_void, *mut c_void, *mut c_void);
+    let dispatch: Event = unsafe { std::mem::transmute(addresses.process_event()) };
+    let mut parameters = native_game::Parameters::default();
+    invocation.started = true;
+    unsafe {
+        dispatch(
+            addresses.input() as _,
+            addresses.down() as _,
+            parameters.as_mut_ptr(),
+        );
+    }
+    // Always invoke matching release event even if Stop/expiry arrived after Down.
+    let mut release_parameters = native_game::Parameters::default();
+    unsafe {
+        dispatch(
+            addresses.input() as _,
+            addresses.up() as _,
+            release_parameters.as_mut_ptr(),
+        );
+    }
+    Ok(Some((
+        Outcome::FlightExited,
+        "Original SupermoveDown/SupermoveUp events invoked to exit flight mode".into(),
         Some(boundary.report()),
     )))
 }

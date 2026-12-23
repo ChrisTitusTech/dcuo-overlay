@@ -7,13 +7,13 @@ use std::{
     sync::atomic::{AtomicU32, AtomicU64, Ordering},
 };
 
-pub const VERSION: u32 = 9;
+pub const VERSION: u32 = 10;
 pub const MAX_PACKET: usize = 16 * 1024;
 pub const MAX_FRAMES: usize = 48;
 pub const MAX_DEADLINE_MS: u64 = 500;
-pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v9";
+pub const MESSAGE_NAME: &str = "DcuoNativeBridge.Request.v10";
 pub const MAPPING_PREFIX: &str = "Local\\DcuoNativeBridge-";
-pub const MAGIC: [u8; 8] = *b"DCUONB09";
+pub const MAGIC: [u8; 8] = *b"DCUONB10";
 pub const ALLOW_CASTS: u32 = 1;
 pub const ALLOW_TARGETING: u32 = 2;
 pub const ALLOW_EXPERIMENTAL_PAIR: u32 = 4;
@@ -141,6 +141,7 @@ pub enum Command {
     Activity { activity: Activity },
     CheckActivity { activity: Activity },
     MoveStep { step: MoveStep },
+    ExitFlight { activity: Activity },
     Recover { recovery: Recovery },
     Stop,
     Shutdown,
@@ -201,7 +202,9 @@ impl Request {
                 return Err("Invalid native recovery proof request".into());
             }
         }
-        if let Command::Activity { activity } | Command::CheckActivity { activity } = &self.command
+        if let Command::Activity { activity }
+        | Command::CheckActivity { activity }
+        | Command::ExitFlight { activity } = &self.command
         {
             activity.validate(now_tick)?;
         }
@@ -261,6 +264,8 @@ pub enum Outcome {
     TargetSelected,
     ActivityRecorded,
     MoveRecorded,
+    FlightModeActive,
+    FlightExited,
     Recovered,
     /// Fresh validated request; no original event was invoked. Never a replay
     /// or an uncertain/partial result. Safe to wait and re-plan from fresh data.
