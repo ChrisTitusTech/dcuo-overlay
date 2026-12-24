@@ -624,6 +624,8 @@ fn is_transient_wait_status(status: &Status) -> bool {
                 | "Skipping timed-out target; waiting for another target"
         )
 }
+const PATROL_ELEVATION_DEBOUNCE: u8 = 2;
+
 fn describe_target(snapshot: &Snapshot, target: Option<crate::combat::EntityKey>) -> String {
     let Some(key) = target else {
         return "target=none".into();
@@ -647,7 +649,23 @@ fn describe_target(snapshot: &Snapshot, target: Option<crate::combat::EntityKey>
         }
         _ => "dist=? dz=?".into(),
     };
-    format!("target='{name}' (#{}) {coords}", key.object_index)
+    let alive = match &entity.alive {
+        Some(f) => format!("{}", f.value),
+        None => "?".into(),
+    };
+    let hp = match &entity.health {
+        Some(f) if f.value.is_finite() => format!("{:.0}%", (f.value * 100.0).clamp(0.0, 100.0)),
+        _ => "?".into(),
+    };
+    let freshness = if Instant::now() >= snapshot.expires_at {
+        " (stale)"
+    } else {
+        ""
+    };
+    format!(
+        "target='{name}' (#{}) {coords} alive={alive} hp={hp}{freshness}",
+        key.object_index
+    )
 }
 fn trace_authorization_change(previous: Option<&Binding>, next: Option<&Binding>, config: bool) {
     if std::env::var_os("DCUO_COMBAT_TRACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
@@ -1217,6 +1235,15 @@ fn is_physical_conflict(reason: &str) -> bool {
     reason.contains("physically held") || reason.contains("Physical ")
 }
 
+fn guard_log_tag(reason: &str) -> &'static str {
+    // 0x4000000 is the brief post-cast gameplay lock seen during normal combat.
+    if reason.ends_with("pawn flags 0x4000000") {
+        "wait"
+    } else {
+        "guard"
+    }
+}
+
 fn native_action_result(
     result: crate::native_bridge::NativeActionResult,
     dispatch_started: &mut bool,
@@ -1240,7 +1267,8 @@ fn native_action_result(
             }
             if !cfg!(test) {
                 let wait = if physical { " (2s input backoff)" } else { "" };
-                crate::combat_log::record("guard", format!("{action} skipped{wait}: {reason}"));
+                let tag = guard_log_tag(&reason);
+                crate::combat_log::record(tag, format!("{action} skipped{wait}: {reason}"));
             }
             Some(reason)
         }
@@ -1370,6 +1398,8 @@ fn run(shared: Arc<Shared>) {
     let mut patrol_index: usize = 0;
     let mut patrol_engaging: bool = false;
     let mut patrol_elevation_paused: bool = false;
+    let mut patrol_elevation_strikes: u8 = 0;
+    let mut patrol_elevation_last_sequence: Option<u64> = None;
     let mut patrol_watchdog = PatrolWatchdog::default();
     let mut exit_flight_guard = ExitFlightGuard::default();
     let mut physical_conflict = PhysicalConflictTracker::default();
@@ -2066,6 +2096,8 @@ fn run(shared: Arc<Shared>) {
                                 camp_return = CampReturn::default();
                                 patrol_watchdog.reset();
                                 patrol_elevation_paused = false;
+                                patrol_elevation_strikes = 0;
+                                patrol_elevation_last_sequence = None;
                                 exit_flight_guard.reset();
                                 patrol_index = route.start_index.min(1);
                                 tracked_patrol = Some(route.clone());
@@ -2083,11 +2115,15 @@ fn run(shared: Arc<Shared>) {
                             }
                             patrol_watchdog.reset();
                             patrol_elevation_paused = false;
+                            patrol_elevation_strikes = 0;
+                            patrol_elevation_last_sequence = None;
                             tracked_patrol = None;
                             Some((anchor, None))
                         } else {
                             patrol_watchdog.reset();
                             patrol_elevation_paused = false;
+                            patrol_elevation_strikes = 0;
+                            patrol_elevation_last_sequence = None;
                             exit_flight_guard.reset();
                             tracked_camp = None;
                             tracked_patrol = None;
@@ -2178,6 +2214,8 @@ fn run(shared: Arc<Shared>) {
                         has_active_monster(&u.config, s, now, &timed_out_targets)
                     };
                     if patrol_engaged {
+                        patrol_elevation_strikes = 0;
+                        patrol_elevation_last_sequence = None;
                         if !patrol_engaging {
                             patrol_engaging = true;
                             camp_return = CampReturn::default();
@@ -2207,28 +2245,39 @@ fn run(shared: Arc<Shared>) {
                                 if !vdrift.is_finite() || vdrift > PatrolRoute::MAX_VERTICAL_DRIFT {
                                     camp_return.pause_stall(now);
                                     patrol_watchdog.pause();
-                                    if !patrol_elevation_paused {
-                                        patrol_elevation_paused = true;
-                                        let low = route.points[0].xyz[2].min(route.points[1].xyz[2]);
-                                        let high = route.points[0].xyz[2].max(route.points[1].xyz[2]);
-                                        crate::combat_log::record(
-                                            "patrol",
+                                    if patrol_elevation_last_sequence != Some(s.sequence) {
+                                        patrol_elevation_last_sequence = Some(s.sequence);
+                                        patrol_elevation_strikes =
+                                            patrol_elevation_strikes.saturating_add(1);
+                                    }
+                                    if patrol_elevation_strikes >= PATROL_ELEVATION_DEBOUNCE {
+                                        if !patrol_elevation_paused {
+                                            patrol_elevation_paused = true;
+                                            let low =
+                                                route.points[0].xyz[2].min(route.points[1].xyz[2]);
+                                            let high =
+                                                route.points[0].xyz[2].max(route.points[1].xyz[2]);
+                                            crate::combat_log::record(
+                                                "patrol",
+                                                format!(
+                                                    "paused: vertical drift {vdrift:.0}u outside route z=[{low:.0}, {high:.0}] (player z={:.0}); return to route elevation to resume",
+                                                    pos.value.xyz[2]
+                                                ),
+                                            );
+                                        }
+                                        publish(
+                                            &shared,
+                                            State::Armed,
                                             format!(
-                                                "paused: vertical drift {vdrift:.0}u outside route z=[{low:.0}, {high:.0}] (player z={:.0}); return to route elevation to resume",
+                                                "Patrol paused: {vdrift:.0}u outside route elevation (z={:.0}); return to route elevation to resume",
                                                 pos.value.xyz[2]
                                             ),
                                         );
                                     }
-                                    publish(
-                                        &shared,
-                                        State::Armed,
-                                        format!(
-                                            "Patrol paused: {vdrift:.0}u outside route elevation (z={:.0}); return to route elevation to resume",
-                                            pos.value.xyz[2]
-                                        ),
-                                    );
                                     return Ok(());
                                 }
+                                patrol_elevation_strikes = 0;
+                                patrol_elevation_last_sequence = None;
                                 if patrol_elevation_paused {
                                     patrol_elevation_paused = false;
                                     crate::combat_log::record(
@@ -2896,10 +2945,15 @@ fn run(shared: Arc<Shared>) {
                     && let Some(key) = confirmation.target
                 {
                     timed_out_targets.insert(key, now + TARGET_TIMEOUT_BLACKLIST);
+                    let target_desc = current
+                        .as_ref()
+                        .and_then(|u| u.snapshot.as_ref())
+                        .map(|s| describe_target(s, Some(key)))
+                        .unwrap_or_else(|| format!("target=#{}", key.object_index));
                     crate::combat_log::record(
                         "target",
                         format!(
-                            "blacklist #{} for {}s after cooldown timeout",
+                            "blacklist #{} for {}s after cooldown timeout ({target_desc})",
                             key.object_index,
                             TARGET_TIMEOUT_BLACKLIST.as_secs()
                         ),
@@ -3631,6 +3685,30 @@ mod tests {
         emergency_stop();
         assert!(!runtime.activity_update(config, snapshot, arm));
         assert!(!runtime.test_has_arm_request());
+    }
+
+    #[test]
+    fn guard_log_tag_separates_post_cast_gameplay_lock() {
+        assert_eq!(
+            guard_log_tag("Native movement gameplay locked: pawn flags 0x4000000"),
+            "wait"
+        );
+        assert_eq!(
+            guard_log_tag("Native activity gameplay locked: pawn flags 0x4000000"),
+            "wait"
+        );
+        assert_eq!(
+            guard_log_tag("Physical key conflicts with camp return (held: LWin)"),
+            "guard"
+        );
+        assert_eq!(
+            guard_log_tag("Native movement gameplay locked: pawn flags 0x4000"),
+            "guard"
+        );
+        assert_eq!(
+            guard_log_tag("Native movement gameplay locked: pawn flags 0x40000000"),
+            "guard"
+        );
     }
 
     #[test]
