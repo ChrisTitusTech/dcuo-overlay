@@ -286,6 +286,7 @@ struct Update {
 #[derive(Default)]
 struct Mailbox {
     authorization: Option<(Config, Option<Binding>, InputMode)>,
+    move_authorization: Option<(Config, Option<Binding>, InputMode)>,
     latest: Option<Update>,
     camp: Option<Arc<CampAnchor>>,
     patrol: Option<Arc<PatrolRoute>>,
@@ -302,6 +303,7 @@ struct Shared {
     experimental: bool,
     arm_epoch: std::sync::atomic::AtomicU64,
     authorization_epoch: std::sync::atomic::AtomicU64,
+    move_authorization_epoch: std::sync::atomic::AtomicU64,
     mailbox: Mutex<Mailbox>,
     wake: Condvar,
     stop: AtomicBool,
@@ -328,6 +330,7 @@ impl Runtime {
             experimental,
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -476,16 +479,42 @@ impl Runtime {
                 InputMode::Activity
             };
             let binding = snapshot.as_ref().map(|s| s.binding.clone());
-            if m.authorization
-                .as_ref()
-                .is_none_or(|(old_config, old_binding, old_mode)| {
-                    *old_mode != mode || old_config != &config || old_binding != &binding
-                })
-            {
+            if let Some(reason) = authorization_change_reason(
+                m.authorization.as_ref(),
+                mode,
+                &config,
+                binding.as_ref(),
+            ) {
                 self.shared
                     .authorization_epoch
                     .fetch_add(1, Ordering::AcqRel);
-                m.authorization = Some((config.clone(), binding, mode));
+                if !cfg!(test) && m.authorization.is_some() {
+                    crate::combat_log::record("auth", format!("epoch bumped ({reason})"));
+                }
+                m.authorization = Some((config.clone(), binding.clone(), mode));
+            }
+            // A transient missing snapshot (`Some(B) -> None`) still bumps
+            // `authorization_epoch` above so combat/target/activity cancel
+            // immediately. For an in-flight single-frame move_step (which
+            // re-validates in-process on the game thread), preserve the last
+            // non-None binding so one dropped reader frame does not tear down
+            // and respawn the native helper; any mode/config change or changed
+            // non-None binding still bumps `move_authorization_epoch`.
+            let move_binding = binding.clone().or_else(|| {
+                m.move_authorization
+                    .as_ref()
+                    .and_then(|(_, old, _)| old.clone())
+            });
+            if m.move_authorization
+                .as_ref()
+                .is_none_or(|(old_config, old_binding, old_mode)| {
+                    *old_mode != mode || old_config != &config || old_binding != &move_binding
+                })
+            {
+                self.shared
+                    .move_authorization_epoch
+                    .fetch_add(1, Ordering::AcqRel);
+                m.move_authorization = Some((config.clone(), move_binding, mode));
             }
             m.latest = Some(Update {
                 mode,
@@ -521,6 +550,7 @@ impl Runtime {
                 experimental: true,
                 arm_epoch: std::sync::atomic::AtomicU64::new(0),
                 authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+                move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
                 mailbox: Mutex::new(Mailbox::default()),
                 wake: Condvar::new(),
                 stop: AtomicBool::new(false),
@@ -667,6 +697,43 @@ fn describe_target(snapshot: &Snapshot, target: Option<crate::combat::EntityKey>
         key.object_index
     )
 }
+fn authorization_change_reason(
+    previous: Option<&(Config, Option<Binding>, InputMode)>,
+    mode: InputMode,
+    config: &Config,
+    binding: Option<&Binding>,
+) -> Option<&'static str> {
+    let Some((old_config, old_binding, old_mode)) = previous else {
+        return Some("initial");
+    };
+    if *old_mode != mode {
+        return Some("mode");
+    }
+    if old_config != config {
+        return Some("config");
+    }
+    match (old_binding.as_ref(), binding) {
+        (None, None) => None,
+        (Some(_), None) => Some("binding_none"),
+        (None, Some(_)) => Some("binding_set"),
+        (Some(a), Some(b)) if a == b => None,
+        (Some(a), Some(b)) if a.pid != b.pid || a.process_start != b.process_start => {
+            Some("binding_pid")
+        }
+        (Some(a), Some(b)) if a.session != b.session => Some("binding_session"),
+        (Some(a), Some(b)) if a.world != b.world => Some("binding_world"),
+        (Some(a), Some(b)) if a.owner != b.owner => Some("binding_owner"),
+        (Some(a), Some(b)) if a.pawn != b.pawn => Some("binding_pawn"),
+        (Some(a), Some(b)) if a.context_generation != b.context_generation => {
+            Some("binding_context")
+        }
+        (Some(a), Some(b)) if a.build != b.build || a.profile != b.profile => {
+            Some("binding_profile")
+        }
+        (Some(_), Some(_)) => Some("binding_changed"),
+    }
+}
+
 fn trace_authorization_change(previous: Option<&Binding>, next: Option<&Binding>, config: bool) {
     if std::env::var_os("DCUO_COMBAT_TRACE").as_deref() != Some(std::ffi::OsStr::new("1")) {
         return;
@@ -2421,7 +2488,8 @@ fn run(shared: Arc<Shared>) {
                                 lease.as_ref().ok_or("Input lease missing")?
                             };
                             let move_deadline = s.expires_at.min(s.capture_start + Duration::from_millis(u.config.freshness_ms));
-                            let epoch = shared.authorization_epoch.load(Ordering::Acquire);
+                            let auth_epoch = shared.authorization_epoch.load(Ordering::Acquire);
+                            let move_epoch = shared.move_authorization_epoch.load(Ordering::Acquire);
                             // Let a newer capture win before submission. Once submitted,
                             // drain the acknowledgement under the original deadline.
                             if shared.mailbox.lock().map_err(|_| "Input mailbox fault")?.latest.is_some() {
@@ -2461,10 +2529,10 @@ fn run(shared: Arc<Shared>) {
                                     Some("arm_epoch")
                                 } else if arm_generation != cancellation_generation() {
                                     Some("arm_generation")
-                                } else if shared.authorization_epoch.load(Ordering::Acquire)
-                                    != epoch
+                                } else if shared.move_authorization_epoch.load(Ordering::Acquire)
+                                    != move_epoch
                                 {
-                                    Some("authorization_epoch")
+                                    Some("move_authorization_epoch")
                                 } else if !still_active {
                                     Some("route_changed")
                                 } else if backend
@@ -2538,10 +2606,17 @@ fn run(shared: Arc<Shared>) {
                                     );
                                     exit_flight_guard.record_attempt(now);
                                     dispatch_started = true;
+                                    let mut exit_cancelled = || {
+                                        is_cancelled().or_else(|| {
+                                            (shared.authorization_epoch.load(Ordering::Acquire)
+                                                != auth_epoch)
+                                                .then_some("authorization_epoch")
+                                        })
+                                    };
                                     let exit_outcome = client.exit_flight(
                                         &s.binding,
                                         move_deadline,
-                                        &mut is_cancelled,
+                                        &mut exit_cancelled,
                                     )?;
                                     exit_flight_guard.refresh_settle(Instant::now());
                                     let exit_guard = native_action_result(
@@ -3859,6 +3934,7 @@ mod tests {
             experimental: true,
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -3933,6 +4009,7 @@ mod tests {
             experimental: true,
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -4248,6 +4325,7 @@ mod tests {
             experimental: false,
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -4314,6 +4392,101 @@ mod tests {
         assert!(shared.mailbox.lock().unwrap().shutdown);
     }
     #[test]
+    fn move_authorization_epoch_ignores_transient_none_but_bumps_on_real_changes() {
+        let _serial = LEASE_TEST.lock().unwrap();
+        let shared = Arc::new(Shared {
+            experimental: true,
+            arm_epoch: std::sync::atomic::AtomicU64::new(0),
+            authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            mailbox: Mutex::new(Mailbox::default()),
+            wake: Condvar::new(),
+            stop: AtomicBool::new(false),
+        });
+        let worker_shared = shared.clone();
+        let worker = thread::spawn(move || wait_shutdown(&worker_shared));
+        let runtime = Runtime {
+            shared: shared.clone(),
+            worker: Some(worker),
+        };
+        let mut update = arm_fixture(Instant::now());
+        runtime.update(update.config.clone(), update.snapshot.clone(), None);
+        let auth0 = shared.authorization_epoch.load(Ordering::Acquire);
+        let move0 = shared.move_authorization_epoch.load(Ordering::Acquire);
+        // Transient None snapshot cancels combat authorization, keeps move epoch stable.
+        runtime.update(update.config.clone(), None, None);
+        assert_eq!(
+            shared.authorization_epoch.load(Ordering::Acquire),
+            auth0 + 1
+        );
+        assert_eq!(
+            shared.move_authorization_epoch.load(Ordering::Acquire),
+            move0
+        );
+        // Same binding returning clears auth change without bumping move epoch.
+        runtime.update(update.config.clone(), update.snapshot.clone(), None);
+        assert_eq!(
+            shared.authorization_epoch.load(Ordering::Acquire),
+            auth0 + 2
+        );
+        assert_eq!(
+            shared.move_authorization_epoch.load(Ordering::Acquire),
+            move0
+        );
+        // A changed binding after a transient None MUST bump move epoch.
+        runtime.update(update.config.clone(), None, None);
+        update.snapshot.as_mut().unwrap().binding.context_generation += 1;
+        runtime.update(update.config.clone(), update.snapshot.clone(), None);
+        assert_eq!(
+            shared.move_authorization_epoch.load(Ordering::Acquire),
+            move0 + 1
+        );
+        // Config change MUST bump move epoch even with None snapshot.
+        let mut cfg = update.config.clone();
+        cfg.version += 1;
+        runtime.update(cfg, None, None);
+        assert_eq!(
+            shared.move_authorization_epoch.load(Ordering::Acquire),
+            move0 + 2
+        );
+        drop(runtime);
+    }
+    #[test]
+    fn authorization_change_reason_identifies_changed_field() {
+        let now = Instant::now();
+        let u = arm_fixture(now);
+        let b = u.snapshot.as_ref().unwrap().binding.clone();
+        let prev = (u.config.clone(), Some(b.clone()), InputMode::Combat);
+        assert_eq!(
+            authorization_change_reason(None, InputMode::Combat, &u.config, Some(&b)),
+            Some("initial")
+        );
+        assert_eq!(
+            authorization_change_reason(Some(&prev), InputMode::Combat, &u.config, Some(&b)),
+            None
+        );
+        assert_eq!(
+            authorization_change_reason(Some(&prev), InputMode::Camp, &u.config, Some(&b)),
+            Some("mode")
+        );
+        assert_eq!(
+            authorization_change_reason(Some(&prev), InputMode::Combat, &u.config, None),
+            Some("binding_none")
+        );
+        let mut b2 = b.clone();
+        b2.context_generation += 1;
+        assert_eq!(
+            authorization_change_reason(Some(&prev), InputMode::Combat, &u.config, Some(&b2)),
+            Some("binding_context")
+        );
+        let mut cfg = u.config.clone();
+        cfg.version += 1;
+        assert_eq!(
+            authorization_change_reason(Some(&prev), InputMode::Combat, &cfg, Some(&b)),
+            Some("config")
+        );
+    }
+    #[test]
     fn ownership_and_preemption_require_cleanup() {
         let _serial = LEASE_TEST.lock().unwrap();
         let a = reserve(Owner::Broker).unwrap();
@@ -4369,6 +4542,7 @@ mod tests {
             experimental: false,
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
