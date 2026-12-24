@@ -379,10 +379,17 @@ impl CombatView {
             self.execution_processed = None;
             self.execution_evaluation = Evaluation::default();
         } else if !replan_rules.is_empty() {
-            for rule_id in replan_rules {
-                self.execution_evaluator.replan_rule(rule_id);
+            for rule_id in &replan_rules {
+                self.execution_evaluator.replan_rule(*rule_id);
             }
-            self.execution_evaluation = Evaluation::default();
+            if self
+                .execution_evaluation
+                .intent
+                .as_ref()
+                .is_some_and(|intent| replan_rules.contains(&intent.rule_id))
+            {
+                self.execution_evaluation.intent = None;
+            }
             self.last_runtime_update = None;
         }
         self.was_armed = armed;

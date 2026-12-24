@@ -3180,7 +3180,6 @@ fn run(shared: Arc<Shared>) {
                         let ActionKind::Ability(slot) = intent.action.kind else {
                             return Err("Only ability cooldown confirmation is supported".into());
                         };
-                        patrol_hold_guard.record_progress(Instant::now());
                         pending = Some(Confirmation::new_cooldown(
                             s,
                             slot,
