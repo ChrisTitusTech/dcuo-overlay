@@ -369,10 +369,28 @@ impl CombatView {
                 })
     }
     fn evaluate_execution(&mut self, snapshot: Option<&Snapshot>, now: Instant, armed: bool) {
+        let replan_rules = self
+            .runtime
+            .as_ref()
+            .map(Runtime::take_replan_rules)
+            .unwrap_or_default();
         if armed && !self.was_armed {
             self.execution_evaluator.reset();
             self.execution_processed = None;
             self.execution_evaluation = Evaluation::default();
+        } else if !replan_rules.is_empty() {
+            for rule_id in &replan_rules {
+                self.execution_evaluator.replan_rule(*rule_id);
+            }
+            if self
+                .execution_evaluation
+                .intent
+                .as_ref()
+                .is_some_and(|intent| replan_rules.contains(&intent.rule_id))
+            {
+                self.execution_evaluation.intent = None;
+            }
+            self.last_runtime_update = None;
         }
         self.was_armed = armed;
         if armed
