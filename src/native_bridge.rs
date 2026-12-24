@@ -874,6 +874,9 @@ impl Client {
                 .checked_add(remaining.as_millis() as u64)
                 .and_then(|t| t.checked_sub(2))
                 .ok_or("Native deadline overflow")?;
+            if Instant::now() >= intent.expires_at {
+                return Err("Native intent expired".into());
+            }
             if cancelled() {
                 return Err("Native request cancelled".into());
             }
