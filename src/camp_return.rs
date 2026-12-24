@@ -14,6 +14,8 @@ pub(super) struct CampReturn {
     submitted: bool,
 }
 
+const HEADING_ADJUST_COOLDOWN: Duration = Duration::from_secs(1);
+
 /// A controller can face a different direction from the active movement
 /// frame. Estimate the signed difference only from small, repeatable steps.
 #[derive(Default)]
@@ -21,6 +23,7 @@ pub(super) struct Heading {
     pub(super) bias: i16,
     pending: Option<(Instant, [f64; 2])>,
     candidate: Option<f64>,
+    last_adjust: Option<Instant>,
     frames: u8,
     probe: u8,
 }
@@ -74,10 +77,18 @@ impl Heading {
         if (error - previous).cos() < 15_f64.to_radians().cos() {
             return false;
         }
+        if self
+            .last_adjust
+            .is_some_and(|last| capture.saturating_duration_since(last) < HEADING_ADJUST_COOLDOWN)
+        {
+            self.candidate = None;
+            return false;
+        }
         let mean = (previous.sin() + error.sin()).atan2(previous.cos() + error.cos());
         let units = (mean * 65536.0 / std::f64::consts::TAU).round() as i32;
         self.bias = self.bias.wrapping_add(units as i16);
         self.candidate = None;
+        self.last_adjust = Some(capture);
         if !sustained {
             self.probe = 4;
         }
@@ -360,6 +371,36 @@ mod tests {
         }
         assert!((10500..12500).contains(&h.bias));
         assert_eq!(h.probe, 0);
+    }
+
+    #[test]
+    fn heading_adjust_respects_cooldown_against_oscillation() {
+        let mut h = Heading::default();
+        let mut t = Instant::now();
+        let mut offset = [600., 0.];
+        for step in 0..4 {
+            for ms in [20, 70, 150, 260] {
+                h.acknowledge(t + Duration::from_millis(ms), offset);
+            }
+            t += Duration::from_millis(250);
+            offset[0] -= 30.;
+            offset[1] -= 52.;
+            let adjusted = h.observe(t, offset);
+            assert_eq!(adjusted, step == 1);
+        }
+        let bias_after_first = h.bias;
+        t += HEADING_ADJUST_COOLDOWN;
+        offset = [600., 0.];
+        for expected in [false, true] {
+            for ms in [20, 70, 150, 260] {
+                h.acknowledge(t + Duration::from_millis(ms), offset);
+            }
+            t += Duration::from_millis(250);
+            offset[0] -= 30.;
+            offset[1] -= 52.;
+            assert_eq!(h.observe(t, offset), expected);
+        }
+        assert_ne!(h.bias, bias_after_first);
     }
 
     #[test]
