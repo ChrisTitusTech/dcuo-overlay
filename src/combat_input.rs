@@ -1146,30 +1146,32 @@ fn accept_hotkey_reset(shared: &Shared, generation: u64, epoch: u64) -> Option<u
 const PHYSICAL_CONFLICT_WARN_AFTER: Duration = Duration::from_secs(15);
 const PHYSICAL_CONFLICT_WARN_INTERVAL: Duration = Duration::from_secs(60);
 const PHYSICAL_CONFLICT_MAX_GAP: Duration = Duration::from_secs(6);
+const IDLE_ACTIVITY_OBSERVATION_GAP: Duration = Duration::from_secs(6);
+
+fn observation_grace(experimental: bool, mode: InputMode, has_pending: bool) -> Duration {
+    if !experimental {
+        Duration::ZERO
+    } else if mode == InputMode::Activity && !has_pending {
+        IDLE_ACTIVITY_OBSERVATION_GAP
+    } else {
+        Duration::from_secs(2)
+    }
+}
 
 #[derive(Default)]
-struct PhysicalConflictTracker {
+struct ActionConflict {
     since: Option<Instant>,
     last_conflict: Option<Instant>,
     last_warn: Option<Instant>,
 }
 
-impl PhysicalConflictTracker {
-    fn reset(&mut self) {
-        self.since = None;
-        self.last_conflict = None;
-        self.last_warn = None;
-    }
-
-    /// Returns `Some((elapsed, should_log))` once conflicts repeat past
-    /// `PHYSICAL_CONFLICT_WARN_AFTER`. `should_log` is throttled to
-    /// `PHYSICAL_CONFLICT_WARN_INTERVAL` while `elapsed` stays active for UI status.
-    fn record_conflict(&mut self, now: Instant) -> Option<(Duration, bool)> {
+impl ActionConflict {
+    fn record(&mut self, now: Instant) -> Option<(Duration, bool)> {
         if self
             .last_conflict
             .is_some_and(|last| now.saturating_duration_since(last) > PHYSICAL_CONFLICT_MAX_GAP)
         {
-            self.reset();
+            *self = Self::default();
         }
         self.last_conflict = Some(now);
         let since = *self.since.get_or_insert(now);
@@ -1184,6 +1186,30 @@ impl PhysicalConflictTracker {
             self.last_warn = Some(now);
         }
         Some((elapsed, should_log))
+    }
+}
+
+#[derive(Default)]
+struct PhysicalConflictTracker {
+    by_action: BTreeMap<&'static str, ActionConflict>,
+}
+
+impl PhysicalConflictTracker {
+    fn reset(&mut self) {
+        self.by_action.clear();
+    }
+
+    fn record_success(&mut self, action: &'static str) {
+        // Clear only the matching action streak; e.g., a 30s activity check
+        // does not clear a stuck movement key (W/A/S/D).
+        self.by_action.remove(action);
+    }
+
+    /// Returns `Some((elapsed, should_log))` once conflicts for `action` repeat
+    /// past `PHYSICAL_CONFLICT_WARN_AFTER`. `should_log` is throttled to
+    /// `PHYSICAL_CONFLICT_WARN_INTERVAL` while `elapsed` stays active for UI status.
+    fn record_conflict(&mut self, action: &'static str, now: Instant) -> Option<(Duration, bool)> {
+        self.by_action.entry(action).or_default().record(now)
     }
 }
 
@@ -1223,11 +1249,12 @@ fn native_action_result(
 
 fn note_action_conflict(
     tracker: &mut PhysicalConflictTracker,
+    action: &'static str,
     guarded: Option<&str>,
 ) -> Option<String> {
     match guarded {
         Some(reason) if is_physical_conflict(reason) => {
-            if let Some((elapsed, should_log)) = tracker.record_conflict(Instant::now()) {
+            if let Some((elapsed, should_log)) = tracker.record_conflict(action, Instant::now()) {
                 if should_log && !cfg!(test) {
                     crate::combat_log::record(
                         "guard",
@@ -1246,7 +1273,7 @@ fn note_action_conflict(
         }
         Some(_) => None,
         None => {
-            tracker.reset();
+            tracker.record_success(action);
             None
         }
     }
@@ -1525,6 +1552,7 @@ fn run(shared: Arc<Shared>) {
                 current = None;
                 context_deadline = None;
                 native = None;
+                physical_conflict.reset();
                 publish(&shared, State::Stopped, "Emergency Stop");
             }
             Ok((true, false)) if !armed && !stop && !pause => {
@@ -1838,11 +1866,7 @@ fn run(shared: Arc<Shared>) {
                         u,
                         &mut context_deadline,
                         Instant::now(),
-                        if shared.experimental {
-                            Duration::from_secs(2)
-                        } else {
-                            Duration::ZERO
-                        },
+                        observation_grace(shared.experimental, u.mode, pending.is_some()),
                     )?
                     else {
                         publish(
@@ -2003,7 +2027,11 @@ fn run(shared: Arc<Shared>) {
                                 }
                             })?;
                         let deferred = native_action_result(outcome, &mut dispatch_started, &mut budget, "activity");
-                        let warning = note_action_conflict(&mut physical_conflict, deferred.as_deref());
+                        let warning = note_action_conflict(
+                            &mut physical_conflict,
+                            "activity",
+                            deferred.as_deref(),
+                        );
                         if client.needs_reconnect() {
                             return Err(format!("Native activity helper stopped: {}", deferred.as_deref().unwrap_or("activity confirmed")));
                         }
@@ -2475,6 +2503,7 @@ fn run(shared: Arc<Shared>) {
                                     );
                                     let warning = note_action_conflict(
                                         &mut physical_conflict,
+                                        "exit flight",
                                         exit_guard.as_deref(),
                                     );
                                     budget.movement_finished(Instant::now(), exit_guard.is_some());
@@ -2515,7 +2544,7 @@ fn run(shared: Arc<Shared>) {
                                         &mut budget,
                                         "movement",
                                     );
-                                    note_action_conflict(&mut physical_conflict, None);
+                                    note_action_conflict(&mut physical_conflict, "movement", None);
                                     budget.movement_finished(Instant::now(), false);
                                     camp_return.heading.acknowledge(Instant::now(), offset);
                                     let message = if is_patrol {
@@ -2533,8 +2562,11 @@ fn run(shared: Arc<Shared>) {
                                         "movement",
                                     )
                                     .unwrap_or_default();
-                                    let warning =
-                                        note_action_conflict(&mut physical_conflict, Some(&guard));
+                                    let warning = note_action_conflict(
+                                        &mut physical_conflict,
+                                        "movement",
+                                        Some(&guard),
+                                    );
                                     let now = Instant::now();
                                     camp_return.pause_stall(now);
                                     patrol_watchdog.pause();
@@ -2678,8 +2710,11 @@ fn run(shared: Arc<Shared>) {
                                 &mut budget,
                                 "target selection",
                             );
-                            let warning =
-                                note_action_conflict(&mut physical_conflict, guard.as_deref());
+                            let warning = note_action_conflict(
+                                &mut physical_conflict,
+                                "target selection",
+                                guard.as_deref(),
+                            );
                             if let Some(reason) = guard {
                                 preflight_after =
                                     Some(Instant::now() + Duration::from_millis(300));
@@ -2819,8 +2854,11 @@ fn run(shared: Arc<Shared>) {
                             &mut budget,
                             "cast",
                         );
-                        let warning =
-                            note_action_conflict(&mut physical_conflict, guard.as_deref());
+                        let warning = note_action_conflict(
+                            &mut physical_conflict,
+                            "cast",
+                            guard.as_deref(),
+                        );
                         if let Some(reason) = guard {
                             preflight_after = Some(Instant::now() + Duration::from_millis(300));
                             preflight_sequence = Some(s.sequence);
@@ -3623,18 +3661,44 @@ mod tests {
     }
 
     #[test]
+    fn observation_grace_extends_only_for_idle_activity() {
+        assert_eq!(
+            observation_grace(false, InputMode::Activity, false),
+            Duration::ZERO
+        );
+        assert_eq!(
+            observation_grace(true, InputMode::Activity, false),
+            IDLE_ACTIVITY_OBSERVATION_GAP
+        );
+        assert_eq!(
+            observation_grace(true, InputMode::Activity, true),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            observation_grace(true, InputMode::Camp, false),
+            Duration::from_secs(2)
+        );
+        assert_eq!(
+            observation_grace(true, InputMode::Combat, false),
+            Duration::from_secs(2)
+        );
+    }
+
+    #[test]
     fn physical_conflict_tracker_warns_after_threshold_throttles_and_resets() {
         let mut tracker = PhysicalConflictTracker::default();
         let start = Instant::now();
         let mut now = start;
-        assert_eq!(tracker.record_conflict(now), None);
+        assert_eq!(tracker.record_conflict("movement", now), None);
         for _ in 0..7 {
             now += Duration::from_secs(2);
-            assert_eq!(tracker.record_conflict(now), None);
+            // Unrelated activity completion must not clear a movement streak.
+            tracker.record_success("activity");
+            assert_eq!(tracker.record_conflict("movement", now), None);
         }
         now += Duration::from_secs(2);
         assert_eq!(
-            tracker.record_conflict(now),
+            tracker.record_conflict("movement", now),
             Some((now.duration_since(start), true))
         );
         // Keeps reporting active warning for UI status while throttling logs.
@@ -3642,22 +3706,44 @@ mod tests {
         while now.duration_since(warn_at) < PHYSICAL_CONFLICT_WARN_INTERVAL - Duration::from_secs(2)
         {
             now += Duration::from_secs(2);
+            tracker.record_success("activity");
             assert_eq!(
-                tracker.record_conflict(now),
+                tracker.record_conflict("movement", now),
                 Some((now.duration_since(start), false))
             );
         }
         now += Duration::from_secs(2);
         assert_eq!(
-            tracker.record_conflict(now),
+            tracker.record_conflict("movement", now),
             Some((now.duration_since(start), true))
         );
-        // A gap longer than PHYSICAL_CONFLICT_MAX_GAP resets the streak.
+        // A gap longer than PHYSICAL_CONFLICT_MAX_GAP resets the streak so a fresh
+        // 15s of conflicts is required before warning again (not blocked by old last_warn).
         now += PHYSICAL_CONFLICT_MAX_GAP + Duration::from_secs(1);
-        assert_eq!(tracker.record_conflict(now), None);
-        tracker.reset();
+        let post_gap = now;
+        assert_eq!(tracker.record_conflict("movement", now), None);
+        for _ in 0..7 {
+            now += Duration::from_secs(2);
+            assert_eq!(tracker.record_conflict("movement", now), None);
+        }
+        now += Duration::from_secs(2);
+        assert_eq!(
+            tracker.record_conflict("movement", now),
+            Some((now.duration_since(post_gap), true))
+        );
+        // Matching action completion clears only its own streak and last_warn.
+        tracker.record_success("movement");
         now += Duration::from_secs(1);
-        assert_eq!(tracker.record_conflict(now), None);
+        assert_eq!(tracker.record_conflict("movement", now), None);
+        // Mixed cast conflict + repeated movement successes must not leak time.
+        let mut mixed = PhysicalConflictTracker::default();
+        let t0 = Instant::now();
+        assert_eq!(mixed.record_conflict("cast", t0), None);
+        for step in [2, 6, 10, 14, 18] {
+            let at = t0 + Duration::from_secs(step);
+            assert_eq!(mixed.record_conflict("movement", at), None);
+            mixed.record_success("movement");
+        }
     }
     #[test]
     fn native_guarded_ack_cools_down_but_completed_or_unknown_dispatch_stays_uncertain() {
