@@ -2517,7 +2517,13 @@ fn run(shared: Arc<Shared>) {
                             } else {
                                 anchor.xyz.map(|v| v as f32)
                             };
+                            // Client::move_step invokes `is_cancelled` once before sending and
+                            // then repeatedly while draining the acknowledgement. Enforce the
+                            // strict `authorization_epoch` before sending; relax to
+                            // `move_authorization_epoch` only once the frame is in flight.
+                            let mut move_pre_send = true;
                             let mut is_cancelled = || {
+                                let pre_send = std::mem::take(&mut move_pre_send);
                                 if matches!(backend.hotkeys(), Ok((_, true)) | Err(_)) {
                                     emergency_stop();
                                     shared.stop.store(true, Ordering::Release);
@@ -2531,6 +2537,15 @@ fn run(shared: Arc<Shared>) {
                                         false
                                     }
                                 });
+                                let epoch_reason = if pre_send {
+                                    (shared.authorization_epoch.load(Ordering::Acquire)
+                                        != auth_epoch)
+                                        .then_some("authorization_epoch")
+                                } else {
+                                    (shared.move_authorization_epoch.load(Ordering::Acquire)
+                                        != move_epoch)
+                                        .then_some("move_authorization_epoch")
+                                };
                                 if shared.stop.load(Ordering::Acquire) {
                                     Some("stop_flag")
                                 } else if l.cancelled() {
@@ -2541,10 +2556,8 @@ fn run(shared: Arc<Shared>) {
                                     Some("arm_epoch")
                                 } else if arm_generation != cancellation_generation() {
                                     Some("arm_generation")
-                                } else if shared.move_authorization_epoch.load(Ordering::Acquire)
-                                    != move_epoch
-                                {
-                                    Some("move_authorization_epoch")
+                                } else if let Some(reason) = epoch_reason {
+                                    Some(reason)
                                 } else if !still_active {
                                     Some("route_changed")
                                 } else if backend
