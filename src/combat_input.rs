@@ -15,7 +15,10 @@ use std::{
 };
 #[path = "camp_return.rs"]
 mod camp_return;
-use camp_return::{CampReturn, ExitFlightDecision, ExitFlightGuard, PatrolWatchdog, Step};
+use camp_return::{
+    CampReturn, ExitFlightDecision, ExitFlightGuard, HoldDecision, PATROL_MAX_HOLD_WITHOUT_ACTION,
+    PATROL_STUCK_PAUSE, PatrolHoldGuard, PatrolWatchdog, Step,
+};
 
 #[cfg(target_os = "linux")]
 #[path = "combat_input_linux.rs"]
@@ -304,6 +307,7 @@ struct Shared {
     arm_epoch: std::sync::atomic::AtomicU64,
     authorization_epoch: std::sync::atomic::AtomicU64,
     move_authorization_epoch: std::sync::atomic::AtomicU64,
+    replan_rules: Mutex<std::collections::BTreeSet<u64>>,
     mailbox: Mutex<Mailbox>,
     wake: Condvar,
     stop: AtomicBool,
@@ -331,6 +335,7 @@ impl Runtime {
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            replan_rules: Mutex::new(std::collections::BTreeSet::new()),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -375,6 +380,17 @@ impl Runtime {
     }
     pub(crate) fn patrol(&self) -> Option<Arc<PatrolRoute>> {
         self.shared.mailbox.lock().ok()?.patrol.clone()
+    }
+    pub(crate) fn take_replan_rules(&self) -> Vec<u64> {
+        self.shared
+            .replan_rules
+            .lock()
+            .map(|mut rules| {
+                let drained = rules.iter().copied().collect();
+                rules.clear();
+                drained
+            })
+            .unwrap_or_default()
     }
     pub(crate) fn patrol_target(&self) -> usize {
         self.shared
@@ -563,6 +579,7 @@ impl Runtime {
                 arm_epoch: std::sync::atomic::AtomicU64::new(0),
                 authorization_epoch: std::sync::atomic::AtomicU64::new(0),
                 move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+                replan_rules: Mutex::new(std::collections::BTreeSet::new()),
                 mailbox: Mutex::new(Mailbox::default()),
                 wake: Condvar::new(),
                 stop: AtomicBool::new(false),
@@ -1480,6 +1497,8 @@ fn run(shared: Arc<Shared>) {
     let mut patrol_elevation_strikes: u8 = 0;
     let mut patrol_elevation_last_sequence: Option<u64> = None;
     let mut patrol_watchdog = PatrolWatchdog::default();
+    let mut patrol_hold_guard = PatrolHoldGuard::default();
+    let mut skipped_expired_intent: Option<(u64, u64, Instant)> = None;
     let mut exit_flight_guard = ExitFlightGuard::default();
     let mut physical_conflict = PhysicalConflictTracker::default();
     let mut next_activity: Option<Instant> = None;
@@ -2009,9 +2028,11 @@ fn run(shared: Arc<Shared>) {
                             ConfirmationProgress::Confirmed => {
                             let reason = match confirmation.kind {
                                 ConfirmationKind::Cooldown(slot) => {
+                                    patrol_hold_guard.record_progress(Instant::now());
                                     format!("Confirmed native slot {slot} cooldown")
                                 }
                                 ConfirmationKind::Target(_) => {
+                                    patrol_hold_guard.record_progress(Instant::now());
                                     "Confirmed native hostile target selection".into()
                                 }
                             };
@@ -2174,6 +2195,7 @@ fn run(shared: Arc<Shared>) {
                             {
                                 camp_return = CampReturn::default();
                                 patrol_watchdog.reset();
+                                patrol_hold_guard.reset();
                                 patrol_elevation_paused = false;
                                 patrol_elevation_strikes = 0;
                                 patrol_elevation_last_sequence = None;
@@ -2193,6 +2215,7 @@ fn run(shared: Arc<Shared>) {
                                 tracked_camp = Some(anchor.clone());
                             }
                             patrol_watchdog.reset();
+                            patrol_hold_guard.reset();
                             patrol_elevation_paused = false;
                             patrol_elevation_strikes = 0;
                             patrol_elevation_last_sequence = None;
@@ -2200,6 +2223,7 @@ fn run(shared: Arc<Shared>) {
                             Some((anchor, None))
                         } else {
                             patrol_watchdog.reset();
+                            patrol_hold_guard.reset();
                             patrol_elevation_paused = false;
                             patrol_elevation_strikes = 0;
                             patrol_elevation_last_sequence = None;
@@ -2262,6 +2286,8 @@ fn run(shared: Arc<Shared>) {
                             CampDecision::Arrived(drift) => {
                                 camp_return = CampReturn::default();
                                 patrol_watchdog.reset();
+                                patrol_hold_guard.reset();
+                                patrol_engaging = false;
                                 if is_patrol {
                                     let next_index = 1 - patrol_index;
                                     let next_label = PatrolRoute::label(next_index);
@@ -2287,27 +2313,63 @@ fn run(shared: Arc<Shared>) {
                     let patrol_pending = deferred_move
                         .as_ref()
                         .is_some_and(|(_, p, _)| p.is_some());
-                    let patrol_engaged = patrol_pending && u.mode == InputMode::Combat && {
+                    let monster_in_range = patrol_pending && u.mode == InputMode::Combat && {
                         let now = Instant::now();
                         timed_out_targets.retain(|_, until| *until > now);
                         has_active_monster(&u.config, s, now, &timed_out_targets)
                     };
-                    if patrol_engaged {
-                        patrol_elevation_strikes = 0;
-                        patrol_elevation_last_sequence = None;
-                        if !patrol_engaging {
-                            patrol_engaging = true;
-                            camp_return = CampReturn::default();
-                            patrol_watchdog.pause();
-                            crate::combat_log::record("patrol", "holding for hostile monster in range");
+                    let hold_now = Instant::now();
+                    let patrol_engaged = if patrol_pending && u.mode == InputMode::Combat {
+                        match patrol_hold_guard.observe_monster(hold_now, monster_in_range) {
+                            HoldDecision::Hold { entered } => {
+                                patrol_elevation_strikes = 0;
+                                patrol_elevation_last_sequence = None;
+                                if entered || !patrol_engaging {
+                                    patrol_engaging = true;
+                                    camp_return = CampReturn::default();
+                                    patrol_watchdog.pause();
+                                    crate::combat_log::record(
+                                        "patrol",
+                                        "holding for hostile monster in range",
+                                    );
+                                }
+                                true
+                            }
+                            HoldDecision::Release => {
+                                if patrol_engaging {
+                                    patrol_engaging = false;
+                                    let target_label = PatrolRoute::label(patrol_index);
+                                    if monster_in_range {
+                                        crate::combat_log::record(
+                                            "patrol",
+                                            format!(
+                                                "no combat progress for {}s while holding for hostile monster; resuming toward {target_label}",
+                                                PATROL_MAX_HOLD_WITHOUT_ACTION.as_secs()
+                                            ),
+                                        );
+                                    } else {
+                                        crate::combat_log::record(
+                                            "patrol",
+                                            format!(
+                                                "monster cleared; resuming toward {target_label}"
+                                            ),
+                                        );
+                                    }
+                                }
+                                false
+                            }
+                            HoldDecision::Cooldown => {
+                                patrol_engaging = false;
+                                false
+                            }
                         }
-                    } else if patrol_pending && patrol_engaging {
-                        patrol_engaging = false;
-                        crate::combat_log::record(
-                            "patrol",
-                            format!("monster cleared; resuming toward {}", PatrolRoute::label(patrol_index)),
-                        );
-                    }
+                    } else {
+                        if tracked_patrol.is_none() || u.mode != InputMode::Combat {
+                            patrol_hold_guard.reset();
+                            patrol_engaging = false;
+                        }
+                        false
+                    };
                     let patrol_can_move = patrol_pending && !patrol_engaged;
                     let combat_run = !patrol_pending;
                     let mut run_move = || -> Result<(), String> {
@@ -2382,33 +2444,55 @@ fn run(shared: Arc<Shared>) {
                                 }
                             }
                             if is_patrol {
-                                if patrol_watchdog.waiting_cooldown(now) {
+                                if patrol_watchdog.waiting_cooldown_at(now, pos.value.xyz) {
                                     idle_camp_capture = Some(s.capture_start);
                                     return Ok(());
                                 }
                                 if patrol_watchdog.observe(now, pos.value.xyz) {
-                                    let next_index = 1 - patrol_index;
-                                    let next_label = PatrolRoute::label(next_index);
-                                    patrol_index = next_index;
-                                    if let Ok(mut m) = shared.mailbox.lock() {
-                                        m.patrol_target = next_index;
-                                    }
                                     let bias_deg =
                                         f64::from(camp_return.heading.bias) * 360.0 / 65536.0;
                                     camp_return = CampReturn::default();
-                                    patrol_watchdog.record_redirect(now);
-                                    crate::combat_log::record(
-                                        "patrol",
-                                        format!(
-                                            "stationary too long near {label} ({drift:.0}u, pos=({:.0},{:.0},{:.0}), bias={bias_deg:.1}deg); forcing return to {next_label}",
-                                            pos.value.xyz[0], pos.value.xyz[1], pos.value.xyz[2]
-                                        ),
-                                    );
-                                    publish(
-                                        &shared,
-                                        State::Armed,
-                                        format!("Patrol stuck; forcing return to {next_label}"),
-                                    );
+                                    let paused = patrol_watchdog.record_redirect(now, pos.value.xyz);
+                                    if paused {
+                                        let stalls = patrol_watchdog.consecutive_stalls();
+                                        crate::combat_log::record(
+                                            "patrol",
+                                            format!(
+                                                "stuck repeatedly near {label} ({drift:.0}u, pos=({:.0},{:.0},{:.0}), bias={bias_deg:.1}deg, stalls={stalls}); pausing for {}s or until moved",
+                                                pos.value.xyz[0],
+                                                pos.value.xyz[1],
+                                                pos.value.xyz[2],
+                                                PATROL_STUCK_PAUSE.as_secs()
+                                            ),
+                                        );
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            format!(
+                                                "Patrol paused: stuck after {stalls} stalls; waiting {}s or to move",
+                                                PATROL_STUCK_PAUSE.as_secs()
+                                            ),
+                                        );
+                                    } else {
+                                        let next_index = 1 - patrol_index;
+                                        let next_label = PatrolRoute::label(next_index);
+                                        patrol_index = next_index;
+                                        if let Ok(mut m) = shared.mailbox.lock() {
+                                            m.patrol_target = next_index;
+                                        }
+                                        crate::combat_log::record(
+                                            "patrol",
+                                            format!(
+                                                "stationary too long near {label} ({drift:.0}u, pos=({:.0},{:.0},{:.0}), bias={bias_deg:.1}deg); forcing return to {next_label}",
+                                                pos.value.xyz[0], pos.value.xyz[1], pos.value.xyz[2]
+                                            ),
+                                        );
+                                        publish(
+                                            &shared,
+                                            State::Armed,
+                                            format!("Patrol stuck; forcing return to {next_label}"),
+                                        );
+                                    }
                                     return Ok(());
                                 }
                             }
@@ -2456,30 +2540,53 @@ fn run(shared: Arc<Shared>) {
                                 }
                                 Step::Hold => {
                                     if is_patrol {
-                                        let next_index = 1 - patrol_index;
-                                        let next_label = PatrolRoute::label(next_index);
-                                        patrol_index = next_index;
-                                        if let Ok(mut m) = shared.mailbox.lock() {
-                                            m.patrol_target = next_index;
-                                        }
                                         let bias_deg =
                                             f64::from(camp_return.heading.bias) * 360.0 / 65536.0;
                                         camp_return = CampReturn::default();
-                                        patrol_watchdog.record_redirect(now);
-                                        crate::combat_log::record(
-                                            "patrol",
-                                            format!(
-                                                "stuck toward {label} ({drift:.0}u, pos=({:.0},{:.0},{:.0}), bias={bias_deg:.1}deg); forcing return to {next_label}",
-                                                pos.value.xyz[0], pos.value.xyz[1], pos.value.xyz[2]
-                                            ),
-                                        );
-                                        publish(
-                                            &shared,
-                                            State::Armed,
-                                            format!(
-                                                "Patrol stuck toward {label}; forcing return to {next_label}"
-                                            ),
-                                        );
+                                        let paused =
+                                            patrol_watchdog.record_redirect(now, pos.value.xyz);
+                                        if paused {
+                                            let stalls = patrol_watchdog.consecutive_stalls();
+                                            crate::combat_log::record(
+                                                "patrol",
+                                                format!(
+                                                    "stuck repeatedly toward {label} ({drift:.0}u, pos=({:.0},{:.0},{:.0}), bias={bias_deg:.1}deg, stalls={stalls}); pausing for {}s or until moved",
+                                                    pos.value.xyz[0],
+                                                    pos.value.xyz[1],
+                                                    pos.value.xyz[2],
+                                                    PATROL_STUCK_PAUSE.as_secs()
+                                                ),
+                                            );
+                                            publish(
+                                                &shared,
+                                                State::Armed,
+                                                format!(
+                                                    "Patrol paused: stuck after {stalls} stalls; waiting {}s or to move",
+                                                    PATROL_STUCK_PAUSE.as_secs()
+                                                ),
+                                            );
+                                        } else {
+                                            let next_index = 1 - patrol_index;
+                                            let next_label = PatrolRoute::label(next_index);
+                                            patrol_index = next_index;
+                                            if let Ok(mut m) = shared.mailbox.lock() {
+                                                m.patrol_target = next_index;
+                                            }
+                                            crate::combat_log::record(
+                                                "patrol",
+                                                format!(
+                                                    "stuck toward {label} ({drift:.0}u, pos=({:.0},{:.0},{:.0}), bias={bias_deg:.1}deg); forcing return to {next_label}",
+                                                    pos.value.xyz[0], pos.value.xyz[1], pos.value.xyz[2]
+                                                ),
+                                            );
+                                            publish(
+                                                &shared,
+                                                State::Armed,
+                                                format!(
+                                                    "Patrol stuck toward {label}; forcing return to {next_label}"
+                                                ),
+                                            );
+                                        }
                                     } else {
                                         publish(
                                             &shared,
@@ -2898,7 +3005,32 @@ fn run(shared: Arc<Shared>) {
                     }
                     let now = Instant::now();
                     timed_out_targets.retain(|_, until| *until > now);
-                    let Some(intent) = pending_intent(u, s, &consumed, now)? else {
+                    let Some(intent) = (match pending_intent(u, s, &consumed, now) {
+                        Ok(intent) => {
+                            skipped_expired_intent = None;
+                            intent
+                        }
+                        Err(why) if why == "intent expired or superseded" => {
+                            let key = u
+                                .intent
+                                .as_ref()
+                                .map(|i| (i.rule_id, i.sequence, i.expires_at));
+                            if skipped_expired_intent != key {
+                                skipped_expired_intent = key;
+                                if let Some((rule_id, _, _)) = key
+                                    && let Ok(mut rules) = shared.replan_rules.lock()
+                                {
+                                    rules.insert(rule_id);
+                                }
+                                crate::combat_log::record(
+                                    "wait",
+                                    "combat intent skipped: intent expired or superseded before dispatch",
+                                );
+                            }
+                            None
+                        }
+                        Err(why) => return Err(why),
+                    }) else {
                         if patrol_can_move {
                             return run_move();
                         }
@@ -2927,6 +3059,51 @@ fn run(shared: Arc<Shared>) {
                         .get(&intent.rule_id)
                         .is_none_or(|seq| intent.sequence > *seq)
                     {
+                        let authorization_epoch =
+                            shared.authorization_epoch.load(Ordering::Acquire);
+                        // Read the newest mailbox again immediately before dispatch.
+                        let stale_before_dispatch = if let Ok(m) = shared.mailbox.lock() {
+                            if m.stop || m.pause || m.shutdown {
+                                return Err("Stop requested".into());
+                            }
+                            if let Some(newest) = &m.latest {
+                                let latest_snapshot =
+                                    newest.snapshot.as_ref().ok_or("Observation unavailable")?;
+                                match intent.validate(
+                                    &newest.config,
+                                    latest_snapshot,
+                                    Instant::now(),
+                                ) {
+                                    Ok(()) => false,
+                                    Err(why) if why == "intent expired or superseded" => true,
+                                    Err(why) => return Err(why),
+                                }
+                            } else {
+                                false
+                            }
+                        } else {
+                            return Err("Input mailbox fault".into());
+                        };
+                        if stale_before_dispatch {
+                            if let Ok(mut rules) = shared.replan_rules.lock() {
+                                rules.insert(intent.rule_id);
+                            }
+                            crate::combat_log::record(
+                                "wait",
+                                "combat intent skipped: intent expired or superseded before dispatch",
+                            );
+                            publish(
+                                &shared,
+                                State::Armed,
+                                "Waiting for a fresh combat intent before dispatch",
+                            );
+                            return Ok(());
+                        }
+                        if shared.experimental
+                            && !matches!(intent.action.kind, ActionKind::Ability(2 | 3))
+                        {
+                            return Err("Native combat currently supports ability slots 2/3".into());
+                        }
                         consumed.insert(intent.rule_id, intent.sequence); // Failed/unknown delivery is consumed too; never retry.
                         crate::combat_log::record(
                             "cast",
@@ -2945,26 +3122,6 @@ fn run(shared: Arc<Shared>) {
                                 intent.action.kind
                             ),
                         );
-                        let authorization_epoch =
-                            shared.authorization_epoch.load(Ordering::Acquire);
-                        // Read the newest mailbox again immediately before dispatch.
-                        if let Ok(m) = shared.mailbox.lock() {
-                            if m.stop || m.pause || m.shutdown {
-                                return Err("Stop requested".into());
-                            }
-                            if let Some(newest) = &m.latest {
-                                let latest_snapshot =
-                                    newest.snapshot.as_ref().ok_or("Observation unavailable")?;
-                                intent.validate(&newest.config, latest_snapshot, Instant::now())?;
-                            }
-                        } else {
-                            return Err("Input mailbox fault".into());
-                        }
-                        if shared.experimental
-                            && !matches!(intent.action.kind, ActionKind::Ability(2 | 3))
-                        {
-                            return Err("Native combat currently supports ability slots 2/3".into());
-                        }
                         let client = native.as_mut().ok_or("Native ability bridge unavailable")?;
                         budget.charge(Instant::now());
                         dispatch_started = true;
@@ -3023,6 +3180,7 @@ fn run(shared: Arc<Shared>) {
                         let ActionKind::Ability(slot) = intent.action.kind else {
                             return Err("Only ability cooldown confirmation is supported".into());
                         };
+                        patrol_hold_guard.record_progress(Instant::now());
                         pending = Some(Confirmation::new_cooldown(
                             s,
                             slot,
@@ -3045,6 +3203,11 @@ fn run(shared: Arc<Shared>) {
                     && let Some(key) = confirmation.target
                 {
                     timed_out_targets.insert(key, now + TARGET_TIMEOUT_BLACKLIST);
+                    let elapsed_ms = now.saturating_duration_since(confirmation.sent).as_millis();
+                    let slot_label = match confirmation.kind {
+                        ConfirmationKind::Cooldown(slot) => format!("slot {slot} "),
+                        ConfirmationKind::Target(_) => String::new(),
+                    };
                     let target_desc = current
                         .as_ref()
                         .and_then(|u| u.snapshot.as_ref())
@@ -3053,7 +3216,7 @@ fn run(shared: Arc<Shared>) {
                     crate::combat_log::record(
                         "target",
                         format!(
-                            "blacklist #{} for {}s after cooldown timeout ({target_desc})",
+                            "blacklist #{} for {}s after {slot_label}cooldown timeout ({elapsed_ms}ms, {target_desc})",
                             key.object_index,
                             TARGET_TIMEOUT_BLACKLIST.as_secs()
                         ),
@@ -3960,6 +4123,7 @@ mod tests {
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            replan_rules: Mutex::new(std::collections::BTreeSet::new()),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -4035,6 +4199,7 @@ mod tests {
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            replan_rules: Mutex::new(std::collections::BTreeSet::new()),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -4351,6 +4516,7 @@ mod tests {
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            replan_rules: Mutex::new(std::collections::BTreeSet::new()),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -4424,6 +4590,7 @@ mod tests {
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            replan_rules: Mutex::new(std::collections::BTreeSet::new()),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),
@@ -4568,6 +4735,7 @@ mod tests {
             arm_epoch: std::sync::atomic::AtomicU64::new(0),
             authorization_epoch: std::sync::atomic::AtomicU64::new(0),
             move_authorization_epoch: std::sync::atomic::AtomicU64::new(0),
+            replan_rules: Mutex::new(std::collections::BTreeSet::new()),
             mailbox: Mutex::new(Mailbox::default()),
             wake: Condvar::new(),
             stop: AtomicBool::new(false),

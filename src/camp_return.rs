@@ -99,6 +99,10 @@ impl Heading {
 pub(super) const PATROL_STUCK_RADIUS: f64 = 25.0;
 pub(super) const PATROL_STUCK_TIMEOUT: Duration = Duration::from_secs(30);
 pub(super) const PATROL_REDIRECT_COOLDOWN: Duration = Duration::from_secs(5);
+pub(super) const PATROL_MAX_CONSECUTIVE_STALLS: u8 = 3;
+pub(super) const PATROL_STUCK_PAUSE: Duration = Duration::from_secs(60);
+pub(super) const PATROL_MAX_HOLD_WITHOUT_ACTION: Duration = Duration::from_secs(30);
+pub(super) const PATROL_HOLD_RESUME_COOLDOWN: Duration = Duration::from_secs(10);
 pub(super) const EXIT_FLIGHT_SETTLE: Duration = Duration::from_millis(2500);
 pub(super) const MAX_EXIT_FLIGHT_ATTEMPTS: u8 = 2;
 
@@ -152,10 +156,61 @@ impl ExitFlightGuard {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum HoldDecision {
+    Hold { entered: bool },
+    Release,
+    Cooldown,
+}
+
+/// Bounds how long patrol will stand still for an in-range hostile monster
+/// without any target-selection or cast progress (for example when LOS-blocked
+/// or on an unreachable ledge).
+#[derive(Default)]
+pub(super) struct PatrolHoldGuard {
+    last_progress: Option<Instant>,
+    release_until: Option<Instant>,
+}
+
+impl PatrolHoldGuard {
+    pub(super) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(super) fn record_progress(&mut self, now: Instant) {
+        self.release_until = None;
+        if self.last_progress.is_some() {
+            self.last_progress = Some(now);
+        }
+    }
+
+    pub(super) fn observe_monster(&mut self, now: Instant, monster_in_range: bool) -> HoldDecision {
+        if self.release_until.is_some_and(|until| now < until) {
+            return HoldDecision::Cooldown;
+        }
+        self.release_until = None;
+        if !monster_in_range {
+            self.last_progress = None;
+            return HoldDecision::Release;
+        }
+        let Some(last) = self.last_progress else {
+            self.last_progress = Some(now);
+            return HoldDecision::Hold { entered: true };
+        };
+        if now.saturating_duration_since(last) >= PATROL_MAX_HOLD_WITHOUT_ACTION {
+            self.last_progress = None;
+            self.release_until = Some(now + PATROL_HOLD_RESUME_COOLDOWN);
+            return HoldDecision::Release;
+        }
+        HoldDecision::Hold { entered: false }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct PatrolWatchdog {
     anchor: Option<(Instant, [f64; 3])>,
     redirect_after: Option<Instant>,
+    redirect_anchor: Option<[f64; 3]>,
     consecutive_stalls: u8,
 }
 
@@ -168,19 +223,45 @@ impl PatrolWatchdog {
         self.anchor = None;
     }
 
-    pub(super) fn waiting_cooldown(&self, now: Instant) -> bool {
+    pub(super) fn consecutive_stalls(&self) -> u8 {
+        self.consecutive_stalls
+    }
+
+    /// Returns true while waiting out a redirect or stuck-pause cooldown.
+    /// Moving beyond `PATROL_STUCK_RADIUS` clears the cooldown and stall count
+    /// immediately (even after expiry) so manual movement or knockback starts
+    /// a fresh stall sequence.
+    pub(super) fn waiting_cooldown_at(&mut self, now: Instant, xyz: [f64; 3]) -> bool {
+        if let Some(anchor) = self.redirect_anchor
+            && xyz.iter().all(|v| v.is_finite())
+            && (xyz[0] - anchor[0]).hypot(xyz[1] - anchor[1]) > PATROL_STUCK_RADIUS
+        {
+            self.anchor = Some((now, xyz));
+            self.redirect_after = None;
+            self.redirect_anchor = None;
+            self.consecutive_stalls = 0;
+            return false;
+        }
         self.redirect_after.is_some_and(|until| now < until)
     }
 
-    pub(super) fn record_redirect(&mut self, now: Instant) {
+    /// Records a stuck event at `xyz`. Returns true when repeated zero-progress
+    /// stalls reach `PATROL_MAX_CONSECUTIVE_STALLS` and patrol should pause
+    /// instead of flipping back and forth between waypoints.
+    pub(super) fn record_redirect(&mut self, now: Instant, xyz: [f64; 3]) -> bool {
         self.anchor = None;
+        self.redirect_anchor = xyz.iter().all(|v| v.is_finite()).then_some(xyz);
         self.consecutive_stalls = self.consecutive_stalls.saturating_add(1);
-        let delay = if self.consecutive_stalls == 1 {
+        let paused = self.consecutive_stalls >= PATROL_MAX_CONSECUTIVE_STALLS;
+        let delay = if paused {
+            PATROL_STUCK_PAUSE
+        } else if self.consecutive_stalls == 1 {
             CAMP_RETRY
         } else {
             PATROL_REDIRECT_COOLDOWN
         };
         self.redirect_after = Some(now + delay);
+        paused
     }
 
     /// Returns true once the player remains within `PATROL_STUCK_RADIUS`
@@ -198,6 +279,7 @@ impl PatrolWatchdog {
             self.anchor = Some((now, xyz));
             self.consecutive_stalls = 0;
             self.redirect_after = None;
+            self.redirect_anchor = None;
             return false;
         }
         now.duration_since(since) >= PATROL_STUCK_TIMEOUT
@@ -536,21 +618,72 @@ mod tests {
 
         // First redirect uses short CAMP_RETRY cooldown.
         let t1 = start + Duration::from_secs(30);
-        dog.record_redirect(t1);
-        assert!(dog.waiting_cooldown(t1 + Duration::from_millis(200)));
-        assert!(!dog.waiting_cooldown(t1 + CAMP_RETRY));
+        assert!(!dog.record_redirect(t1, [10., 10., 0.]));
+        assert!(dog.waiting_cooldown_at(t1 + Duration::from_millis(200), [10., 10., 0.]));
+        assert!(!dog.waiting_cooldown_at(t1 + CAMP_RETRY, [10., 10., 0.]));
 
         // Second consecutive stall uses longer PATROL_REDIRECT_COOLDOWN.
         let t2 = t1 + Duration::from_secs(10);
-        dog.record_redirect(t2);
-        assert!(dog.waiting_cooldown(t2 + Duration::from_secs(4)));
-        assert!(!dog.waiting_cooldown(t2 + PATROL_REDIRECT_COOLDOWN));
+        assert!(!dog.record_redirect(t2, [10., 10., 0.]));
+        assert!(dog.waiting_cooldown_at(t2 + Duration::from_secs(4), [10., 10., 0.]));
+        assert!(!dog.waiting_cooldown_at(t2 + PATROL_REDIRECT_COOLDOWN, [10., 10., 0.]));
 
-        // Actual movement clears the stall counter and cooldown.
-        let t3 = t2 + Duration::from_secs(6);
-        assert!(!dog.observe(t3, [0., 0., 0.]));
-        assert!(!dog.observe(t3 + Duration::from_secs(1), [100., 0., 0.]));
-        assert!(!dog.waiting_cooldown(t3 + Duration::from_secs(1)));
+        // Third consecutive stall enters extended PATROL_STUCK_PAUSE.
+        let t3 = t2 + Duration::from_secs(10);
+        assert!(dog.record_redirect(t3, [10., 10., 0.]));
+        assert_eq!(dog.consecutive_stalls(), PATROL_MAX_CONSECUTIVE_STALLS);
+        assert!(dog.waiting_cooldown_at(t3 + Duration::from_secs(30), [10., 10., 0.]));
+        assert!(!dog.waiting_cooldown_at(t3 + PATROL_STUCK_PAUSE, [10., 10., 0.]));
+
+        // Actual movement clears the pause and stall counter immediately.
+        let t4 = t3 + Duration::from_secs(5);
+        assert!(dog.record_redirect(t4, [10., 10., 0.]));
+        assert!(dog.waiting_cooldown_at(t4 + Duration::from_secs(1), [12., 10., 0.]));
+        assert!(!dog.waiting_cooldown_at(t4 + Duration::from_secs(1), [100., 0., 0.]));
+        assert_eq!(dog.consecutive_stalls(), 0);
+
+        // Movement first observed after cooldown expiry still clears old stalls.
+        let t5 = t4 + Duration::from_secs(10);
+        assert!(!dog.record_redirect(t5, [100., 0., 0.]));
+        assert!(!dog.waiting_cooldown_at(t5 + PATROL_REDIRECT_COOLDOWN, [180., 0., 0.]));
+        assert_eq!(dog.consecutive_stalls(), 0);
+    }
+
+    #[test]
+    fn patrol_hold_guard_releases_idle_hold_and_refreshes_on_progress() {
+        let mut hold = PatrolHoldGuard::default();
+        let t0 = Instant::now();
+        assert_eq!(hold.observe_monster(t0, false), HoldDecision::Release);
+        assert_eq!(
+            hold.observe_monster(t0, true),
+            HoldDecision::Hold { entered: true }
+        );
+        // Active combat progress keeps resetting the hold timer.
+        let t1 = t0 + Duration::from_secs(20);
+        hold.record_progress(t1);
+        assert_eq!(
+            hold.observe_monster(t1 + Duration::from_secs(20), true),
+            HoldDecision::Hold { entered: false }
+        );
+        // No progress for PATROL_MAX_HOLD_WITHOUT_ACTION releases patrol for cooldown.
+        let t_release = t1 + PATROL_MAX_HOLD_WITHOUT_ACTION;
+        assert_eq!(hold.observe_monster(t_release, true), HoldDecision::Release);
+        assert_eq!(
+            hold.observe_monster(t_release + Duration::from_secs(5), true),
+            HoldDecision::Cooldown
+        );
+        assert_eq!(
+            hold.observe_monster(t_release + PATROL_HOLD_RESUME_COOLDOWN, true),
+            HoldDecision::Hold { entered: true }
+        );
+        // Combat progress during cooldown clears cooldown early.
+        let t_again = t_release + PATROL_HOLD_RESUME_COOLDOWN + PATROL_MAX_HOLD_WITHOUT_ACTION;
+        assert_eq!(hold.observe_monster(t_again, true), HoldDecision::Release);
+        hold.record_progress(t_again + Duration::from_secs(1));
+        assert_eq!(
+            hold.observe_monster(t_again + Duration::from_secs(1), true),
+            HoldDecision::Hold { entered: true }
+        );
     }
 
     #[test]

@@ -366,6 +366,12 @@ impl Evaluator {
     pub fn reset(&mut self) {
         *self = Self::default();
     }
+    /// Clears only `rule_id`'s repetition/interval history so a skipped
+    /// pre-dispatch intent can replan on the next fresh snapshot without
+    /// resetting unrelated rules.
+    pub fn replan_rule(&mut self, rule_id: u64) {
+        self.states.remove(&rule_id);
+    }
     pub fn evaluate(&mut self, config: &Config, snapshot: &Snapshot, now: Instant) -> Evaluation {
         let mut out = Evaluation::default();
         if self.clock_fault || self.last_clock.is_some_and(|last| now < last) {
@@ -700,6 +706,49 @@ impl Intent {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn replan_rule_preserves_unrelated_rule_history() {
+        let now = Instant::now();
+        let (mut config, mut snapshot) = fixture(now);
+        config.rules[0].priority = 100;
+        config.rules[0].trigger = Trigger::OncePerEntry;
+        let mut second = config.rules[0].clone();
+        second.id = 2;
+        second.action.kind = ActionKind::Ability(3);
+        second.action.keys = vec!["3".into()];
+        second.priority = 50;
+        config.rules.push(second);
+        snapshot.player.actions[0].action = Some(config.rules[0].action.clone());
+        let mut action_b = snapshot.player.actions[0].clone();
+        action_b.kind = ActionKind::Ability(3);
+        action_b.action = Some(config.rules[1].action.clone());
+        snapshot.player.actions.push(action_b);
+        let mut evaluator = Evaluator::default();
+        // Both rules emit once (order follows priority).
+        let first = evaluator.evaluate(&config, &snapshot, now);
+        let first_id = first.intent.as_ref().map(|i| i.rule_id).unwrap();
+        snapshot.sequence += 1;
+        let second = evaluator.evaluate(&config, &snapshot, now + Duration::from_millis(10));
+        let second_id = second.intent.as_ref().map(|i| i.rule_id).unwrap();
+        assert_ne!(first_id, second_id);
+        // Neither rule fires again before replan.
+        snapshot.sequence += 1;
+        assert!(
+            evaluator
+                .evaluate(&config, &snapshot, now + Duration::from_millis(20))
+                .intent
+                .is_none()
+        );
+        // Replanning only the second rule lets only it emit again; the first stays consumed.
+        evaluator.replan_rule(second_id);
+        snapshot.sequence += 1;
+        let replanned = evaluator.evaluate(&config, &snapshot, now + Duration::from_millis(30));
+        assert_eq!(
+            replanned.intent.as_ref().map(|i| i.rule_id),
+            Some(second_id)
+        );
+    }
 
     #[test]
     fn roster_tracks_active_slots_instead_of_saved_display_radius() {
