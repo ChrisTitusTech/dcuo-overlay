@@ -664,6 +664,17 @@ fn held_key_name(key: u16) -> String {
     }
 }
 
+fn should_check_key(key: u16, ignore_win: bool) -> bool {
+    !(ignore_win && matches!(key, VK_LWIN | VK_RWIN))
+}
+
+fn ignore_win_keys(page: &Page) -> bool {
+    // Super/Win is a window-manager modifier that can latch in Wine/X11 while
+    // switching windows in background mode; it is not a DCUO combat modifier.
+    // Foreground-only mode still checks VK_LWIN/VK_RWIN.
+    !foreground_required(page.mode, page.allow_casts.load(Ordering::Acquire))
+}
+
 fn format_held_keys(keys: &[u16], is_down: impl Fn(u16) -> bool) -> Option<String> {
     let mut held = Vec::new();
     for &key in keys {
@@ -678,10 +689,11 @@ fn format_held_keys(keys: &[u16], is_down: impl Fn(u16) -> bool) -> Option<Strin
     }
 }
 
-fn check_no_held_keys(keys: &[u16], prefix: &str) -> Result<(), String> {
-    if let Some(held) =
-        format_held_keys(keys, |key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0)
-    {
+fn check_no_held_keys(page: &Page, keys: &[u16], prefix: &str) -> Result<(), String> {
+    let ignore_win = ignore_win_keys(page);
+    if let Some(held) = format_held_keys(keys, |key| {
+        should_check_key(key, ignore_win) && unsafe { GetAsyncKeyState(i32::from(key)) } < 0
+    }) {
         return Err(format!("{prefix} (held: {held})"));
     }
     Ok(())
@@ -730,6 +742,7 @@ fn game_activity(
     host_alive(page)?;
     check_foreground(page)?;
     check_no_held_keys(
+        page,
         &[VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN],
         "Physical modifier conflicts with native activity",
     )?;
@@ -808,6 +821,7 @@ fn game_move(
     host_alive(page)?;
     check_foreground(page)?;
     check_no_held_keys(
+        page,
         &[
             VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_W, VK_A, VK_S, VK_D,
         ],
@@ -910,6 +924,7 @@ fn game_exit_flight(
     host_alive(page)?;
     check_foreground(page)?;
     check_no_held_keys(
+        page,
         &[VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN],
         "Physical modifier conflicts with exit flight",
     )?;
@@ -1104,6 +1119,7 @@ fn game_request(
         host_alive(page)?;
         check_foreground(page)?;
         check_no_held_keys(
+            page,
             &[
                 VK_SHIFT,
                 VK_CONTROL,
@@ -1186,6 +1202,7 @@ fn game_request(
     check_foreground(page)?;
     let key = u16::from(b'0' + cast.slot.number());
     check_no_held_keys(
+        page,
         &[key, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN],
         "Requested ability or modifier key is physically held",
     )?;
@@ -1526,5 +1543,17 @@ mod tests {
             Some("Shift+Alt+W".into())
         );
         assert_eq!(held_key_name(u16::from(b'3')), "3");
+    }
+
+    #[test]
+    fn should_check_key_skips_win_keys_only_when_ignored() {
+        assert!(should_check_key(VK_LWIN, false));
+        assert!(should_check_key(VK_RWIN, false));
+        assert!(!should_check_key(VK_LWIN, true));
+        assert!(!should_check_key(VK_RWIN, true));
+        assert!(should_check_key(VK_SHIFT, true));
+        assert!(should_check_key(VK_CONTROL, true));
+        assert!(should_check_key(VK_MENU, true));
+        assert!(should_check_key(VK_W, true));
     }
 }

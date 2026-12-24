@@ -1161,8 +1161,10 @@ impl PhysicalConflictTracker {
         self.last_warn = None;
     }
 
-    /// Returns the elapsed conflict duration when a repeated-conflict warning should be logged.
-    fn record_conflict(&mut self, now: Instant) -> Option<Duration> {
+    /// Returns `Some((elapsed, should_log))` once conflicts repeat past
+    /// `PHYSICAL_CONFLICT_WARN_AFTER`. `should_log` is throttled to
+    /// `PHYSICAL_CONFLICT_WARN_INTERVAL` while `elapsed` stays active for UI status.
+    fn record_conflict(&mut self, now: Instant) -> Option<(Duration, bool)> {
         if self
             .last_conflict
             .is_some_and(|last| now.saturating_duration_since(last) > PHYSICAL_CONFLICT_MAX_GAP)
@@ -1175,13 +1177,13 @@ impl PhysicalConflictTracker {
         if elapsed < PHYSICAL_CONFLICT_WARN_AFTER {
             return None;
         }
-        if self.last_warn.is_some_and(|last| {
-            now.saturating_duration_since(last) < PHYSICAL_CONFLICT_WARN_INTERVAL
-        }) {
-            return None;
+        let should_log = self.last_warn.is_none_or(|last| {
+            now.saturating_duration_since(last) >= PHYSICAL_CONFLICT_WARN_INTERVAL
+        });
+        if should_log {
+            self.last_warn = Some(now);
         }
-        self.last_warn = Some(now);
-        Some(elapsed)
+        Some((elapsed, should_log))
     }
 }
 
@@ -1219,23 +1221,34 @@ fn native_action_result(
     }
 }
 
-fn note_action_conflict(tracker: &mut PhysicalConflictTracker, guarded: Option<&str>) {
+fn note_action_conflict(
+    tracker: &mut PhysicalConflictTracker,
+    guarded: Option<&str>,
+) -> Option<String> {
     match guarded {
         Some(reason) if is_physical_conflict(reason) => {
-            if let Some(elapsed) = tracker.record_conflict(Instant::now())
-                && !cfg!(test)
-            {
-                crate::combat_log::record(
-                    "guard",
-                    format!(
-                        "physical input guard repeated over {}s: {reason}; check for a stuck key",
-                        elapsed.as_secs()
-                    ),
-                );
+            if let Some((elapsed, should_log)) = tracker.record_conflict(Instant::now()) {
+                if should_log && !cfg!(test) {
+                    crate::combat_log::record(
+                        "guard",
+                        format!(
+                            "physical input guard repeated over {}s: {reason}; check for a stuck key",
+                            elapsed.as_secs()
+                        ),
+                    );
+                }
+                return Some(format!(
+                    "Held key warning ({}s+): {reason}; check for a stuck key",
+                    PHYSICAL_CONFLICT_WARN_AFTER.as_secs()
+                ));
             }
+            None
         }
-        Some(_) => {}
-        None => tracker.reset(),
+        Some(_) => None,
+        None => {
+            tracker.reset();
+            None
+        }
     }
 }
 fn guard_failure(confirmation_pending: bool, dispatch_started: bool) -> State {
@@ -1677,16 +1690,28 @@ fn run(shared: Arc<Shared>) {
                                         emergency_stop();
                                         shared.stop.store(true, Ordering::Release);
                                     }
-                                    shared.stop.load(Ordering::Acquire)
-                                        || Instant::now() >= deadline
-                                        || shared.arm_epoch.load(Ordering::Acquire)
-                                            != active_arm_epoch
-                                        || arm_generation != cancellation_generation()
-                                        || shared.authorization_epoch.load(Ordering::Acquire)
-                                            != epoch
-                                        || backend
-                                            .validate(&s.binding, shared.experimental)
-                                            .is_err()
+                                    if shared.stop.load(Ordering::Acquire) {
+                                        Some("stop_flag")
+                                    } else if Instant::now() >= deadline {
+                                        Some("deadline")
+                                    } else if shared.arm_epoch.load(Ordering::Acquire)
+                                        != active_arm_epoch
+                                    {
+                                        Some("arm_epoch")
+                                    } else if arm_generation != cancellation_generation() {
+                                        Some("arm_generation")
+                                    } else if shared.authorization_epoch.load(Ordering::Acquire)
+                                        != epoch
+                                    {
+                                        Some("authorization_epoch")
+                                    } else if backend
+                                        .validate(&s.binding, shared.experimental)
+                                        .is_err()
+                                    {
+                                        Some("validate_err")
+                                    } else {
+                                        None
+                                    }
                                 });
                             match outcome {
                                 Ok(crate::native_bridge::NativeActionResult::Completed) => {
@@ -1954,15 +1979,31 @@ fn run(shared: Arc<Shared>) {
                                     emergency_stop();
                                     shared.stop.store(true, Ordering::Release);
                                 }
-                                shared.stop.load(Ordering::Acquire)
-                                    || l.cancelled()
-                                    || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
-                                    || arm_generation != cancellation_generation()
-                                    || shared.authorization_epoch.load(Ordering::Acquire) != epoch
-                                    || backend.validate(&s.binding, shared.experimental).is_err()
+                                if shared.stop.load(Ordering::Acquire) {
+                                    Some("stop_flag")
+                                } else if l.cancelled() {
+                                    Some("lease_cancelled")
+                                } else if shared.arm_epoch.load(Ordering::Acquire)
+                                    != active_arm_epoch
+                                {
+                                    Some("arm_epoch")
+                                } else if arm_generation != cancellation_generation() {
+                                    Some("arm_generation")
+                                } else if shared.authorization_epoch.load(Ordering::Acquire)
+                                    != epoch
+                                {
+                                    Some("authorization_epoch")
+                                } else if backend
+                                    .validate(&s.binding, shared.experimental)
+                                    .is_err()
+                                {
+                                    Some("validate_err")
+                                } else {
+                                    None
+                                }
                             })?;
                         let deferred = native_action_result(outcome, &mut dispatch_started, &mut budget, "activity");
-                        note_action_conflict(&mut physical_conflict, deferred.as_deref());
+                        let warning = note_action_conflict(&mut physical_conflict, deferred.as_deref());
                         if client.needs_reconnect() {
                             return Err(format!("Native activity helper stopped: {}", deferred.as_deref().unwrap_or("activity confirmed")));
                         }
@@ -1971,7 +2012,7 @@ fn run(shared: Arc<Shared>) {
                             publish(
                                 &shared,
                                 State::Armed,
-                                format!("Deferred native activity ({reason})"),
+                                warning.unwrap_or_else(|| format!("Deferred native activity ({reason})")),
                             );
                             return Ok(());
                         }
@@ -2333,13 +2374,30 @@ fn run(shared: Arc<Shared>) {
                                         false
                                     }
                                 });
-                                shared.stop.load(Ordering::Acquire)
-                                    || l.cancelled()
-                                    || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
-                                    || arm_generation != cancellation_generation()
-                                    || shared.authorization_epoch.load(Ordering::Acquire) != epoch
-                                    || !still_active
-                                    || backend.validate(&s.binding, shared.experimental).is_err()
+                                if shared.stop.load(Ordering::Acquire) {
+                                    Some("stop_flag")
+                                } else if l.cancelled() {
+                                    Some("lease_cancelled")
+                                } else if shared.arm_epoch.load(Ordering::Acquire)
+                                    != active_arm_epoch
+                                {
+                                    Some("arm_epoch")
+                                } else if arm_generation != cancellation_generation() {
+                                    Some("arm_generation")
+                                } else if shared.authorization_epoch.load(Ordering::Acquire)
+                                    != epoch
+                                {
+                                    Some("authorization_epoch")
+                                } else if !still_active {
+                                    Some("route_changed")
+                                } else if backend
+                                    .validate(&s.binding, shared.experimental)
+                                    .is_err()
+                                {
+                                    Some("validate_err")
+                                } else {
+                                    None
+                                }
                             };
                             let outcome = client.move_step(
                                 &s.binding,
@@ -2415,7 +2473,7 @@ fn run(shared: Arc<Shared>) {
                                         &mut budget,
                                         "exit flight",
                                     );
-                                    note_action_conflict(
+                                    let warning = note_action_conflict(
                                         &mut physical_conflict,
                                         exit_guard.as_deref(),
                                     );
@@ -2430,10 +2488,12 @@ fn run(shared: Arc<Shared>) {
                                         publish(
                                             &shared,
                                             State::Armed,
-                                            format!(
-                                                "{} paused in flight mode: {why}",
-                                                if is_patrol { "Patrol" } else { "Camp return" }
-                                            ),
+                                            warning.unwrap_or_else(|| {
+                                                format!(
+                                                    "{} paused in flight mode: {why}",
+                                                    if is_patrol { "Patrol" } else { "Camp return" }
+                                                )
+                                            }),
                                         );
                                     } else {
                                         crate::combat_log::record(
@@ -2473,7 +2533,8 @@ fn run(shared: Arc<Shared>) {
                                         "movement",
                                     )
                                     .unwrap_or_default();
-                                    note_action_conflict(&mut physical_conflict, Some(&guard));
+                                    let warning =
+                                        note_action_conflict(&mut physical_conflict, Some(&guard));
                                     let now = Instant::now();
                                     camp_return.pause_stall(now);
                                     patrol_watchdog.pause();
@@ -2486,10 +2547,12 @@ fn run(shared: Arc<Shared>) {
                                     publish(
                                         &shared,
                                         State::Armed,
-                                        format!(
-                                            "{} paused: {guard}",
-                                            if is_patrol { "Patrol" } else { "Camp return" }
-                                        ),
+                                        warning.unwrap_or_else(|| {
+                                            format!(
+                                                "{} paused: {guard}",
+                                                if is_patrol { "Patrol" } else { "Camp return" }
+                                            )
+                                        }),
                                     );
                                 }
                             }
@@ -2586,16 +2649,28 @@ fn run(shared: Arc<Shared>) {
                                         emergency_stop();
                                         shared.stop.store(true, Ordering::Release);
                                     }
-                                    shared.stop.load(Ordering::Acquire)
-                                        || l.cancelled()
-                                        || shared.arm_epoch.load(Ordering::Acquire)
-                                            != active_arm_epoch
-                                        || arm_generation != cancellation_generation()
-                                        || shared.authorization_epoch.load(Ordering::Acquire)
-                                            != epoch
-                                        || backend
-                                            .validate(&s.binding, shared.experimental)
-                                            .is_err()
+                                    if shared.stop.load(Ordering::Acquire) {
+                                        Some("stop_flag")
+                                    } else if l.cancelled() {
+                                        Some("lease_cancelled")
+                                    } else if shared.arm_epoch.load(Ordering::Acquire)
+                                        != active_arm_epoch
+                                    {
+                                        Some("arm_epoch")
+                                    } else if arm_generation != cancellation_generation() {
+                                        Some("arm_generation")
+                                    } else if shared.authorization_epoch.load(Ordering::Acquire)
+                                        != epoch
+                                    {
+                                        Some("authorization_epoch")
+                                    } else if backend
+                                        .validate(&s.binding, shared.experimental)
+                                        .is_err()
+                                    {
+                                        Some("validate_err")
+                                    } else {
+                                        None
+                                    }
                                 })?;
                             let guard = native_action_result(
                                 outcome,
@@ -2603,7 +2678,8 @@ fn run(shared: Arc<Shared>) {
                                 &mut budget,
                                 "target selection",
                             );
-                            note_action_conflict(&mut physical_conflict, guard.as_deref());
+                            let warning =
+                                note_action_conflict(&mut physical_conflict, guard.as_deref());
                             if let Some(reason) = guard {
                                 preflight_after =
                                     Some(Instant::now() + Duration::from_millis(300));
@@ -2611,7 +2687,9 @@ fn run(shared: Arc<Shared>) {
                                 publish(
                                     &shared,
                                     State::Armed,
-                                    format!("Waiting after preflight guard ({reason})"),
+                                    warning.unwrap_or_else(|| {
+                                        format!("Waiting after preflight guard ({reason})")
+                                    }),
                                 );
                                 return Ok(());
                             }
@@ -2712,13 +2790,28 @@ fn run(shared: Arc<Shared>) {
                                     emergency_stop();
                                     shared.stop.store(true, Ordering::Release);
                                 }
-                                shared.stop.load(Ordering::Acquire)
-                                    || l.cancelled()
-                                    || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
-                                    || arm_generation != cancellation_generation()
-                                    || shared.authorization_epoch.load(Ordering::Acquire)
-                                        != authorization_epoch
-                                    || backend.validate(&s.binding, shared.experimental).is_err()
+                                if shared.stop.load(Ordering::Acquire) {
+                                    Some("stop_flag")
+                                } else if l.cancelled() {
+                                    Some("lease_cancelled")
+                                } else if shared.arm_epoch.load(Ordering::Acquire)
+                                    != active_arm_epoch
+                                {
+                                    Some("arm_epoch")
+                                } else if arm_generation != cancellation_generation() {
+                                    Some("arm_generation")
+                                } else if shared.authorization_epoch.load(Ordering::Acquire)
+                                    != authorization_epoch
+                                {
+                                    Some("authorization_epoch")
+                                } else if backend
+                                    .validate(&s.binding, shared.experimental)
+                                    .is_err()
+                                {
+                                    Some("validate_err")
+                                } else {
+                                    None
+                                }
                             })?;
                         let guard = native_action_result(
                             outcome,
@@ -2726,14 +2819,17 @@ fn run(shared: Arc<Shared>) {
                             &mut budget,
                             "cast",
                         );
-                        note_action_conflict(&mut physical_conflict, guard.as_deref());
+                        let warning =
+                            note_action_conflict(&mut physical_conflict, guard.as_deref());
                         if let Some(reason) = guard {
                             preflight_after = Some(Instant::now() + Duration::from_millis(300));
                             preflight_sequence = Some(s.sequence);
                             publish(
                                 &shared,
                                 State::Armed,
-                                format!("Waiting after preflight guard ({reason})"),
+                                warning.unwrap_or_else(|| {
+                                    format!("Waiting after preflight guard ({reason})")
+                                }),
                             );
                             return Ok(());
                         }
@@ -3539,19 +3635,22 @@ mod tests {
         now += Duration::from_secs(2);
         assert_eq!(
             tracker.record_conflict(now),
-            Some(now.duration_since(start))
+            Some((now.duration_since(start), true))
         );
-        // Throttles until PHYSICAL_CONFLICT_WARN_INTERVAL elapses.
+        // Keeps reporting active warning for UI status while throttling logs.
         let warn_at = now;
         while now.duration_since(warn_at) < PHYSICAL_CONFLICT_WARN_INTERVAL - Duration::from_secs(2)
         {
             now += Duration::from_secs(2);
-            assert_eq!(tracker.record_conflict(now), None);
+            assert_eq!(
+                tracker.record_conflict(now),
+                Some((now.duration_since(start), false))
+            );
         }
         now += Duration::from_secs(2);
         assert_eq!(
             tracker.record_conflict(now),
-            Some(now.duration_since(start))
+            Some((now.duration_since(start), true))
         );
         // A gap longer than PHYSICAL_CONFLICT_MAX_GAP resets the streak.
         now += PHYSICAL_CONFLICT_MAX_GAP + Duration::from_secs(1);

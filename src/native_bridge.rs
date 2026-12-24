@@ -568,12 +568,17 @@ impl Client {
         binding: &combat::Binding,
         retired: wire::HostIdentity,
         scope: wire::RecoveryScope,
-        mut cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> Option<&'static str>,
     ) -> Result<NativeActionResult, String> {
-        if !self.mode.experimental() || cancelled() {
+        if !self.mode.experimental() {
             return Ok(NativeActionResult::Guarded(
-                "Native recovery cancelled".into(),
+                "Native recovery is not enabled".into(),
             ));
+        }
+        if let Some(why) = cancelled() {
+            return Ok(NativeActionResult::Guarded(format!(
+                "Native recovery cancelled: {why}"
+            )));
         }
         let expires = Instant::now() + Duration::from_millis(400);
         let deadline_tick = self
@@ -600,7 +605,7 @@ impl Client {
         sequence: u64,
         expected: wire::Outcome,
         expires: Instant,
-        mut cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> Option<&'static str>,
     ) -> Result<NativeActionResult, String> {
         let (outcome, reason) = self.await_outcome(sequence, expected, expires, &mut cancelled)?;
         action_reply(outcome, expected, reason)
@@ -610,25 +615,29 @@ impl Client {
         sequence: u64,
         expected: wire::Outcome,
         expires: Instant,
-        cancelled: &mut impl FnMut() -> bool,
+        cancelled: &mut impl FnMut() -> Option<&'static str>,
     ) -> Result<(wire::Outcome, String), String> {
         let acknowledgement_deadline = Instant::now() + Duration::from_secs(3);
         let mut stop_sequence = None;
         loop {
-            if stop_sequence.is_none() && (Instant::now() >= expires || cancelled()) {
-                stop_sequence = Some(self.send(wire::Command::Stop)?);
-                if !cfg!(test) {
-                    let cause = if Instant::now() >= expires {
-                        "deadline reached"
-                    } else {
-                        "cancelled"
-                    };
-                    crate::combat_log::record(
-                        "bridge",
-                        format!(
-                            "Stop sent for {expected:?} request {sequence} ({cause}), draining acknowledgement"
-                        ),
-                    );
+            if stop_sequence.is_none() {
+                let expired = Instant::now() >= expires;
+                let cancel_reason = if expired { None } else { cancelled() };
+                if expired || cancel_reason.is_some() {
+                    stop_sequence = Some(self.send(wire::Command::Stop)?);
+                    if !cfg!(test) {
+                        let cause = if expired {
+                            "deadline reached".to_string()
+                        } else {
+                            format!("cancelled: {}", cancel_reason.unwrap_or("unknown"))
+                        };
+                        crate::combat_log::record(
+                            "bridge",
+                            format!(
+                                "Stop sent for {expected:?} request {sequence} ({cause}), draining acknowledgement"
+                            ),
+                        );
+                    }
                 }
             }
             if Instant::now() >= acknowledgement_deadline {
@@ -671,12 +680,17 @@ impl Client {
         &mut self,
         binding: &combat::Binding,
         source_expires_at: Instant,
-        mut cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> Option<&'static str>,
     ) -> Result<NativeActionResult, String> {
-        if !self.mode.experimental() || cancelled() {
+        if !self.mode.experimental() {
             return Ok(NativeActionResult::Guarded(
-                "Native activity is not enabled or was cancelled".into(),
+                "Native activity is not enabled".into(),
             ));
+        }
+        if let Some(why) = cancelled() {
+            return Ok(NativeActionResult::Guarded(format!(
+                "Native activity cancelled: {why}"
+            )));
         }
         let now = Instant::now();
         let expires_at = source_expires_at.min(now + Duration::from_millis(400));
@@ -725,12 +739,17 @@ impl Client {
         arrival_radius: f32,
         heading_bias: i16,
         source_expires_at: Instant,
-        mut cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> Option<&'static str>,
     ) -> Result<MoveActionResult, String> {
-        if !self.mode.movement() || cancelled() {
+        if !self.mode.movement() {
             return Ok(MoveActionResult::Guarded(
-                "Native movement is not enabled or was cancelled".into(),
+                "Native movement is not enabled".into(),
             ));
+        }
+        if let Some(why) = cancelled() {
+            return Ok(MoveActionResult::Guarded(format!(
+                "Native movement cancelled: {why}"
+            )));
         }
         let now = Instant::now();
         let expires_at = source_expires_at.min(now + Duration::from_millis(350));
@@ -778,12 +797,17 @@ impl Client {
         &mut self,
         binding: &combat::Binding,
         source_expires_at: Instant,
-        mut cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> Option<&'static str>,
     ) -> Result<NativeActionResult, String> {
-        if !self.mode.movement() || cancelled() {
+        if !self.mode.movement() {
             return Ok(NativeActionResult::Guarded(
-                "Native movement is not enabled or was cancelled".into(),
+                "Native movement is not enabled".into(),
             ));
+        }
+        if let Some(why) = cancelled() {
+            return Ok(NativeActionResult::Guarded(format!(
+                "Native exit-flight cancelled: {why}"
+            )));
         }
         let now = Instant::now();
         let expires_at = source_expires_at.min(now + Duration::from_millis(350));
@@ -820,7 +844,7 @@ impl Client {
         &mut self,
         config: &combat::Config,
         intent: &combat::Intent,
-        mut cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> Option<&'static str>,
     ) -> Result<NativeActionResult, String> {
         if !crate::native_game::PAIR_LIFETIME_PROVEN && !self.mode.experimental() {
             return Ok(NativeActionResult::Guarded(
@@ -833,7 +857,7 @@ impl Client {
         &mut self,
         config: &combat::Config,
         intent: &combat::Intent,
-        mut cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> Option<&'static str>,
     ) -> Result<NativeActionResult, String> {
         if !config.auto_target {
             return Ok(NativeActionResult::Guarded(
@@ -848,7 +872,7 @@ impl Client {
         intent: &combat::Intent,
         selecting: bool,
         checking: bool,
-        mut cancelled: impl FnMut() -> bool,
+        mut cancelled: impl FnMut() -> Option<&'static str>,
     ) -> Result<NativeActionResult, String> {
         if self.mode.restricted() {
             return Ok(NativeActionResult::Guarded(
@@ -877,8 +901,8 @@ impl Client {
             if Instant::now() >= intent.expires_at {
                 return Err("Native intent expired".into());
             }
-            if cancelled() {
-                return Err("Native request cancelled".into());
+            if let Some(why) = cancelled() {
+                return Err(format!("Native request cancelled: {why}"));
             }
             if Instant::now() >= intent.expires_at {
                 return Err("Native intent expired".into());
@@ -1100,7 +1124,7 @@ for line in sys.stdin:
                     sequence,
                     wire::Outcome::ActivityRecorded,
                     Instant::now() + Duration::from_millis(30),
-                    || false
+                    || None
                 )
                 .unwrap(),
             if guarded {

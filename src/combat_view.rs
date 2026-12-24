@@ -137,8 +137,8 @@ impl CombatView {
     }
     fn combat_off(&mut self) {
         let generation = self.request_generation;
-        self.stop_execution();
         if generation == crate::combat_input::cancellation_generation() {
+            self.pause_execution();
             self.enable_anti_away();
             self.request_generation = generation;
         } else {
@@ -189,7 +189,7 @@ impl CombatView {
         experimental_rules_ready(&self.config)?;
         let previous = self.last_processed.clone();
         if self.input_requested() || self.allow_inputs {
-            self.stop_execution();
+            self.pause_execution();
         }
         if !self.experimental {
             // Retain one executor for the application's experimental session;
@@ -287,7 +287,13 @@ impl CombatView {
         self.stop_execution();
     }
     // Changing Auto Combat replaces the helper but retains the user's camp.
+    fn pause_execution(&mut self) {
+        self.reset_execution(false);
+    }
     fn stop_execution(&mut self) {
+        self.reset_execution(true);
+    }
+    fn reset_execution(&mut self, stop_runtime: bool) {
         self.noncombat_requested = false;
         self.requested_on = false;
         self.experimental_start = None;
@@ -304,11 +310,22 @@ impl CombatView {
         self.last_processed = None;
         self.evaluation = Evaluation::default();
         if let Some(runtime) = &self.runtime {
-            runtime.stop();
+            if stop_runtime {
+                runtime.stop();
+            } else {
+                runtime.pause();
+            }
         }
-        self.status = Status {
-            state: State::Stopped,
-            reason: "Stopped; automatic inputs disabled".into(),
+        self.status = if stop_runtime {
+            Status {
+                state: State::Stopped,
+                reason: "Stopped; automatic inputs disabled".into(),
+            }
+        } else {
+            Status {
+                state: State::CoolingDown,
+                reason: "Switching mode; waiting for fresh gameplay".into(),
+            }
         };
     }
     fn suspend_execution(&mut self) {
