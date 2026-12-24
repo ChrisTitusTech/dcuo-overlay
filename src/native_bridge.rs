@@ -615,7 +615,7 @@ impl Client {
         let acknowledgement_deadline = Instant::now() + Duration::from_secs(3);
         let mut stop_sequence = None;
         loop {
-            if stop_sequence.is_none() && (cancelled() || Instant::now() >= expires) {
+            if stop_sequence.is_none() && (Instant::now() >= expires || cancelled()) {
                 stop_sequence = Some(self.send(wire::Command::Stop)?);
                 if !cfg!(test) {
                     let cause = if Instant::now() >= expires {
@@ -874,8 +874,14 @@ impl Client {
                 .checked_add(remaining.as_millis() as u64)
                 .and_then(|t| t.checked_sub(2))
                 .ok_or("Native deadline overflow")?;
+            if Instant::now() >= intent.expires_at {
+                return Err("Native intent expired".into());
+            }
             if cancelled() {
                 return Err("Native request cancelled".into());
+            }
+            if Instant::now() >= intent.expires_at {
+                return Err("Native intent expired".into());
             }
             let b = &intent.binding;
             let cast = wire::Cast {

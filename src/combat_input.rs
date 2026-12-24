@@ -1143,6 +1143,52 @@ fn accept_hotkey_reset(shared: &Shared, generation: u64, epoch: u64) -> Option<u
     mailbox.arm_request = None;
     Some(next)
 }
+const PHYSICAL_CONFLICT_WARN_AFTER: Duration = Duration::from_secs(15);
+const PHYSICAL_CONFLICT_WARN_INTERVAL: Duration = Duration::from_secs(60);
+const PHYSICAL_CONFLICT_MAX_GAP: Duration = Duration::from_secs(6);
+
+#[derive(Default)]
+struct PhysicalConflictTracker {
+    since: Option<Instant>,
+    last_conflict: Option<Instant>,
+    last_warn: Option<Instant>,
+}
+
+impl PhysicalConflictTracker {
+    fn reset(&mut self) {
+        self.since = None;
+        self.last_conflict = None;
+        self.last_warn = None;
+    }
+
+    /// Returns the elapsed conflict duration when a repeated-conflict warning should be logged.
+    fn record_conflict(&mut self, now: Instant) -> Option<Duration> {
+        if self
+            .last_conflict
+            .is_some_and(|last| now.saturating_duration_since(last) > PHYSICAL_CONFLICT_MAX_GAP)
+        {
+            self.reset();
+        }
+        self.last_conflict = Some(now);
+        let since = *self.since.get_or_insert(now);
+        let elapsed = now.saturating_duration_since(since);
+        if elapsed < PHYSICAL_CONFLICT_WARN_AFTER {
+            return None;
+        }
+        if self.last_warn.is_some_and(|last| {
+            now.saturating_duration_since(last) < PHYSICAL_CONFLICT_WARN_INTERVAL
+        }) {
+            return None;
+        }
+        self.last_warn = Some(now);
+        Some(elapsed)
+    }
+}
+
+fn is_physical_conflict(reason: &str) -> bool {
+    reason.contains("physically held") || reason.contains("Physical ")
+}
+
 fn native_action_result(
     result: crate::native_bridge::NativeActionResult,
     dispatch_started: &mut bool,
@@ -1160,7 +1206,7 @@ fn native_action_result(
             *dispatch_started = false;
             // Only a typed no-invocation result may enter this branch. Text
             // matching can extend a wait, never authorize an action.
-            let physical = reason.contains("physically held") || reason.contains("Physical ");
+            let physical = is_physical_conflict(&reason);
             if physical {
                 budget.physical_conflict(Instant::now());
             }
@@ -1170,6 +1216,26 @@ fn native_action_result(
             }
             Some(reason)
         }
+    }
+}
+
+fn note_action_conflict(tracker: &mut PhysicalConflictTracker, guarded: Option<&str>) {
+    match guarded {
+        Some(reason) if is_physical_conflict(reason) => {
+            if let Some(elapsed) = tracker.record_conflict(Instant::now())
+                && !cfg!(test)
+            {
+                crate::combat_log::record(
+                    "guard",
+                    format!(
+                        "physical input guard repeated over {}s: {reason}; check for a stuck key",
+                        elapsed.as_secs()
+                    ),
+                );
+            }
+        }
+        Some(_) => {}
+        None => tracker.reset(),
     }
 }
 fn guard_failure(confirmation_pending: bool, dispatch_started: bool) -> State {
@@ -1266,6 +1332,7 @@ fn run(shared: Arc<Shared>) {
     let mut patrol_elevation_paused: bool = false;
     let mut patrol_watchdog = PatrolWatchdog::default();
     let mut exit_flight_guard = ExitFlightGuard::default();
+    let mut physical_conflict = PhysicalConflictTracker::default();
     let mut next_activity: Option<Instant> = None;
     let mut preflight_after: Option<Instant> = None;
     let mut preflight_sequence: Option<u64> = None;
@@ -1290,6 +1357,7 @@ fn run(shared: Arc<Shared>) {
         }
         if stop || pause {
             camp_return.heading.interrupt();
+            physical_conflict.reset();
             if pending.as_ref().is_some_and(Confirmation::requires_hold) {
                 if shared.experimental {
                     preserve_retired_host(
@@ -1371,6 +1439,7 @@ fn run(shared: Arc<Shared>) {
                 if binding != next_binding {
                     timed_out_targets.clear();
                 }
+                physical_conflict.reset();
                 pending = None;
                 preflight_after = None;
                 preflight_sequence = None;
@@ -1378,15 +1447,17 @@ fn run(shared: Arc<Shared>) {
                 lease = None;
                 consumed.clear();
                 context_deadline = None;
-                publish(
-                    &shared,
-                    if shared.experimental {
-                        State::CoolingDown
-                    } else {
-                        State::Disarmed
-                    },
-                    "Configuration or session changed; waiting for fresh gameplay",
-                );
+                if !stop {
+                    publish(
+                        &shared,
+                        if shared.experimental {
+                            State::CoolingDown
+                        } else {
+                            State::Disarmed
+                        },
+                        "Configuration or session changed; waiting for fresh gameplay",
+                    );
+                }
             }
             config = fingerprint;
             binding = next_binding;
@@ -1884,7 +1955,6 @@ fn run(shared: Arc<Shared>) {
                                     shared.stop.store(true, Ordering::Release);
                                 }
                                 shared.stop.load(Ordering::Acquire)
-                                    || Instant::now() >= activity_deadline
                                     || l.cancelled()
                                     || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
                                     || arm_generation != cancellation_generation()
@@ -1892,6 +1962,7 @@ fn run(shared: Arc<Shared>) {
                                     || backend.validate(&s.binding, shared.experimental).is_err()
                             })?;
                         let deferred = native_action_result(outcome, &mut dispatch_started, &mut budget, "activity");
+                        note_action_conflict(&mut physical_conflict, deferred.as_deref());
                         if client.needs_reconnect() {
                             return Err(format!("Native activity helper stopped: {}", deferred.as_deref().unwrap_or("activity confirmed")));
                         }
@@ -2125,12 +2196,15 @@ fn run(shared: Arc<Shared>) {
                                     if let Ok(mut m) = shared.mailbox.lock() {
                                         m.patrol_target = next_index;
                                     }
+                                    let bias_deg =
+                                        f64::from(camp_return.heading.bias) * 360.0 / 65536.0;
                                     camp_return = CampReturn::default();
                                     patrol_watchdog.record_redirect(now);
                                     crate::combat_log::record(
                                         "patrol",
                                         format!(
-                                            "stationary too long near {label} ({drift:.0}u); forcing return to {next_label}"
+                                            "stationary too long near {label} ({drift:.0}u, pos=({:.0},{:.0},{:.0}), bias={bias_deg:.1}deg); forcing return to {next_label}",
+                                            pos.value.xyz[0], pos.value.xyz[1], pos.value.xyz[2]
                                         ),
                                     );
                                     publish(
@@ -2143,9 +2217,14 @@ fn run(shared: Arc<Shared>) {
                             }
                             let offset = [anchor.xyz[0] - pos.value.xyz[0], anchor.xyz[1] - pos.value.xyz[1]];
                             if camp_return.heading.observe(s.capture_start, offset) {
+                                let bias_deg =
+                                    f64::from(camp_return.heading.bias) * 360.0 / 65536.0;
                                 crate::combat_log::record(
                                     if is_patrol { "patrol" } else { "camp" },
-                                    "Adjusted movement heading after consistent displacement",
+                                    format!(
+                                        "Adjusted movement heading after consistent displacement (bias={bias_deg:.1}deg, pos=({:.0},{:.0},{:.0}))",
+                                        pos.value.xyz[0], pos.value.xyz[1], pos.value.xyz[2]
+                                    ),
                                 );
                             }
                             match camp_return.observe(s.capture_start, drift, now) {
@@ -2186,12 +2265,15 @@ fn run(shared: Arc<Shared>) {
                                         if let Ok(mut m) = shared.mailbox.lock() {
                                             m.patrol_target = next_index;
                                         }
+                                        let bias_deg =
+                                            f64::from(camp_return.heading.bias) * 360.0 / 65536.0;
                                         camp_return = CampReturn::default();
                                         patrol_watchdog.record_redirect(now);
                                         crate::combat_log::record(
                                             "patrol",
                                             format!(
-                                                "stuck toward {label} ({drift:.0}u); forcing return to {next_label}"
+                                                "stuck toward {label} ({drift:.0}u, pos=({:.0},{:.0},{:.0}), bias={bias_deg:.1}deg); forcing return to {next_label}",
+                                                pos.value.xyz[0], pos.value.xyz[1], pos.value.xyz[2]
                                             ),
                                         );
                                         publish(
@@ -2252,7 +2334,6 @@ fn run(shared: Arc<Shared>) {
                                     }
                                 });
                                 shared.stop.load(Ordering::Acquire)
-                                    || Instant::now() >= move_deadline
                                     || l.cancelled()
                                     || shared.arm_epoch.load(Ordering::Acquire) != active_arm_epoch
                                     || arm_generation != cancellation_generation()
@@ -2334,6 +2415,10 @@ fn run(shared: Arc<Shared>) {
                                         &mut budget,
                                         "exit flight",
                                     );
+                                    note_action_conflict(
+                                        &mut physical_conflict,
+                                        exit_guard.as_deref(),
+                                    );
                                     budget.movement_finished(Instant::now(), exit_guard.is_some());
                                     if let Some(why) = exit_guard {
                                         exit_flight_guard.rollback_guarded();
@@ -2370,6 +2455,7 @@ fn run(shared: Arc<Shared>) {
                                         &mut budget,
                                         "movement",
                                     );
+                                    note_action_conflict(&mut physical_conflict, None);
                                     budget.movement_finished(Instant::now(), false);
                                     camp_return.heading.acknowledge(Instant::now(), offset);
                                     let message = if is_patrol {
@@ -2387,6 +2473,7 @@ fn run(shared: Arc<Shared>) {
                                         "movement",
                                     )
                                     .unwrap_or_default();
+                                    note_action_conflict(&mut physical_conflict, Some(&guard));
                                     let now = Instant::now();
                                     camp_return.pause_stall(now);
                                     patrol_watchdog.pause();
@@ -2506,14 +2593,18 @@ fn run(shared: Arc<Shared>) {
                                         || arm_generation != cancellation_generation()
                                         || shared.authorization_epoch.load(Ordering::Acquire)
                                             != epoch
-                                        || Instant::now() >= candidate.expires_at
                                         || backend
                                             .validate(&s.binding, shared.experimental)
                                             .is_err()
                                 })?;
-                            if let Some(reason) =
-                                native_action_result(outcome, &mut dispatch_started, &mut budget, "target selection")
-                            {
+                            let guard = native_action_result(
+                                outcome,
+                                &mut dispatch_started,
+                                &mut budget,
+                                "target selection",
+                            );
+                            note_action_conflict(&mut physical_conflict, guard.as_deref());
+                            if let Some(reason) = guard {
                                 preflight_after =
                                     Some(Instant::now() + Duration::from_millis(300));
                                 preflight_sequence = Some(s.sequence);
@@ -2627,10 +2718,16 @@ fn run(shared: Arc<Shared>) {
                                     || arm_generation != cancellation_generation()
                                     || shared.authorization_epoch.load(Ordering::Acquire)
                                         != authorization_epoch
-                                    || Instant::now() >= intent.expires_at
                                     || backend.validate(&s.binding, shared.experimental).is_err()
                             })?;
-                        if let Some(reason) = native_action_result(outcome, &mut dispatch_started, &mut budget, "cast") {
+                        let guard = native_action_result(
+                            outcome,
+                            &mut dispatch_started,
+                            &mut budget,
+                            "cast",
+                        );
+                        note_action_conflict(&mut physical_conflict, guard.as_deref());
+                        if let Some(reason) = guard {
                             preflight_after = Some(Instant::now() + Duration::from_millis(300));
                             preflight_sequence = Some(s.sequence);
                             publish(
@@ -3410,6 +3507,9 @@ mod tests {
             "Requested ability or modifier key is physically held",
             "Physical key conflicts with camp return",
             "Physical ability or modifier input conflicts with selection",
+            "Physical modifier conflicts with native activity (held: Alt)",
+            "Physical key conflicts with camp return (held: Shift+W)",
+            "Requested ability or modifier key is physically held (held: Ctrl+2)",
         ] {
             let mut started = true;
             native_action_result(
@@ -3424,6 +3524,41 @@ mod tests {
             assert!(!budget.ready(Instant::now() + Duration::from_secs(1)));
             assert!(budget.ready(Instant::now() + Duration::from_secs(2)));
         }
+    }
+
+    #[test]
+    fn physical_conflict_tracker_warns_after_threshold_throttles_and_resets() {
+        let mut tracker = PhysicalConflictTracker::default();
+        let start = Instant::now();
+        let mut now = start;
+        assert_eq!(tracker.record_conflict(now), None);
+        for _ in 0..7 {
+            now += Duration::from_secs(2);
+            assert_eq!(tracker.record_conflict(now), None);
+        }
+        now += Duration::from_secs(2);
+        assert_eq!(
+            tracker.record_conflict(now),
+            Some(now.duration_since(start))
+        );
+        // Throttles until PHYSICAL_CONFLICT_WARN_INTERVAL elapses.
+        let warn_at = now;
+        while now.duration_since(warn_at) < PHYSICAL_CONFLICT_WARN_INTERVAL - Duration::from_secs(2)
+        {
+            now += Duration::from_secs(2);
+            assert_eq!(tracker.record_conflict(now), None);
+        }
+        now += Duration::from_secs(2);
+        assert_eq!(
+            tracker.record_conflict(now),
+            Some(now.duration_since(start))
+        );
+        // A gap longer than PHYSICAL_CONFLICT_MAX_GAP resets the streak.
+        now += PHYSICAL_CONFLICT_MAX_GAP + Duration::from_secs(1);
+        assert_eq!(tracker.record_conflict(now), None);
+        tracker.reset();
+        now += Duration::from_secs(1);
+        assert_eq!(tracker.record_conflict(now), None);
     }
     #[test]
     fn native_guarded_ack_cools_down_but_completed_or_unknown_dispatch_stays_uncertain() {

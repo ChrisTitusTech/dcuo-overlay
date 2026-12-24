@@ -643,6 +643,50 @@ fn check_activity_permission(page: &Page, activity: &Activity, epoch: u64) -> Re
     Ok(())
 }
 
+const VK_W: u16 = 0x57;
+const VK_A: u16 = 0x41;
+const VK_S: u16 = 0x53;
+const VK_D: u16 = 0x44;
+
+fn held_key_name(key: u16) -> String {
+    match key {
+        VK_SHIFT => "Shift".into(),
+        VK_CONTROL => "Ctrl".into(),
+        VK_MENU => "Alt".into(),
+        VK_LWIN => "LWin".into(),
+        VK_RWIN => "RWin".into(),
+        VK_W => "W".into(),
+        VK_A => "A".into(),
+        VK_S => "S".into(),
+        VK_D => "D".into(),
+        0x30..=0x39 => (key as u8 as char).to_string(),
+        _ => format!("0x{key:X}"),
+    }
+}
+
+fn format_held_keys(keys: &[u16], is_down: impl Fn(u16) -> bool) -> Option<String> {
+    let mut held = Vec::new();
+    for &key in keys {
+        if is_down(key) {
+            held.push(held_key_name(key));
+        }
+    }
+    if held.is_empty() {
+        None
+    } else {
+        Some(held.join("+"))
+    }
+}
+
+fn check_no_held_keys(keys: &[u16], prefix: &str) -> Result<(), String> {
+    if let Some(held) =
+        format_held_keys(keys, |key| unsafe { GetAsyncKeyState(i32::from(key)) } < 0)
+    {
+        return Err(format!("{prefix} (held: {held})"));
+    }
+    Ok(())
+}
+
 fn game_activity(
     page: &Page,
     activity: &Activity,
@@ -685,12 +729,10 @@ fn game_activity(
     }
     host_alive(page)?;
     check_foreground(page)?;
-    if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
-        .iter()
-        .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
-    {
-        return Err("Physical modifier conflicts with native activity".into());
-    }
+    check_no_held_keys(
+        &[VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN],
+        "Physical modifier conflicts with native activity",
+    )?;
     plan.reread_validate(local_read)?;
     let (_, frames) = capture_proof(module)?;
     let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
@@ -765,18 +807,12 @@ fn game_move(
     }
     host_alive(page)?;
     check_foreground(page)?;
-    const VK_W: u16 = 0x57;
-    const VK_A: u16 = 0x41;
-    const VK_S: u16 = 0x53;
-    const VK_D: u16 = 0x44;
-    if [
-        VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_W, VK_A, VK_S, VK_D,
-    ]
-    .iter()
-    .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
-    {
-        return Err("Physical key conflicts with camp return".into());
-    }
+    check_no_held_keys(
+        &[
+            VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN, VK_W, VK_A, VK_S, VK_D,
+        ],
+        "Physical key conflicts with camp return",
+    )?;
     let (_, frames) = capture_proof(module)?;
     let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
     let boundary = native_game::inspect_boundary(
@@ -873,12 +909,10 @@ fn game_exit_flight(
     plan.reread_validate(local_read)?;
     host_alive(page)?;
     check_foreground(page)?;
-    if [VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
-        .iter()
-        .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
-    {
-        return Err("Physical modifier conflicts with exit flight".into());
-    }
+    check_no_held_keys(
+        &[VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN],
+        "Physical modifier conflicts with exit flight",
+    )?;
     let (_, frames) = capture_proof(module)?;
     let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
     let boundary = native_game::inspect_boundary(
@@ -1069,20 +1103,18 @@ fn game_request(
         }
         host_alive(page)?;
         check_foreground(page)?;
-        if [
-            VK_SHIFT,
-            VK_CONTROL,
-            VK_MENU,
-            VK_LWIN,
-            VK_RWIN,
-            u16::from(b'2'),
-            u16::from(b'3'),
-        ]
-        .iter()
-        .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
-        {
-            return Err("Physical ability or modifier input conflicts with selection".into());
-        }
+        check_no_held_keys(
+            &[
+                VK_SHIFT,
+                VK_CONTROL,
+                VK_MENU,
+                VK_LWIN,
+                VK_RWIN,
+                u16::from(b'2'),
+                u16::from(b'3'),
+            ],
+            "Physical ability or modifier input conflicts with selection",
+        )?;
         plan.reread_validate(local_read)?;
         let (_, frames) = capture_proof(module)?;
         let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
@@ -1153,12 +1185,10 @@ fn game_request(
     host_alive(page)?;
     check_foreground(page)?;
     let key = u16::from(b'0' + cast.slot.number());
-    if [key, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN]
-        .iter()
-        .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
-    {
-        return Err("Requested ability or modifier key is physically held".into());
-    }
+    check_no_held_keys(
+        &[key, VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN],
+        "Requested ability or modifier key is physically held",
+    )?;
     plan.reread_validate(local_read)?;
     let (_, frames) = capture_proof(module)?;
     let frames: Vec<usize> = frames.into_iter().map(|p| p as usize).collect();
@@ -1468,4 +1498,33 @@ fn export(module: &Module, name: &[u8]) -> Result<unsafe extern "system" fn() ->
     }
     unsafe { GetProcAddress(module.base as HMODULE, name.as_ptr()) }
         .ok_or_else(|| "Required fixture export unavailable".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_held_keys_reports_all_pressed_names() {
+        assert_eq!(
+            format_held_keys(&[VK_SHIFT, VK_CONTROL, VK_W], |_| false),
+            None
+        );
+        assert_eq!(
+            format_held_keys(
+                &[
+                    VK_SHIFT,
+                    VK_CONTROL,
+                    VK_MENU,
+                    VK_LWIN,
+                    VK_RWIN,
+                    VK_W,
+                    u16::from(b'2')
+                ],
+                |key| matches!(key, VK_SHIFT | VK_MENU | VK_W)
+            ),
+            Some("Shift+Alt+W".into())
+        );
+        assert_eq!(held_key_name(u16::from(b'3')), "3");
+    }
 }
