@@ -470,7 +470,8 @@ impl Runtime {
         without_combat: bool,
     ) -> bool {
         let intent = snapshot.as_ref().and(intent);
-        if let Ok(mut m) = self.shared.mailbox.lock() {
+        let mut auth_bump_reason = None;
+        let accepted = if let Ok(mut m) = self.shared.mailbox.lock() {
             let mode = if !without_combat {
                 InputMode::Combat
             } else if m.camp.is_some() || m.patrol.is_some() {
@@ -488,8 +489,8 @@ impl Runtime {
                 self.shared
                     .authorization_epoch
                     .fetch_add(1, Ordering::AcqRel);
-                if !cfg!(test) && m.authorization.is_some() {
-                    crate::combat_log::record("auth", format!("epoch bumped ({reason})"));
+                if m.authorization.is_some() {
+                    auth_bump_reason = Some(reason);
                 }
                 m.authorization = Some((config.clone(), binding.clone(), mode));
             }
@@ -525,23 +526,34 @@ impl Runtime {
             if let Some((deadline, generation)) = arm_deadline {
                 if m.fault.is_some() || m.stop || m.pause || generation != cancellation_generation()
                 {
-                    return false;
+                    false
+                } else {
+                    m.arm_request = Some((
+                        deadline.min(Instant::now() + Duration::from_secs(30)),
+                        generation,
+                        self.shared.arm_epoch.load(Ordering::Acquire),
+                    ));
+                    m.status = Status {
+                        state: State::Disarmed,
+                        reason: "Arm requested; waiting for fresh validated gameplay".into(),
+                    };
+                    true
                 }
-                m.arm_request = Some((
-                    deadline.min(Instant::now() + Duration::from_secs(30)),
-                    generation,
-                    self.shared.arm_epoch.load(Ordering::Acquire),
-                ));
-                m.status = Status {
-                    state: State::Disarmed,
-                    reason: "Arm requested; waiting for fresh validated gameplay".into(),
-                };
+            } else {
+                true
             }
         } else {
             return false;
+        };
+        if !cfg!(test)
+            && let Some(reason) = auth_bump_reason
+        {
+            crate::combat_log::record("auth", format!("epoch bumped ({reason})"));
         }
-        self.shared.wake.notify_one();
-        true
+        if accepted {
+            self.shared.wake.notify_one();
+        }
+        accepted
     }
     #[cfg(all(test, feature = "window"))]
     pub(crate) fn experimental_without_worker() -> Self {
