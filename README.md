@@ -226,3 +226,11 @@ adds flight-mode exit and extended-run patrol/combat reliability fixes, fixes
 PipeWire per-process mute lookup, and updates security dependencies. See
 [0.4.0 release notes](docs/release-0.4.0.md) and the
 [Steam Deck / SteamOS guide](docs/steamos.md).
+
+On **Steam Deck / SteamOS**, use `DCUO-Companion-0.4.0-linux-x86_64.tar.gz`
+rather than the AppImage. Its `./install.sh` script installs the binary and
+bundled ABI 10 native helpers into `~/.local` with no `sudo`, survives SteamOS
+updates on the read-only root filesystem, avoids `libfuse2` issues, and keeps
+the helper paths out of temporary `/tmp` mounts. Use the AppImage only if you
+specifically want a single portable file (run with `APPIMAGE_EXTRACT_AND_RUN=1`
+if `libfuse2` is unavailable).
