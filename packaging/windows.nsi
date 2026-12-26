@@ -2,10 +2,16 @@ Unicode True
 !include "MUI2.nsh"
 !include "x64.nsh"
 !ifndef VERSION
-!define VERSION "0.3.0"
+!define VERSION "0.4.0"
 !endif
 !ifndef BINARY
 !define BINARY "..\target\release\dcuo-companion.exe"
+!endif
+!ifndef NATIVE_DIR
+!define NATIVE_DIR "..\target\x86_64-pc-windows-gnu\release"
+!endif
+!ifndef NATIVE_DLL
+!define NATIVE_DLL "dcuo_native_bridge.dll"
 !endif
 Name "DCUO Companion"
 OutFile "..\dist\DCUO-Companion-${VERSION}-windows-x86_64-setup.exe"
@@ -40,6 +46,12 @@ Section "DCUO Companion" SEC_MAIN
   File "..\docs\release-0.1.2.md"
   File "..\docs\release-0.2.0.md"
   File "..\docs\release-0.3.0.md"
+  File "..\docs\release-0.4.0.md"
+  File "..\docs\steamos.md"
+  SetOutPath "$INSTDIR\native"
+  File /oname=dcuo-native-host.exe "${NATIVE_DIR}\dcuo-native-host.exe"
+  File /oname=dcuo_native_bridge_v10.dll "${NATIVE_DIR}\${NATIVE_DLL}"
+  SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   CreateDirectory "$SMPROGRAMS\DCUO Companion"
   CreateShortcut "$SMPROGRAMS\DCUO Companion\DCUO Companion.lnk" "$INSTDIR\dcuo-companion.exe"
@@ -65,6 +77,11 @@ Section "Uninstall"
   Delete "$INSTDIR\release-0.1.2.md"
   Delete "$INSTDIR\release-0.2.0.md"
   Delete "$INSTDIR\release-0.3.0.md"
+  Delete "$INSTDIR\release-0.4.0.md"
+  Delete "$INSTDIR\steamos.md"
+  Delete "$INSTDIR\native\dcuo-native-host.exe"
+  Delete "$INSTDIR\native\dcuo_native_bridge_v10.dll"
+  RMDir "$INSTDIR\native"
   Delete "$INSTDIR\Uninstall.exe"
   RMDir "$INSTDIR"
   DeleteRegKey HKCU "Software\Microsoft\Windows\CurrentVersion\Uninstall\DCUO Companion"

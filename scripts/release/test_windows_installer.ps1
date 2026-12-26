@@ -8,6 +8,9 @@ $binary = Join-Path $install 'dcuo-companion.exe'
 if (!(Test-Path $binary)) { throw 'Installed executable missing' }
 $expected = (Get-FileHash 'target/release/dcuo-companion.exe' -Algorithm SHA256).Hash
 if ((Get-FileHash $binary -Algorithm SHA256).Hash -ne $expected) { throw 'Installed bytes differ' }
+foreach ($helper in @('native\dcuo-native-host.exe', 'native\dcuo_native_bridge_v10.dll')) {
+    if (!(Test-Path (Join-Path $install $helper))) { throw "Bundled helper missing: $helper" }
+}
 # Hosted Windows runners have no modern hardware OpenGL driver. Supply a pinned
 # application-local Mesa driver only for this test, never to the release package.
 $testDrivers = @()
@@ -46,4 +49,5 @@ if ($uninstall.ExitCode -ne 0) { throw 'Uninstaller failed' }
 $deadline = (Get-Date).AddSeconds(30)
 while ((Test-Path $binary) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 200 }
 if (Test-Path $binary) { throw 'Uninstaller left executable behind' }
+if (Test-Path (Join-Path $install 'native')) { throw 'Uninstaller left native helper directory behind' }
 Write-Output 'Per-user install, installed binary and uninstall passed.'

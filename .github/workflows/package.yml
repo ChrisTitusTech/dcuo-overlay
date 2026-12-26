@@ -3,6 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [codex/release-0.1]
+    tags: ['v*']
 permissions:
   contents: read
 jobs:
@@ -19,22 +20,41 @@ jobs:
         with:
           python-version: '3.12'
       - name: Build and packaging dependencies
-        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 xvfb xdotool x11-utils rpm patchelf desktop-file-utils
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libx11-dev libxi-dev libxrandr-dev libxcursor-dev libxinerama-dev libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 xvfb xdotool x11-utils rpm patchelf desktop-file-utils gcc-mingw-w64-x86-64
+      - name: Add Windows GNU target for bundled Proton/Wine native helpers
+        run: rustup target add x86_64-pc-windows-gnu
       - run: cargo fmt --all -- --check
       - run: cargo clippy --locked --workspace --all-targets -- -D warnings
       - run: cargo test --locked --workspace -- --test-threads=1
       - run: cargo test --locked --no-default-features --lib -- --test-threads=1
       - run: cargo build --locked --release --bin dcuo-companion
+      - run: cargo build --locked --release -p dcuo-native-bridge --target x86_64-pc-windows-gnu --bin dcuo-native-host --lib
       - run: python3 scripts/test_install_local.py
+      - run: python3 scripts/release/package_linux.py tarball
       - run: python3 scripts/release/package_linux.py appimage
       - run: python3 scripts/release/package_linux.py rpm
-      - name: Inspect RPM contents and smoke AppImage without FUSE
+      - name: Inspect packages and smoke tarball and AppImage
         env:
           APPIMAGE_EXTRACT_AND_RUN: '1'
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
           rpm -qpl dist/*.rpm
-          xvfb-run -a python3 scripts/check_x11.py --binary dist/DCUO-Companion-0.3.0-x86_64.AppImage
+          rpm -qpl dist/*.rpm | grep -q 'dcuo-native-host.exe'
+          rpm -qpl dist/*.rpm | grep -q 'dcuo_native_bridge_v10.dll'
+          tar -tzf dist/DCUO-Companion-0.4.0-linux-x86_64.tar.gz | grep -q 'dcuo-native-host.exe'
+          tar -tzf dist/DCUO-Companion-0.4.0-linux-x86_64.tar.gz | grep -q 'dcuo_native_bridge_v10.dll'
+          tmp="$(mktemp -d)"
+          tar -xzf dist/DCUO-Companion-0.4.0-linux-x86_64.tar.gz -C "$tmp"
+          "$tmp/DCUO-Companion-0.4.0-linux-x86_64/install.sh" --prefix "$tmp/prefix"
+          test -x "$tmp/prefix/bin/dcuo-companion"
+          test -x "$tmp/prefix/libexec/dcuo-companion/native/dcuo-native-host.exe"
+          test -f "$tmp/prefix/libexec/dcuo-companion/native/dcuo_native_bridge_v10.dll"
+          desktop-file-validate "$tmp/prefix/share/applications/dcuo-companion.desktop"
+          xvfb-run -a python3 scripts/check_x11.py --binary "$tmp/prefix/bin/dcuo-companion"
+          "$tmp/DCUO-Companion-0.4.0-linux-x86_64/install.sh" --prefix "$tmp/prefix" --uninstall
+          test ! -e "$tmp/prefix/bin/dcuo-companion"
+          rm -rf "$tmp"
+          xvfb-run -a python3 scripts/check_x11.py --binary dist/DCUO-Companion-0.4.0-x86_64.AppImage
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: linux-packages
@@ -53,6 +73,7 @@ jobs:
       - run: cargo test --locked --workspace -- --test-threads=1
       - run: cargo test --locked --no-default-features --lib -- --test-threads=1
       - run: cargo build --locked --release --bin dcuo-companion
+      - run: cargo build --locked --release -p dcuo-native-bridge --bin dcuo-native-host --lib
       - name: Native desktop input and capture checks
         env:
           DCUO_WINDOWS_DESKTOP_TEST: '1'
@@ -63,7 +84,7 @@ jobs:
           New-Item -ItemType Directory -Force dist | Out-Null
           $makensis = "${env:ProgramFiles(x86)}\NSIS\makensis.exe"
           if (!(Test-Path $makensis)) { choco install nsis --yes --no-progress }
-          & $makensis packaging/windows.nsi
+          & $makensis /DNATIVE_DIR=..\target\release /DNATIVE_DLL=dcuo_native_bridge.dll packaging/windows.nsi
           if ($LASTEXITCODE -ne 0) { throw 'NSIS compilation failed' }
       - name: Test install and uninstall
         shell: pwsh

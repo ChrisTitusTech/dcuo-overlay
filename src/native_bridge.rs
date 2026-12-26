@@ -82,36 +82,64 @@ fn packet(reader: &mut impl BufRead) -> Result<Option<wire::Reply>, String> {
     bytes.pop();
     wire::decode(&bytes).map(Some)
 }
-fn helper_paths() -> Result<(PathBuf, PathBuf), String> {
-    let dir = std::env::var_os("DCUO_NATIVE_BRIDGE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent()?.parent().map(Path::to_path_buf))
-                .unwrap_or_default()
-                .join("libexec/dcuo-companion/native")
-        });
-    // Local deployment selects one immutable, tested helper pair atomically.
-    // Resolve the directory once so host and DLL cannot follow different links.
-    let current = dir.join("current");
-    let dir = if current.symlink_metadata().is_ok() {
-        current
-    } else {
-        dir
-    };
-    let dir = dir
-        .canonicalize()
-        .map_err(|e| format!("Native helper directory unavailable: {e}"))?;
-    let host = dir.join("dcuo-native-host.exe");
-    let dll = dir.join(format!("dcuo_native_bridge_v{}.dll", wire::VERSION));
-    if !host.is_file() || !dll.is_file() {
-        return Err("Native ability helpers are not installed".into());
+fn candidate_helper_dirs(env_dir: Option<PathBuf>, exe_path: Option<&Path>) -> Vec<PathBuf> {
+    if let Some(dir) = env_dir {
+        return vec![dir];
     }
-    Ok((
-        host.canonicalize().map_err(|e| e.to_string())?,
-        dll.canonicalize().map_err(|e| e.to_string())?,
-    ))
+    let Some(exe_dir) = exe_path.and_then(Path::parent) else {
+        return Vec::new();
+    };
+    let mut dirs = Vec::new();
+    // FHS/AppImage/portable tarball layout: <prefix>/bin + <prefix>/libexec/dcuo-companion/native
+    if let Some(prefix) = exe_dir.parent() {
+        dirs.push(prefix.join("libexec/dcuo-companion/native"));
+    }
+    // Windows installer / flat portable layout: <dir>/dcuo-companion(.exe) + <dir>/native
+    dirs.push(exe_dir.join("native"));
+    dirs
+}
+fn resolve_helper_pair(dirs: &[PathBuf], version: u32) -> Result<(PathBuf, PathBuf), String> {
+    let mut last_dir_err = None;
+    let mut saw_dir = false;
+    for candidate in dirs {
+        // Local deployment selects one immutable, tested helper pair atomically.
+        // Resolve the directory once so host and DLL cannot follow different links.
+        let current = candidate.join("current");
+        let dir = if current.symlink_metadata().is_ok() {
+            current
+        } else {
+            candidate.clone()
+        };
+        let dir = match dir.canonicalize() {
+            Ok(dir) => dir,
+            Err(e) => {
+                last_dir_err = Some(e);
+                continue;
+            }
+        };
+        saw_dir = true;
+        let host = dir.join("dcuo-native-host.exe");
+        let dll = dir.join(format!("dcuo_native_bridge_v{version}.dll"));
+        if host.is_file() && dll.is_file() {
+            return Ok((
+                host.canonicalize().map_err(|e| e.to_string())?,
+                dll.canonicalize().map_err(|e| e.to_string())?,
+            ));
+        }
+    }
+    if saw_dir {
+        Err("Native ability helpers are not installed".into())
+    } else if let Some(e) = last_dir_err {
+        Err(format!("Native helper directory unavailable: {e}"))
+    } else {
+        Err("Native ability helpers are not installed".into())
+    }
+}
+fn helper_paths() -> Result<(PathBuf, PathBuf), String> {
+    let env_dir = std::env::var_os("DCUO_NATIVE_BRIDGE_DIR").map(PathBuf::from);
+    let exe_path = std::env::current_exe().ok();
+    let dirs = candidate_helper_dirs(env_dir, exe_path.as_deref());
+    resolve_helper_pair(&dirs, wire::VERSION)
 }
 #[cfg(target_os = "linux")]
 fn command(
@@ -1173,6 +1201,75 @@ for line in sys.stdin:
     }
 
     use super::*;
+    #[test]
+    fn helper_paths_support_fhs_and_flat_native_layouts_with_strict_env_override() {
+        let base = std::env::temp_dir().join(format!(
+            "dcuo-helper-layout-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let dll_name = format!("dcuo_native_bridge_v{}.dll", wire::VERSION);
+        let fhs_exe = base.join("fhs/bin/dcuo-companion");
+        let fhs_native = base.join("fhs/libexec/dcuo-companion/native");
+        std::fs::create_dir_all(&fhs_native).unwrap();
+        std::fs::write(fhs_native.join("dcuo-native-host.exe"), b"host").unwrap();
+        std::fs::write(fhs_native.join(&dll_name), b"dll").unwrap();
+        let (host, dll) =
+            resolve_helper_pair(&candidate_helper_dirs(None, Some(&fhs_exe)), wire::VERSION)
+                .unwrap();
+        assert_eq!(
+            host,
+            fhs_native
+                .join("dcuo-native-host.exe")
+                .canonicalize()
+                .unwrap()
+        );
+        assert_eq!(dll, fhs_native.join(&dll_name).canonicalize().unwrap());
+
+        let flat_exe = base.join("flat/dcuo-companion.exe");
+        let flat_native = base.join("flat/native");
+        std::fs::create_dir_all(&flat_native).unwrap();
+        std::fs::write(flat_native.join("dcuo-native-host.exe"), b"host").unwrap();
+        std::fs::write(flat_native.join(&dll_name), b"dll").unwrap();
+        let (host, dll) =
+            resolve_helper_pair(&candidate_helper_dirs(None, Some(&flat_exe)), wire::VERSION)
+                .unwrap();
+        assert_eq!(
+            host,
+            flat_native
+                .join("dcuo-native-host.exe")
+                .canonicalize()
+                .unwrap()
+        );
+        assert_eq!(dll, flat_native.join(&dll_name).canonicalize().unwrap());
+
+        let missing_override = base.join("missing");
+        assert_eq!(
+            candidate_helper_dirs(Some(missing_override.clone()), Some(&flat_exe)),
+            vec![missing_override.clone()]
+        );
+        assert!(
+            resolve_helper_pair(
+                &candidate_helper_dirs(Some(missing_override), Some(&flat_exe)),
+                wire::VERSION
+            )
+            .is_err()
+        );
+        let empty_override = base.join("empty");
+        std::fs::create_dir_all(&empty_override).unwrap();
+        assert_eq!(
+            resolve_helper_pair(
+                &candidate_helper_dirs(Some(empty_override), Some(&flat_exe)),
+                wire::VERSION
+            )
+            .unwrap_err(),
+            "Native ability helpers are not installed"
+        );
+        let _ = std::fs::remove_dir_all(&base);
+    }
     #[test]
     fn output_is_bounded_and_requires_a_complete_record() {
         assert!(packet(&mut std::io::Cursor::new(vec![b'x'; wire::MAX_PACKET + 2])).is_err());

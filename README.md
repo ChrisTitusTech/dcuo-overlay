@@ -219,3 +219,10 @@ Version 0.3.0 adds two-point **Patrol** mode with persistent saved routes and
 monster-engage holding, independent **Camp** and anti-away helpers, the
 `KeyBind` modifier-mask fix, On Duty feat category filters, and major procfs
 polling performance improvements. See [0.3.0 release notes](docs/release-0.3.0.md).
+
+Version 0.4.0 adds a portable SteamOS/Steam Deck tarball with user-local
+`install.sh`, bundles the ABI 10 native bridge helpers in all release packages,
+adds flight-mode exit and extended-run patrol/combat reliability fixes, fixes
+PipeWire per-process mute lookup, and updates security dependencies. See
+[0.4.0 release notes](docs/release-0.4.0.md) and the
+[Steam Deck / SteamOS guide](docs/steamos.md).
